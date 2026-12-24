@@ -27,7 +27,9 @@ fn fixture() -> Fx {
     let mut out = None;
     let (mut h, env) = host_sized(Size::new(800.0, 600.0), |app, env| {
         let items = (0..20)
-            .map(|i| PickerItem::new(format!("item{i}"), format!("number {i}")))
+            .map(|i| {
+                PickerItem::new(format!("item{i}"), format!("number {i}")).icon("filled/bx-window")
+            })
             .collect::<Vec<_>>();
         out = Some(Picker::new(
             app,

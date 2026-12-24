@@ -303,34 +303,40 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
     let entries = [
         (
             "alacritty",
-            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\n",
+            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\nCategories=System;TerminalEmulator;\n",
         ),
         (
             "firefox",
-            "Name=Firefox\nGenericName=Web Browser\nExec=firefox %u\n",
+            "Name=Firefox\nGenericName=Web Browser\nExec=firefox %u\nCategories=Network;WebBrowser;\n",
         ),
-        ("foot", "Name=Foot\nGenericName=Terminal\nExec=foot\n"),
+        (
+            "foot",
+            "Name=Foot\nGenericName=Terminal\nExec=foot\nCategories=System;TerminalEmulator;\n",
+        ),
         (
             "htop",
-            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\n",
+            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\nCategories=System;Monitor;\n",
         ),
         (
             "nautilus",
-            "Name=Files\nGenericName=File Manager\nExec=nautilus\n",
+            "Name=Files\nGenericName=File Manager\nExec=nautilus\nCategories=GNOME;Utility;Core;FileManager;\n",
         ),
         (
             "gimp",
-            "Name=GNU Image Manipulation Program\nGenericName=Image Editor\nExec=gimp\n",
+            "Name=GNU Image Manipulation Program\nGenericName=Image Editor\nExec=gimp\nCategories=Graphics;2DGraphics;\n",
         ),
         (
             "thunderbird",
-            "Name=Thunderbird\nGenericName=Mail Client\nExec=thunderbird\n",
+            "Name=Thunderbird\nGenericName=Mail Client\nExec=thunderbird\nCategories=Network;Email;\n",
         ),
         (
             "code",
-            "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\n",
+            "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\nCategories=TextEditor;Development;IDE;\n",
         ),
-        ("mpv", "Name=mpv Media Player\nExec=mpv\n"),
+        (
+            "mpv",
+            "Name=mpv Media Player\nExec=mpv\nCategories=AudioVideo;Audio;Video;Player;\n",
+        ),
         ("vkcube", "Name=Vulkan Cube\nExec=vkcube --wsi wayland\n"),
     ];
     let apps = entries

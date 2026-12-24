@@ -27,20 +27,23 @@ fn apps() -> Vec<AppEntry> {
     let entries = [
         (
             "alacritty.desktop",
-            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\n",
+            "Name=Alacritty\nGenericName=Terminal\nExec=alacritty\n\
+             Categories=System;TerminalEmulator;\n",
         ),
         (
             "firefox.desktop",
             "Name=Firefox\nGenericName=Web Browser\nKeywords=internet;www;\n\
-             Exec=firefox --new-window %u\n",
+             Exec=firefox --new-window %u\nCategories=Network;WebBrowser;\n",
         ),
         (
             "foot.desktop",
-            "Name=Foot\nGenericName=Terminal\nExec=foot\n",
+            "Name=Foot\nGenericName=Terminal\nExec=foot\n\
+             Categories=System;TerminalEmulator;\n",
         ),
         (
             "htop.desktop",
-            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\n",
+            "Name=htop\nGenericName=Process Viewer\nExec=htop\nTerminal=true\n\
+             Categories=System;Monitor;\n",
         ),
     ];
     entries
@@ -261,7 +264,7 @@ fn k01_mod_space_opens_it_over_the_desktop_with_recent_apps_first() {
     // It floats centred near the top, above the windows.
     let panel = f.h.app.visual_bounds(f.find("dialog").unwrap()).unwrap();
     assert!((panel.center().x - W / 2.0).abs() < 1.0, "{panel:?}");
-    assert!((panel.y - H * 0.21).abs() < 1.0, "{panel:?}");
+    assert!((panel.y - H * 0.24).abs() < 1.0, "{panel:?}");
     // No title drawn, no dimming scrim, and no note: apps can start.
     assert!(!f.shows("dialog-title"));
     assert!(!f.shows("launcher-note"));

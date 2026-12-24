@@ -21,7 +21,7 @@ How the HIG philosophy maps onto this file:
   3. Depth is luminance     — the panel surface is brighter than the dimmed
                               desktop behind it (elevated), the hint pill
                               recedes (base). No shadow-as-depth theatre.
-  4. Motion is purposeful   — one appear choreography (scale+fade, ~180ms),
+  4. Motion is purposeful   — one appear choreography (scale+fade, 124ms),
                               one dismiss (faster reverse), height animates
                               only when the result count changes, selection
                               moves instantly (frequent interaction = no
@@ -70,8 +70,8 @@ macOS behavior, not documented rules.
     --row-height: 40px;
     --panel-width: 680px;         /* observed Spotlight width */
     --radius: 12px;              /* observed macOS window radius (10–12) */
-    --motion-appear: 180ms;      /* HIG silent; observed ~150–250ms */
-    --motion-dismiss: 120ms;     /* dismissal is quicker than appearance */
+    --motion-appear: 124ms;      /* the owner's feel, on the seat (2026-12-24) */
+    --motion-dismiss: 111ms;     /* dismissal is quicker than appearance */
     --motion-height: 180ms;
     --curve: cubic-bezier(0.25, 0.1, 0.25, 1); /* bounded timed curve;
                                      Livspeil's own motion uses no springs */
@@ -141,7 +141,7 @@ macOS behavior, not documented rules.
   .panel {
     position: fixed;
     left: 50%;
-    top: 21vh;                 /* observed: upper third, above center */
+    top: 24vh;                 /* the owner's feel, on the seat (2026-12-24) */
     width: min(var(--panel-width), calc(100vw - 32px));
     transform: translateX(-50%) scale(0.94);
     transform-origin: 50% 50%;

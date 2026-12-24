@@ -48,6 +48,7 @@
 
 #![forbid(unsafe_code)]
 
+mod app_glyph;
 pub mod apps;
 pub mod client;
 pub mod config;

@@ -24,6 +24,7 @@ use std::rc::Rc;
 use livspeil_ui_core::{App, Model};
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
 
+use crate::app_glyph::app_glyph;
 use crate::apps::AppEntry;
 use crate::keys;
 use crate::live::{Live, Notice, Topic};
@@ -338,14 +339,15 @@ struct Catalog {
     shown: Vec<usize>,
 }
 
-/// The row of `app`: its name, and its generic name (or its program).
+/// The row of `app`: its glyph, its name, and its generic name (or its
+/// program).
 fn item(app: &AppEntry) -> PickerItem {
     let detail = if app.generic_name.is_empty() {
         app.exec.first().cloned().unwrap_or_default()
     } else {
         app.generic_name.clone()
     };
-    PickerItem::new(app.name.clone(), detail)
+    PickerItem::new(app.name.clone(), detail).icon(app_glyph(app))
 }
 
 /// The launcher's state, held in a model so [`Launcher`] stays a handle.
@@ -452,9 +454,9 @@ impl Launcher {
         let hooked = self.state.read(app).catalog.borrow().hook.is_some();
         self.picker
             .set_note(app, if hooked { "" } else { NOT_HERE });
-        // Near the top, as a search panel: 21% of the way down, as the
+        // Near the top, as a search panel: 24% of the way down, as the
         // Spotlight prototype places it.
-        let top = (app.viewport().height * 0.21).round().max(24.0);
+        let top = (app.viewport().height * 0.24).round().max(24.0);
         self.picker.float_at_top(app, top);
         self.picker.open(app);
     }
@@ -522,6 +524,7 @@ mod tests {
             name: name.to_owned(),
             generic_name: generic.to_owned(),
             keywords: keywords.iter().map(|k| (*k).to_owned()).collect(),
+            categories: Vec::new(),
             exec: vec![name.to_lowercase()],
             terminal: false,
             try_exec: None,

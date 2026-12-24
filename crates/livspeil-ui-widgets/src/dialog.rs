@@ -13,7 +13,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{JustifyContent, length};
 use livspeil_ui_layout::{Corners, Rect, Vec2};
-use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
+use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Scheme, Theme};
 
 use crate::button::Button;
 use crate::env::{Env, LayerBuilder, Look, OverlayKey, OverlayKind};
@@ -30,9 +30,9 @@ const SLIDE: f32 = 8.0;
 const MARGIN: f32 = 16.0;
 /// A floating dialog grows from this scale as it fades in.
 const FLOAT_SCALE: f32 = 0.94;
-/// How long a floating dialog takes to appear, and to go.
-const FLOAT_OPEN: Duration = Duration::from_millis(180);
-const FLOAT_CLOSE: Duration = Duration::from_millis(120);
+/// How long a floating dialog takes to appear, and to go (owner, 2026-12-24).
+const FLOAT_OPEN: Duration = Duration::from_millis(124);
+const FLOAT_CLOSE: Duration = Duration::from_millis(111);
 /// The curve a floating dialog moves on: a fast start, a long glide —
 /// the macOS panel curve.
 pub(crate) const CURVE: Easing = Easing::CubicBezier(0.25, 0.1, 0.25, 1.0);
@@ -132,8 +132,9 @@ impl DialogButton {
 ///   and sliding 8 px. Neither scales; both fade out when closing. Under
 ///   Reduce Motion the slides are dropped and the fade stays.
 /// - [`Dialog::floating`]: a search panel near the top (a launcher), with
-///   no title drawn and a clear scrim; it fades in growing from 97% and
-///   fades out faster, without overshoot.
+///   no title drawn, on the Frost material (so it follows the theme's
+///   tier); it fades in growing from 94% and goes the same way, faster,
+///   without overshoot.
 ///
 /// Open and close with [`Dialog::open`] / [`Dialog::close`]. The panel is
 /// named `dialog` (or `sheet`), the scrim `dialog-scrim`, buttons
@@ -192,9 +193,9 @@ impl Dialog {
 
     /// Float `top` px below the window's top edge, as a search panel does
     /// (a launcher): the title is not drawn (it still names the dialog for
-    /// assistive technology), the scrim is clear but still takes presses,
-    /// and the panel fades in growing from 97% in 150 ms and fades out in
-    /// 100 ms, easing out, never overshooting. Under Reduce Motion only
+    /// assistive technology), the scrim takes presses, and the panel
+    /// fades in growing from 94% in 124 ms and goes the same way in 111 ms,
+    /// easing out, never overshooting. Under Reduce Motion only
     /// the fades stay. Kept inside the window.
     #[must_use]
     pub fn floating(mut self, top: f32) -> Self {
@@ -492,11 +493,6 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .absolute(Rect::new(x, y, w, h))
         .flex_col()
         .p(pad)
-        .bg(if c.surface[3].l > c.surface[1].l {
-            c.surface[2]
-        } else {
-            c.surface[0]
-        })
         .border(1.0, style::hairline(theme))
         .elevation(Elevation::E4)
         .opacity(if hidden { 0.0 } else { 1.0 })
@@ -506,10 +502,18 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         // The macOS panel curve: a fast start, a long glide.
         let time = if leaving { FLOAT_CLOSE } else { FLOAT_OPEN };
         panel
+            // The panel's surface follows the theme's tier (T0 opaque, T1
+            // half blur, T2 full), like every Frost material.
+            .material(Material::Frost)
             .scale(if hidden { FLOAT_SCALE } else { 1.0 })
             .transition_with(Some(Transition::Tween(time, CURVE)))
     } else {
         panel
+            .bg(if c.surface[3].l > c.surface[1].l {
+                c.surface[2]
+            } else {
+                c.surface[0]
+            })
             .translate(if !hidden {
                 Vec2::ZERO
             } else if d.sheet {

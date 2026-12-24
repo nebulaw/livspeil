@@ -106,7 +106,7 @@ impl Dialog {
     pub fn new(env: &Env, title: impl Into<SharedString>) -> Self;
     /// Attach to the window's top edge instead of floating in the center.
     pub fn sheet(mut self) -> Self;
-    /// Float `top` px below the window's top edge, as a search panel does (a launcher): the title is not drawn (it still names the dialog for assistive technology), the scrim is clear but still takes presses, and the panel fades in growing from 97...
+    /// Float `top` px below the window's top edge, as a search panel does (a launcher): the title is not drawn (it still names the dialog for assistive technology), the scrim takes presses, and the panel fades in growing from 94% in 124 ms and goe...
     pub fn floating(mut self, top: f32) -> Self;
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self, top: f32);
@@ -827,10 +827,14 @@ pub struct PickerItem {
     pub label: SharedString,
     /// What it is, shown under the label and searched too.
     pub detail: SharedString,
+    /// The icon before it (a Boxicons name), if it has one.
+    pub icon: Option<SharedString>,
 }
 impl PickerItem {
     /// An item called `label`, described by `detail`.
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
+    /// Show the icon `name` (a Boxicons name) before the label.
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
 }
 
 /// The indices of the `items` that `query` finds, best first.

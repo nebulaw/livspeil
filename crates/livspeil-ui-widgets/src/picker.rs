@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use livspeil_ui_core::{
     Animated, App, Element, Key, Model, NamedKey, Phase, Render, SharedString, View, ViewContext,
-    div, text,
+    div, icon, text,
 };
 use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{MotionSpec, PropertyKind};
+use livspeil_ui_theme::{MotionSpec, PropertyKind, Theme};
 
 use crate::dialog::{CURVE, Dialog};
 use crate::env::Env;
@@ -29,6 +29,9 @@ const ROWS: usize = 9;
 const ROW: f32 = 40.0;
 /// Space between the query and the list.
 const GAP: f32 = 8.0;
+/// Space between the ends of the highlight bar and what a row holds; the
+/// query and the note keep to the same line.
+const INSET: f32 = 8.0;
 /// Height of the hairline between the query and the results.
 const SEPARATOR: f32 = 1.0;
 /// How long the results block takes to resize to its rows.
@@ -43,6 +46,8 @@ pub struct PickerItem {
     pub label: SharedString,
     /// What it is, shown under the label and searched too.
     pub detail: SharedString,
+    /// The icon before it (a Boxicons name), if it has one.
+    pub icon: Option<SharedString>,
 }
 
 impl PickerItem {
@@ -52,7 +57,15 @@ impl PickerItem {
         PickerItem {
             label: label.into(),
             detail: detail.into(),
+            icon: None,
         }
+    }
+
+    /// Show the icon `name` (a Boxicons name) before the label.
+    #[must_use]
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
     }
 }
 
@@ -462,6 +475,17 @@ impl Parts {
     }
 }
 
+/// An icon of the column before the query and the labels: decorative, the
+/// words beside it say what it stands for.
+fn mark(name: impl Into<SharedString>, theme: &Theme) -> Element {
+    let side = theme.tokens.icons.0[2];
+    icon(name)
+        .key("mark")
+        .size(side, side)
+        .text_color(theme.colors().text_secondary)
+        .hit_test(false)
+}
+
 impl Render for Body {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let picker = self.picker;
@@ -491,7 +515,19 @@ impl Render for Body {
                 picker.parts.step(cx, by);
                 cx.stop_propagation();
             })
-            .child(Element::view(&picker.field).key("query"))
+            // The search mark stands in the column of the rows' icons, so
+            // the query and the labels start on one line.
+            .child(
+                div()
+                    .key("query-row")
+                    .w_full()
+                    .flex_row()
+                    .items_center()
+                    .px(INSET)
+                    .gap(theme.tokens.spacing.step(3))
+                    .child(mark("basic/bx-search", &theme))
+                    .child(Element::view(&picker.field).key("query")),
+            )
             .child(
                 div()
                     .key("separator")
@@ -516,7 +552,10 @@ impl Render for Body {
                     .h(note_height(font + 1.0))
                     .font_size(font)
                     .text_color(theme.colors().text_secondary)
-                    .style(move |s| s.margin.top = length(GAP))
+                    .style(move |s| {
+                        s.margin.top = length(GAP);
+                        s.margin.left = length(INSET);
+                    })
                     .hit_test(false),
             );
         }
@@ -554,13 +593,14 @@ impl Render for Rows {
                     .text_color(color)
                     .hit_test(false)
             };
-            let mut row = div()
-                .key(format!("item-{at}"))
-                .name(format!("{}:{}", picker.name, item.label))
-                .w_full()
+            let words = div()
+                .key("words")
+                .grow()
+                .style(|s| s.min_size.width = length(0.0))
                 .h(ROW)
                 .flex_col()
                 .justify_center()
+                .hit_test(false)
                 .child(line(item.label.clone(), "label", font, colors.text_primary))
                 // One line, however long it is: what does not fit is cut off
                 // rather than run into the next row.
@@ -577,7 +617,18 @@ impl Render for Rows {
                             font - 2.0,
                             colors.text_secondary,
                         )),
-                )
+                );
+            let mut row = div()
+                .key(format!("item-{at}"))
+                .name(format!("{}:{}", picker.name, item.label))
+                .w_full()
+                .h(ROW)
+                .flex_row()
+                .items_center()
+                .px(INSET)
+                .gap(theme.tokens.spacing.step(3))
+                .children(item.icon.clone().map(|name| mark(name, &theme)))
+                .child(words)
                 .hover(|r| r.bg(colors.surface[1]))
                 .on_click(move |_, cx| picker.parts.choose(cx, at));
             if lit {

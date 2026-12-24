@@ -46,6 +46,8 @@ pub struct AppEntry {
     pub generic_name: String,
     /// `Keywords`.
     pub keywords: Vec<String>,
+    /// `Categories`, of the freedesktop menu specification.
+    pub categories: Vec<String>,
     /// `Exec` as a program and its arguments, field codes removed.
     pub exec: Vec<String>,
     /// `Terminal`: it runs in a terminal.
@@ -135,6 +137,7 @@ pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip> {
             .trim()
             .to_owned(),
         keywords: names("Keywords").unwrap_or_default(),
+        categories: names("Categories").unwrap_or_default(),
         exec,
         terminal: boolean("Terminal"),
         try_exec: get("TryExec")
