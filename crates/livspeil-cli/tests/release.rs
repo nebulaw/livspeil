@@ -121,6 +121,21 @@ fn r71_approve_finds_the_source_the_release_was_built_from() {
     assert!(out.contains("is approved"), "{out}");
 }
 
+/// Asking how a command works never runs it: no tag, no new version.
+#[test]
+fn asking_for_help_approves_and_bumps_nothing() {
+    let (home, repo, release) = seat();
+    let before = repo.state();
+    for command in ["approve", "bump", "reject"] {
+        for flag in ["--help", "-h"] {
+            let out = ok(livspeil(&home, &repo.root, &["release", command, flag]));
+            assert!(out.contains("USAGE"), "{out}");
+        }
+    }
+    assert_eq!(repo.state(), before);
+    assert_eq!(home.store.standing(&release), Standing::Candidate);
+}
+
 #[test]
 fn r72_without_the_source_approve_and_bump_change_nothing() {
     let (home, repo, release) = seat();
