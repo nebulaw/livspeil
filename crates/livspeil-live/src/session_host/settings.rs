@@ -19,6 +19,7 @@ use super::state::State;
 use crate::Live;
 use crate::config::{ConfigFiles, SEAT_TAG, notify, settings_changed, settings_notice};
 use crate::live::{Notice, Topic};
+use crate::releases::Offers;
 use crate::seat::{SEAT_FILE, SeatOptions, parse_seat};
 
 /// What the session's settings come from.
@@ -28,6 +29,9 @@ pub struct Settings {
     pub files: ConfigFiles,
     /// `--scale`, which wins over `seat.toml`'s (`Some(None)`: automatic).
     pub scale: Option<Option<f32>>,
+    /// Offers of the releases installed meanwhile (`None`: a development
+    /// build, which is no release).
+    pub releases: Option<Offers>,
 }
 
 /// The settings' watch and what applying them needs.
@@ -37,15 +41,37 @@ pub(super) struct Watch {
     base_keymap: Keymap,
     /// `--scale`.
     scale: Option<Option<f32>>,
+    releases: Option<Offers>,
 }
 
 impl Watch {
     pub(super) fn new(settings: Settings, app: &App) -> Self {
+        let mut watcher = settings.files.watcher();
+        if let Some(releases) = &settings.releases {
+            releases.watch(&mut watcher);
+        }
         Watch {
-            watcher: settings.files.watcher(),
+            watcher,
             base_keymap: app.keymap().clone(),
             scale: settings.scale,
+            releases: settings.releases,
         }
+    }
+
+    /// What was saved since the last look; a release installed meanwhile
+    /// is offered here.
+    fn poll(&mut self, app: &mut App, force: bool) -> Vec<ConfigEvent> {
+        let events = if force {
+            self.watcher.poll_now()
+        } else {
+            self.watcher.poll()
+        };
+        if let Some(releases) = &self.releases {
+            for event in &events {
+                releases.file_changed(app, event);
+            }
+        }
+        events
     }
 }
 
@@ -64,12 +90,7 @@ impl<R: SceneRenderer> Host<R> {
     /// Apply what was saved since the last look (at most every 250 ms;
     /// `force` looks now, as at the start).
     pub(super) fn poll_settings(&mut self, force: bool) {
-        let events = if force {
-            self.settings.watcher.poll_now()
-        } else {
-            self.settings.watcher.poll()
-        };
-        for event in events {
+        for event in self.settings.poll(&mut self.app, force) {
             settings_changed(&mut self.app, self.live, &event);
             match event {
                 ConfigEvent::Raw {
@@ -162,5 +183,52 @@ impl State {
         self.forget_drawn();
         self.arm_cursor_plane(monitor.cursor_plane, sender, app, (live, pointer_view));
         app.request_frame();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use livspeil_desk::Rect;
+    use livspeil_ui_text::FontSystem;
+    use livspeil_ui_widgets::Env;
+
+    use super::*;
+    use crate::releases::ReleaseMonitor;
+    use crate::releases::tests::release;
+
+    /// R06: the session looks for releases as its settings are watched, and
+    /// "Restart now" ends it instead of replacing a process that holds the
+    /// screen.
+    #[test]
+    fn r06_a_release_installed_while_the_session_runs_is_offered() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, new) = ("20261205-1000-aaaaaaaa", "20261205-1100-bbbbbbbb");
+        release(root.path(), old, "2026-12-05T10:00:00+04:00", "aaaaaaaa");
+        let exe = root.path().join("releases").join(old).join("bin/livspeil");
+        let monitor = ReleaseMonitor::for_executable(&exe).unwrap();
+
+        let mut app = App::new();
+        let env = Env::new(&mut app, FontSystem::test());
+        let live = Live::new(Rect::new(0.0, 0.0, 800.0, 600.0));
+        let mounted = crate::mount_for_mode(&mut app, &env, live, 0.0, crate::HostMode::Session);
+        let (offers, restart) = Offers::for_session(monitor, mounted.toasts, mounted.live);
+        let settings = Settings {
+            releases: Some(offers.clone()),
+            ..Settings::default()
+        };
+        let mut watch = Watch::new(settings, &app);
+        let shown = |app: &App| mounted.toasts.read(app).active().len();
+        watch.poll(&mut app, true);
+        assert_eq!(shown(&app), 0, "nothing newer yet");
+
+        release(root.path(), new, "2026-12-05T11:00:00+04:00", "bbbbbbbb");
+        std::fs::write(root.path().join("newest"), new).unwrap();
+        watch.poll(&mut app, true);
+        assert_eq!(shown(&app), 1, "offered in the session");
+
+        assert!(!restart.get() && !mounted.live.read(&app).quit_requested());
+        offers.restart(&mut app);
+        assert!(restart.get(), "the program is told to start the release");
+        assert!(mounted.live.read(&app).quit_requested(), "the session ends");
     }
 }

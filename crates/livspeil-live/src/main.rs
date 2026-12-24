@@ -7,14 +7,13 @@
 //! socket, served by the Floor; the launcher (mod+Space) starts apps there.
 //! Augmented, the launcher lists apps and starts none.
 
-use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
 
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::launcher::{Recents, recents_path};
-use livspeil_live::releases::{self, RELEASES_TAG, ReleaseMonitor};
+use livspeil_live::releases::{Offers, ReleaseMonitor, Restart};
 use livspeil_live::{Blank, HostMode, Live, apps, load_rules, mount_for_mode, rules_path};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::frame_stats::default_log_path;
@@ -22,7 +21,7 @@ use livspeil_ui_host_winit::{
     HostOptions, HudOptions, PaintRenderer, SurfaceOptions, Titlebar, run,
 };
 use livspeil_ui_paint::{FontSystem, PaintBridge};
-use livspeil_ui_theme::{ConfigEvent, ConfigKind};
+
 use livspeil_ui_widgets::Env;
 
 const SIZE: (f32, f32) = (1280.0, 800.0);
@@ -171,13 +170,30 @@ fn main() -> ExitCode {
         mounted.launcher.set_recents(&app, Recents::load(path));
     }
 
+    // Run from an installed release, Live offers newer ones (D93); from
+    // the development tree it is no release and offers nothing.
+    let monitor = std::env::current_exe()
+        .ok()
+        .and_then(|exe| ReleaseMonitor::for_executable(&exe));
+    match &monitor {
+        Some(m) => tracing::info!(release = %m.running().id, "running release"),
+        None => tracing::info!("running development tree (not a release)"),
+    }
+
     #[cfg(target_os = "linux")]
     if args.session {
+        let (releases, restart) = monitor
+            .map(|m| Offers::for_session(m, mounted.toasts, mounted.live))
+            .unzip();
+        if let Some(releases) = &releases {
+            releases.check(&mut app);
+        }
         // `seat.toml` is read by the session as it runs (D100): a mistake
         // in it shows a notice over the defaults, never a refused session.
         let settings = livspeil_live::session_host::Settings {
             files: ConfigFiles::from_env(),
             scale: args.scale,
+            releases,
         };
         let ended = livspeil_live::session_host::run(
             app,
@@ -188,6 +204,12 @@ fn main() -> ExitCode {
             settings,
             livspeil_live::session_host::Output::Seat,
         );
+        // The seat is free and the apps are gone: the new release may start.
+        if ended.is_ok() && restart.is_some_and(|wanted| wanted.get()) {
+            tracing::info!("session ended to start the current release");
+            restart_into_current();
+            return ExitCode::FAILURE;
+        }
         let code = match &ended {
             Ok(()) => {
                 tracing::info!("session ended");
@@ -230,37 +252,24 @@ fn main() -> ExitCode {
             ..HudOptions::default()
         });
     options.surface = SurfaceOptions::default().with_env(|k| std::env::var(k).ok());
-    // Run from an installed release, Live offers newer ones (D93); from
-    // the development tree it is no release and offers nothing.
-    let releases = std::env::current_exe()
-        .ok()
-        .and_then(|exe| ReleaseMonitor::for_executable(&exe))
-        .map(|m| Rc::new(RefCell::new(m)));
-    let restart = restart_hook();
-    match &releases {
-        Some(m) => {
-            tracing::info!(release = %m.borrow().running().id, "running release");
-            releases::check(&mut app, mounted.toasts, m, args.nested, &restart);
-        }
-        None => tracing::info!("running development tree (not a release)"),
+    let releases = monitor.map(|m| {
+        let restart: Restart = Rc::new(|_app| restart_into_current());
+        Offers::new(m, mounted.toasts, args.nested, restart)
+    });
+    if let Some(releases) = &releases {
+        releases.check(&mut app);
     }
     // Every settings file applies as it is saved (D100), and releases
     // installed meanwhile are noticed.
     let mut watcher = ConfigFiles::from_env().watcher();
-    if let Some(m) = &releases {
-        watcher.watch(m.borrow().newest_file(), ConfigKind::Raw(RELEASES_TAG));
+    if let Some(releases) = &releases {
+        releases.watch(&mut watcher);
     }
-    let (live, toasts, in_nested) = (mounted.live, mounted.toasts, args.nested);
+    let live = mounted.live;
     options = options.config(watcher).on_config(move |app, event| {
         settings_changed(app, live, event);
-        if let (
-            ConfigEvent::Raw {
-                tag: RELEASES_TAG, ..
-            },
-            Some(m),
-        ) = (event, &releases)
-        {
-            releases::check(app, toasts, m, in_nested, &restart);
+        if let Some(releases) = &releases {
+            releases.file_changed(app, event);
         }
     });
     #[cfg(target_os = "linux")]
@@ -277,34 +286,34 @@ fn main() -> ExitCode {
 }
 
 /// Restart Live into the current release with the same arguments: the
-/// process becomes the current release's `livspeil-live` (exec).
-fn restart_hook() -> releases::Restart {
-    Rc::new(|_app| {
-        let Some(live) = std::env::current_exe()
-            .ok()
-            .and_then(|exe| ReleaseMonitor::for_executable(&exe))
-            .map(|m| m.current_live())
-        else {
-            return;
+/// process becomes the current release's `livspeil-live` (exec). It returns
+/// only when that failed, which the log says.
+fn restart_into_current() {
+    let Some(live) = std::env::current_exe()
+        .ok()
+        .and_then(|exe| ReleaseMonitor::for_executable(&exe))
+        .map(|m| m.current_live())
+    else {
+        tracing::error!("cannot restart: this program's release is not installed any more");
+        return;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // The new Live raises the open-files limit again; it starts
+        // from the one this process was given.
+        #[cfg(target_os = "linux")]
+        let command = livspeil_floor::open_files::program_command(&live);
+        #[cfg(not(target_os = "linux"))]
+        let command = Ok::<_, std::io::Error>(std::process::Command::new(&live));
+        let err = match command {
+            Ok(mut command) => command.args(std::env::args_os().skip(1)).exec(),
+            Err(e) => e,
         };
-        #[cfg(unix)]
-        {
-            use std::os::unix::process::CommandExt;
-            // The new Live raises the open-files limit again; it starts
-            // from the one this process was given.
-            #[cfg(target_os = "linux")]
-            let command = livspeil_floor::open_files::program_command(&live);
-            #[cfg(not(target_os = "linux"))]
-            let command = Ok::<_, std::io::Error>(std::process::Command::new(&live));
-            let err = match command {
-                Ok(mut command) => command.args(std::env::args_os().skip(1)).exec(),
-                Err(e) => e,
-            };
-            tracing::error!(path = %live.display(), error = %err, "cannot restart into release");
-        }
-        #[cfg(not(unix))]
-        tracing::warn!(path = %live.display(), "restart into release by hand");
-    })
+        tracing::error!(path = %live.display(), error = %err, "cannot restart into release");
+    }
+    #[cfg(not(unix))]
+    tracing::warn!(path = %live.display(), "restart into release by hand");
 }
 
 /// The exit code for how the host ended; `children` are stopped after it.

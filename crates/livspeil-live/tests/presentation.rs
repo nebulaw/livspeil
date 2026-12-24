@@ -177,6 +177,7 @@ fn seat_file(dir: &Path, seat: &str) -> Settings {
             ..ConfigFiles::default()
         },
         scale: None,
+        releases: None,
     }
 }
 
@@ -856,6 +857,7 @@ fn t80_seat_toml_applies_while_the_session_runs() {
             ..ConfigFiles::default()
         },
         scale: None,
+        releases: None,
     };
     let edits = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_secs(6));

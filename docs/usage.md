@@ -317,7 +317,7 @@ Releases live in `~/.local/share/livspeil/releases/<id>/` (the id
 is the date, time and commit), each with the changes since the one before. The
 first becomes current; later ones do not. A running Live from a release
 offers a newer one as it is installed: "Restart now" starts Live again
-into it (nested, the apps close), "Later" makes it current for the next
+into it (nested and in the session, the apps close), "Later" makes it current for the next
 start. Old releases stay.
 
 ### Versions, candidates and approval

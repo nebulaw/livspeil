@@ -1039,12 +1039,38 @@ pub fn record_session_start();
 /// How a host restarts Live into the current release.
 pub type Restart = Rc<dyn Fn(&mut App)>;
 
+/// A host's offers of newer releases: the monitor, where they are shown, and how this host restarts.
+#[derive(Clone)]
+pub struct Offers { /* private fields */ }
+impl Offers {
+    /// Offers shown in `toasts`.
+    pub fn new(
+        monitor: ReleaseMonitor,
+        toasts: View<Toasts>,
+        closes_apps: bool,
+        restart: Restart,
+    ) -> Self;
+    /// Offers of a session on the seat.
+    pub fn for_session(
+        monitor: ReleaseMonitor,
+        toasts: View<Toasts>,
+        live: Model<Live>,
+    ) -> (Self, Rc<Cell<bool>>);
+    /// Have `watcher` report the releases installed from now on.
+    pub fn watch(&self, watcher: &mut ConfigWatcher);
+    /// Offer the newest release, if there is one not offered yet.
+    pub fn check(&self, app: &mut App);
+    /// [`Offers::check`], if `event` says that a release was installed.
+    pub fn file_changed(&self, app: &mut App, event: &ConfigEvent);
+}
+// impl Debug
+
 /// Offer a newer installed release, if there is one not offered yet, in a sticky toast of `toasts` (see the module docs).
 pub fn check(
     app: &mut App,
     toasts: View<Toasts>,
     monitor: &Rc<RefCell<ReleaseMonitor>>,
-    nested: bool,
+    closes_apps: bool,
     restart: &Restart,
 );
 ```
@@ -1339,6 +1365,8 @@ pub struct Settings {
     pub files: ConfigFiles,
     /// `--scale`, which wins over `seat.toml`'s (`Some(None)`: automatic).
     pub scale: Option<Option<f32>>,
+    /// Offers of the releases installed meanwhile (`None`: a development build, which is no release).
+    pub releases: Option<Offers>,
 }
 
 /// Run Live on the session's screen, serving real apps: the Floor's Wayland server (as nested Live does, through [`crate::nested::serve`]), `spawn` started once the GPU is known, the launcher starting apps.

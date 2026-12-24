@@ -7,27 +7,31 @@
 //! The offer is a sticky toast (it never takes the keyboard from an app):
 //! the release by name (D108), how many changes it brings and the newest of them, and two
 //! choices. "Restart now" makes it current and calls the host's restart
-//! (Live starts again into it with the same arguments); "Later" makes it
+//! (Live starts again into it with the same arguments; the session first
+//! ends as when the person leaves it, [`Offers::for_session`]); "Later" makes it
 //! current, so the next start uses it. Closing the toast decides nothing:
 //! the release stays offered for the next start. Each release is offered
 //! once while Live runs. Run from the development tree, Live is no release
-//! and offers nothing. The host wakes [`check`] when the store's `newest`
-//! file changes ([`ReleaseMonitor::newest_file`], watched under
-//! [`RELEASES_TAG`]).
+//! and offers nothing. [`Offers`] is what every host holds: it looks when
+//! Live starts and whenever the store's `newest` file changes
+//! ([`ReleaseMonitor::newest_file`], watched under [`RELEASES_TAG`]).
 //!
 //! A session on the seat also records that it started from its release
 //! ([`record_session_start`]): only a release someone has used can be
 //! approved (D108).
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use livspeil_release::{
     CURRENT_LINK, LIVE, Manifest, Release, ReleaseError, Store, Switch, short_date, utc_now,
 };
-use livspeil_ui_core::{App, View};
+use livspeil_ui_core::{App, Model, View};
+use livspeil_ui_theme::{ConfigEvent, ConfigKind, ConfigWatcher};
 use livspeil_ui_widgets::{Toast, ToastTone, Toasts};
+
+use crate::live::Live;
 
 /// The tag the store's `newest` file is watched under.
 pub const RELEASES_TAG: &str = "livspeil-releases";
@@ -145,14 +149,107 @@ fn record_start_of(exe: &Path) -> Option<Result<String, ReleaseError>> {
 /// How a host restarts Live into the current release.
 pub type Restart = Rc<dyn Fn(&mut App)>;
 
+/// A host's offers of newer releases: the monitor, where they are shown, and
+/// how this host restarts. The same in a window, nested and on the seat.
+#[derive(Clone)]
+pub struct Offers {
+    monitor: Rc<RefCell<ReleaseMonitor>>,
+    toasts: View<Toasts>,
+    closes_apps: bool,
+    restart: Restart,
+}
+
+impl std::fmt::Debug for Offers {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Offers")
+            .field("monitor", &self.monitor)
+            .field("closes_apps", &self.closes_apps)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Offers {
+    /// Offers shown in `toasts`. `closes_apps`: restarting closes the apps,
+    /// and the offer says so.
+    #[must_use]
+    pub fn new(
+        monitor: ReleaseMonitor,
+        toasts: View<Toasts>,
+        closes_apps: bool,
+        restart: Restart,
+    ) -> Self {
+        Offers {
+            monitor: Rc::new(RefCell::new(monitor)),
+            toasts,
+            closes_apps,
+            restart,
+        }
+    }
+
+    /// Offers of a session on the seat. A process that holds the screen
+    /// must not become another one, so "Restart now" ends the session as
+    /// leaving it does, and the returned flag tells the program to start
+    /// the current release once the session let go of the seat.
+    #[must_use]
+    pub fn for_session(
+        monitor: ReleaseMonitor,
+        toasts: View<Toasts>,
+        live: Model<Live>,
+    ) -> (Self, Rc<Cell<bool>>) {
+        let wanted = Rc::new(Cell::new(false));
+        let asked = wanted.clone();
+        let restart: Restart = Rc::new(move |app| {
+            asked.set(true);
+            live.update(app, |l, cx| {
+                l.request_quit();
+                cx.notify();
+            });
+        });
+        (Self::new(monitor, toasts, true, restart), wanted)
+    }
+
+    /// Have `watcher` report the releases installed from now on.
+    pub fn watch(&self, watcher: &mut ConfigWatcher) {
+        let newest = self.monitor.borrow().newest_file();
+        watcher.watch(newest, ConfigKind::Raw(RELEASES_TAG));
+    }
+
+    /// Offer the newest release, if there is one not offered yet.
+    pub fn check(&self, app: &mut App) {
+        check(
+            app,
+            self.toasts,
+            &self.monitor,
+            self.closes_apps,
+            &self.restart,
+        );
+    }
+
+    /// What "Restart now" does once the release is current.
+    #[cfg(test)]
+    pub(crate) fn restart(&self, app: &mut App) {
+        (self.restart)(app);
+    }
+
+    /// [`Offers::check`], if `event` says that a release was installed.
+    pub fn file_changed(&self, app: &mut App, event: &ConfigEvent) {
+        if let ConfigEvent::Raw {
+            tag: RELEASES_TAG, ..
+        } = event
+        {
+            self.check(app);
+        }
+    }
+}
+
 /// Offer a newer installed release, if there is one not offered yet, in a
-/// sticky toast of `toasts` (see the module docs). `nested`: restarting
+/// sticky toast of `toasts` (see the module docs). `closes_apps`: restarting
 /// closes the apps, and the offer says so.
 pub fn check(
     app: &mut App,
     toasts: View<Toasts>,
     monitor: &Rc<RefCell<ReleaseMonitor>>,
-    nested: bool,
+    closes_apps: bool,
     restart: &Restart,
 ) {
     let Some(offer) = monitor.borrow_mut().poll() else {
@@ -165,7 +262,7 @@ pub fn check(
         1 => format!(": {}.", newer.changes[0]),
         n => format!(", {n} changes, the newest: {}.", newer.changes[0]),
     });
-    text.push_str(if nested {
+    text.push_str(if closes_apps {
         " Restarting closes the apps."
     } else {
         " Later, it starts next time."
@@ -200,12 +297,12 @@ fn failed(app: &mut App, toasts: View<Toasts>, e: &ReleaseError) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
 
     use super::*;
 
-    fn release(root: &Path, id: &str, date: &str, commit: &str) {
+    pub(crate) fn release(root: &Path, id: &str, date: &str, commit: &str) {
         let dir = root.join("releases").join(id);
         fs::create_dir_all(dir.join("bin")).unwrap();
         fs::write(
