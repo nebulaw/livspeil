@@ -137,7 +137,6 @@ fn counters(store: &Store, out: &mut Inspector<'_>) {
         out.row("shared-memory pictures", c.pictures)
             .row("GPU buffers", c.gpu_buffers)
             .row("GPU compositions", c.gpu_compositions)
-            .row("CPU compositions", c.shm_compositions)
             .row("composition failures", c.composition_failures)
             .row(
                 "withheld (crop, size, import)",

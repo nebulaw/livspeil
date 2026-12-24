@@ -1361,11 +1361,6 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
         root_pixel,
         "the retained root changed with a child-only update"
     );
-    assert_eq!(
-        fx.nested.store().borrow().counts().shm_compositions,
-        0,
-        "a shared-memory tree was blended on the CPU although a GPU was there"
-    );
 }
 
 /// A window whose child surface goes and comes back (a popup or tooltip

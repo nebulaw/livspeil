@@ -788,8 +788,6 @@ pub struct Counts {
     pub memory_refusals: u64,
     /// Complete surface frames successfully composed through the GPU path.
     pub gpu_compositions: u64,
-    /// Complete surface frames successfully composed through the SHM path.
-    pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
     /// Host frames that got no picture for a window that had one, by reason: the host draws the placeholder there.
@@ -804,8 +802,6 @@ pub struct Counts {
     pub gpu_composition_gpu_ns: u64,
     /// Whether GPU timestamp queries are available for composition timing.
     pub gpu_timing_supported: bool,
-    /// Nanoseconds spent composing SHM frames on the CPU.
-    pub shm_composition_cpu_ns: u64,
     /// Bytes uploaded from client shared memory into GPU textures.
     pub shm_upload_bytes: u64,
     /// Bytes copied from imported DMA-BUFs into compositor-owned snapshots.

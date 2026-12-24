@@ -166,9 +166,7 @@ struct FrameFacts {
 /// What consuming a frame produced.
 #[derive(Debug, Default)]
 struct Consumed {
-    /// The CPU compositor's picture of the tree, to upload.
-    picture: Option<Picture>,
-    /// The tree composed (on the GPU or the CPU).
+    /// The tree composed.
     composed_frame: bool,
     /// A keep-only frame, returned after the root content is settled.
     control: Option<SurfaceFrame>,
@@ -244,25 +242,16 @@ impl Pictures {
             };
         }
         self.store.borrow_mut().record_composed(window, &frame);
-        if self.gpu.is_some() || self.frame_requires_gpu(window, &frame) {
-            return Consumed {
-                composed_frame: self.compose_frame_on_gpu(window, frame),
-                ..Consumed::default()
-            };
-        }
-        let picture = self.compose_frame_on_cpu(window, &frame);
-        self.store.borrow().shown_frame(window, frame);
         Consumed {
-            composed_frame: picture.is_some(),
-            picture,
+            composed_frame: self.compose_frame(window, frame),
             ..Consumed::default()
         }
     }
 
-    /// With a GPU every tree is composed there: shared-memory parts are
-    /// uploaded where they changed into retained per-part textures,
-    /// nothing is blended on the CPU. Returns whether it composed.
-    fn compose_frame_on_gpu(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
+    /// Compose a tree on the GPU: shared-memory parts are uploaded where they
+    /// changed into retained per-part textures, nothing is blended on the CPU.
+    /// Returns whether it composed.
+    fn compose_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
         self.trace_pictures(window, &frame);
         let samples_client_buffers = self.frame_requires_gpu(window, &frame);
         let started = Instant::now();
@@ -341,31 +330,8 @@ impl Pictures {
         }
     }
 
-    /// Hosts without a GPU blend the tree on the CPU.
-    fn compose_frame_on_cpu(&mut self, window: WindowId, frame: &SurfaceFrame) -> Option<Picture> {
-        let started = Instant::now();
-        let composition = self.store.borrow_mut().compose_shm_frame(window, frame);
-        match composition {
-            Ok(picture) => {
-                let mut store = self.store.borrow_mut();
-                store.counts.shm_compositions += 1;
-                store.counts.shm_composition_cpu_ns = store
-                    .counts
-                    .shm_composition_cpu_ns
-                    .saturating_add(elapsed_nanos(started));
-                Some(picture)
-            }
-            Err(error) => {
-                self.store.borrow_mut().counts.composition_failures += 1;
-                self.log_composition_failure(window, frame.generation, "shm", error);
-                None
-            }
-        }
-    }
-
     /// Show what consuming `window`'s frame produced: a root shown alone
-    /// (its picture uploaded, or its GPU buffer shown as it is) or the CPU
-    /// compositor's picture, and give back what this host frame is done
+    /// (its picture uploaded, or its GPU buffer shown as it is), and give back what this host frame is done
     /// with. Callbacks are the refresh's to answer, not this.
     fn show_root_content(&mut self, window: WindowId, consumed: Consumed) {
         if let Some(mut frame) = consumed.alone {
@@ -387,9 +353,6 @@ impl Pictures {
                 }
             }
             self.store.borrow().shown_frame(window, frame);
-        }
-        if let Some(picture) = &consumed.picture {
-            self.show_picture(window, picture);
         }
         if let Some(frame) = consumed.control {
             self.store.borrow().shown_frame(window, frame);

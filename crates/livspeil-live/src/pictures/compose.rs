@@ -406,9 +406,6 @@ impl Pictures {
             .ok_or(CompositionError::ComposerUnavailable)?;
         let gpu_time = composer.render(&device, &queue, &target.texture, &layers);
         self.textures.insert(window, target);
-        // The per-part textures are the retained state now; CPU copies are
-        // kept only by the compositor for hosts without a GPU.
-        self.store.borrow_mut().forget_cpu_parts(window);
         self.cached_parts
             .retain(|(cached_window, _), _| *cached_window != window);
         self.cached_parts.extend(next);

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the Floor's messages fill, and the CPU compositor for hosts without a GPU.
+//! What the Floor's messages fill.
 
 use super::*;
 
@@ -20,8 +20,6 @@ impl Store {
             surfaces: HashMap::new(),
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
-            frame_parts: HashMap::new(),
-            frame_layouts: HashMap::new(),
             composed: HashMap::new(),
             report: crate::mode::HostReport::default(),
             planes: HashMap::new(),
@@ -275,8 +273,6 @@ impl Store {
         self.generations.insert(window, frame.generation);
         if frame.is_root_only() {
             self.tree_windows.remove(&window);
-            self.frame_parts.remove(&window);
-            self.frame_layouts.remove(&window);
         } else {
             self.tree_windows.insert(window);
         }
@@ -332,85 +328,6 @@ impl Store {
                 self.planes.insert(buffer.id, planes);
             }
         }
-    }
-
-    /// Compose a SHM-only frame into the existing one-texture renderer
-    /// boundary. DMA-BUF parts are handled by the GPU compositor, so a mixed
-    /// frame returns `None` without changing the SHM cache.
-    pub(super) fn compose_shm_frame(
-        &mut self,
-        window: WindowId,
-        frame: &SurfaceFrame,
-    ) -> Result<Picture, CompositionError> {
-        let mut parts = self.frame_parts.get(&window).cloned().unwrap_or_default();
-        let previous_layouts = self.frame_layouts.get(&window).cloned().unwrap_or_default();
-        for part in &frame.parts {
-            match &part.content {
-                SurfaceContent::Picture(picture) => {
-                    parts.insert(part.id, picture.clone());
-                }
-                SurfaceContent::Keep => {
-                    let Some(previous) = parts.get_mut(&part.id) else {
-                        return Err(CompositionError::MissingPart);
-                    };
-                    previous.logical = part.layout.logical;
-                    previous.opaque = part.layout.opaque;
-                }
-                SurfaceContent::Buffer(_) => return Err(CompositionError::GpuContentInShmPath),
-            }
-        }
-        let root = parts
-            .get(&frame.root)
-            .ok_or(CompositionError::MissingPart)?;
-        let mut composed = Picture::new(root.width, root.height);
-        composed.logical = root.logical;
-        composed.opaque = root.opaque;
-        let scale_x = if root.logical.0 == 0 {
-            1.0
-        } else {
-            f64::from(root.width) / f64::from(root.logical.0)
-        };
-        let scale_y = if root.logical.1 == 0 {
-            1.0
-        } else {
-            f64::from(root.height) / f64::from(root.logical.1)
-        };
-        let mut layouts = HashMap::with_capacity(frame.parts.len());
-        let mut changed = Area::EMPTY;
-        for part in &frame.parts {
-            let picture = parts.get(&part.id).ok_or(CompositionError::MissingPart)?;
-            let x = (f64::from(part.offset.0) * scale_x).round() as i64;
-            let y = (f64::from(part.offset.1) * scale_y).round() as i64;
-            let (width, height) =
-                composed_size(picture.logical, (root.width, root.height), root.logical);
-            let layout = PartLayout {
-                x,
-                y,
-                width,
-                height,
-                opaque: picture.opaque,
-            };
-            let part_changed = matches!(&part.content, SurfaceContent::Picture(p) if !p.changed.is_empty())
-                || previous_layouts.get(&part.id) != Some(&layout);
-            if part_changed {
-                changed = changed
-                    .union(layout_area(layout, root.width, root.height))
-                    .union(previous_layouts.get(&part.id).map_or(Area::EMPTY, |old| {
-                        layout_area(*old, root.width, root.height)
-                    }));
-            }
-            layouts.insert(part.id, layout);
-            blend_picture_scaled(&mut composed, picture, x, y, width, height);
-        }
-        for (id, old) in &previous_layouts {
-            if !layouts.contains_key(id) {
-                changed = changed.union(layout_area(*old, root.width, root.height));
-            }
-        }
-        composed.changed = changed;
-        self.frame_parts.insert(window, parts);
-        self.frame_layouts.insert(window, layouts);
-        Ok(composed)
     }
 
     pub(crate) fn link(&mut self, window: WindowId, surface: SurfaceId) {
@@ -477,8 +394,6 @@ impl Store {
         self.sizes.remove(&window);
         self.generations.remove(&window);
         self.surfaces.remove(&window);
-        self.frame_parts.remove(&window);
-        self.frame_layouts.remove(&window);
         self.tree_windows.remove(&window);
         self.contents.remove(&window);
         self.return_pending_frame(window);
@@ -549,22 +464,14 @@ impl Store {
         self.frames.remove(&window)
     }
 
-    /// Whether a complete surface-tree frame is pending or has retained
-    /// shared-memory composition state for `window`.
-    /// Drop the CPU copies of a window's parts: the GPU compositor keeps
-    /// its own per-part textures.
-    pub(crate) fn forget_cpu_parts(&mut self, window: WindowId) {
-        self.frame_parts.remove(&window);
-        self.frame_layouts.remove(&window);
-    }
-
+    /// Whether `window` is a surface tree: its latest frame is one, or one
+    /// waits.
     pub(crate) fn has_surface_frame_state(&self, window: WindowId) -> bool {
         self.tree_windows.contains(&window)
             || self
                 .frames
                 .get(&window)
                 .is_some_and(|frame| frame.alone().is_none())
-            || self.frame_parts.contains_key(&window)
     }
 
     /// Return the exact Floor generation currently represented by this
@@ -683,34 +590,8 @@ pub(super) fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mu
     }
 }
 
-/// Alpha-composite one premultiplied BGRA picture into `destination`.
-/// Coordinates outside the destination are clipped without indexing before
-/// bounds are checked; subsurfaces may legitimately have negative offsets.
-pub(super) fn layout_area(layout: PartLayout, width: u32, height: u32) -> Area {
-    let x0 = layout.x.clamp(0, i64::from(width));
-    let y0 = layout.y.clamp(0, i64::from(height));
-    let x1 = layout
-        .x
-        .saturating_add(i64::from(layout.width))
-        .clamp(0, i64::from(width));
-    let y1 = layout
-        .y
-        .saturating_add(i64::from(layout.height))
-        .clamp(0, i64::from(height));
-    if x1 <= x0 || y1 <= y0 {
-        return Area::EMPTY;
-    }
-    Area {
-        x: u32::try_from(x0).unwrap_or(0),
-        y: u32::try_from(y0).unwrap_or(0),
-        width: u32::try_from(x1 - x0).unwrap_or(0),
-        height: u32::try_from(y1 - y0).unwrap_or(0),
-    }
-}
-
-/// A root-only frame is the explicit ownership boundary back to the
-/// compatibility path. Drop per-part renderer state before composing it so a
-/// later direct-scanout decision cannot observe a retired child cache.
+/// The size, pixels of a target of `target_size` that shows `root_logical`, of
+/// a part that is `logical` on the desktop.
 pub(super) fn composed_size(
     logical: (u32, u32),
     target_size: (u32, u32),
@@ -722,54 +603,4 @@ pub(super) fn composed_size(
         (f64::from(logical.0) * scale_x).round().max(1.0) as u32,
         (f64::from(logical.1) * scale_y).round().max(1.0) as u32,
     )
-}
-
-pub(super) fn blend_picture_scaled(
-    destination: &mut Picture,
-    source: &Picture,
-    x: i64,
-    y: i64,
-    width: u32,
-    height: u32,
-) {
-    let dst_width = i64::from(destination.width);
-    let dst_height = i64::from(destination.height);
-    if width == 0 || height == 0 || source.width == 0 || source.height == 0 {
-        return;
-    }
-    for dy_part in 0..i64::from(height) {
-        let dy = y + dy_part;
-        if !(0..dst_height).contains(&dy) {
-            continue;
-        }
-        let sy = (u64::try_from(dy_part).unwrap_or(0) * u64::from(source.height)
-            / u64::from(height))
-        .min(u64::from(source.height - 1)) as i64;
-        for dx_part in 0..i64::from(width) {
-            let dx = x + dx_part;
-            if !(0..dst_width).contains(&dx) {
-                continue;
-            }
-            let sx = (u64::try_from(dx_part).unwrap_or(0) * u64::from(source.width)
-                / u64::from(width))
-            .min(u64::from(source.width - 1)) as i64;
-            let source_index = ((sy * i64::from(source.width) + sx) * 4) as usize;
-            let destination_index = ((dy * dst_width + dx) * 4) as usize;
-            let alpha = if source.opaque {
-                255
-            } else {
-                source.pixels[source_index + 3]
-            };
-            let inverse = 255u16 - u16::from(alpha);
-            for channel in 0..3 {
-                let src = u16::from(source.pixels[source_index + channel]);
-                let dst = u16::from(destination.pixels[destination_index + channel]);
-                destination.pixels[destination_index + channel] =
-                    src.saturating_add((dst * inverse + 127) / 255).min(255) as u8;
-            }
-            let dst_alpha = u16::from(destination.pixels[destination_index + 3]);
-            destination.pixels[destination_index + 3] =
-                (u16::from(alpha) + (dst_alpha * inverse + 127) / 255).min(255) as u8;
-        }
-    }
 }

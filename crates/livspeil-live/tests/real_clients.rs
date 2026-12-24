@@ -1135,8 +1135,8 @@ fn report(
     line(
         "surface frames composed",
         format!(
-            "{} GPU, {} SHM, {} failed",
-            counts.gpu_compositions, counts.shm_compositions, counts.composition_failures
+            "{} composed, {} failed",
+            counts.gpu_compositions, counts.composition_failures
         ),
     );
     line(
@@ -1149,15 +1149,14 @@ fn report(
     line(
         "composition CPU time",
         format!(
-            "{} ns GPU submission, {} ns GPU execution ({}), {} ns SHM",
+            "{} ns GPU submission, {} ns GPU execution ({})",
             counts.gpu_composition_cpu_ns,
             counts.gpu_composition_gpu_ns,
             if counts.gpu_timing_supported {
                 "timestamp queries"
             } else {
                 "unavailable"
-            },
-            counts.shm_composition_cpu_ns
+            }
         ),
     );
     line(

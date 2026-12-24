@@ -123,8 +123,6 @@ pub struct Counts {
     pub memory_refusals: u64,
     /// Complete surface frames successfully composed through the GPU path.
     pub gpu_compositions: u64,
-    /// Complete surface frames successfully composed through the SHM path.
-    pub shm_compositions: u64,
     /// Complete surface frames whose composition failed.
     pub composition_failures: u64,
     /// Host frames that got no picture for a window that had one, by
@@ -144,8 +142,6 @@ pub struct Counts {
     pub gpu_composition_gpu_ns: u64,
     /// Whether GPU timestamp queries are available for composition timing.
     pub gpu_timing_supported: bool,
-    /// Nanoseconds spent composing SHM frames on the CPU.
-    pub shm_composition_cpu_ns: u64,
     /// Bytes uploaded from client shared memory into GPU textures.
     pub shm_upload_bytes: u64,
     /// Bytes copied from imported DMA-BUFs into compositor-owned snapshots.
@@ -195,10 +191,6 @@ pub struct Store {
     /// Windows whose latest protocol state is represented by a complete
     /// surface-tree frame rather than the legacy root-only path.
     tree_windows: HashSet<WindowId>,
-    /// Last composed SHM content for parts that may be kept by a later frame.
-    frame_parts: HashMap<WindowId, HashMap<SurfacePartId, Picture>>,
-    /// Last layout metadata used to invalidate moved or removed parts.
-    frame_layouts: HashMap<WindowId, HashMap<SurfacePartId, PartLayout>>,
     /// Planes of GPU buffers not imported yet, by buffer number.
     planes: HashMap<u64, Vec<DmabufPlane>>,
     /// Destroyed buffers whose planes stay because a waiting frame names
@@ -343,15 +335,6 @@ struct ComposedPart {
 }
 
 /// A window's texture.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PartLayout {
-    x: i64,
-    y: i64,
-    width: u32,
-    height: u32,
-    opaque: bool,
-}
-
 #[derive(Clone)]
 struct Texture {
     view: wgpu::TextureView,
@@ -442,7 +425,6 @@ enum CompositionError {
     UploadUnavailable,
     TargetUnavailable,
     ComposerUnavailable,
-    GpuContentInShmPath,
     InvalidDimensions,
     ExternalSync,
 }
@@ -978,10 +960,9 @@ mod tests {
     use super::compose::{apply_layout, cached_part_geometry};
     use super::store::superseded_content;
     use super::{
-        CachedPart, PartLayout, ScreenHolds, Upload, blend_picture_scaled, changed_surface_parts,
-        composed_size, crop_is_within, layout_area, preserve_frame_dependencies,
-        rendered_content_is_current, rendered_layout_is_current, scanout_geometry_eligible,
-        should_log_composition_failure,
+        CachedPart, ScreenHolds, Upload, changed_surface_parts, crop_is_within,
+        preserve_frame_dependencies, rendered_content_is_current, rendered_layout_is_current,
+        scanout_geometry_eligible, should_log_composition_failure,
     };
     use livspeil_floor::server::{
         Area, GpuBuffer, Picture, SurfaceContent, SurfaceFrame, SurfaceLayout, SurfacePart,
@@ -1075,46 +1056,6 @@ mod tests {
     }
 
     #[test]
-    fn surface_parts_blend_with_clipping_and_premultiplied_alpha() {
-        let mut destination = Picture::new(2, 2);
-        let mut source = Picture::new(2, 2);
-        source.pixels = vec![
-            10, 20, 30, 255, // top-left
-            40, 50, 60, 128, // top-right
-            70, 80, 90, 255, // bottom-left
-            100, 110, 120, 255,
-        ];
-        blend_picture_scaled(&mut destination, &source, -1, -1, 2, 2);
-        assert_eq!(&destination.pixels[0..4], &[100, 110, 120, 255]);
-    }
-
-    #[test]
-    fn surface_part_is_scaled_from_its_logical_size() {
-        let mut destination = Picture::new(2, 2);
-        let mut source = Picture::new(1, 1);
-        source.logical = (1, 1);
-        source.pixels = vec![10, 20, 30, 255];
-        let size = composed_size(source.logical, (2, 2), (1, 1));
-        blend_picture_scaled(&mut destination, &source, 0, 0, size.0, size.1);
-        assert_eq!(
-            destination.pixels,
-            vec![
-                10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255, 10, 20, 30, 255,
-            ]
-        );
-    }
-
-    #[test]
-    fn opaque_surface_parts_ignore_the_unused_alpha_byte() {
-        let mut destination = Picture::new(1, 1);
-        let mut source = Picture::new(1, 1);
-        source.opaque = true;
-        source.pixels = vec![10, 20, 30, 0];
-        blend_picture_scaled(&mut destination, &source, 0, 0, 1, 1);
-        assert_eq!(destination.pixels, vec![10, 20, 30, 255]);
-    }
-
-    #[test]
     fn direct_scanout_requires_an_opaque_whole_buffer_at_output_size() {
         let mut buffer = GpuBuffer {
             id: 1,
@@ -1204,26 +1145,6 @@ mod tests {
             source,
         ));
         assert!(!crop_is_within(Area::EMPTY, source));
-    }
-
-    #[test]
-    fn surface_part_damage_is_clipped_to_the_composed_picture() {
-        let layout = PartLayout {
-            x: -3,
-            y: 2,
-            width: 8,
-            height: 5,
-            opaque: false,
-        };
-        assert_eq!(
-            layout_area(layout, 4, 4),
-            Area {
-                x: 0,
-                y: 2,
-                width: 4,
-                height: 2,
-            }
-        );
     }
 
     #[test]
