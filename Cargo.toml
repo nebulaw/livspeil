@@ -8,7 +8,7 @@ members = ["crates/*", "xtask"]
 # The one source of the version (D108); every crate inherits it. Raise it
 # with `livspeil release bump`, never by hand.
 [workspace.package]
-version = "0.1.8"
+version = "0.1.9"
 edition = "2024"
 rust-version = "1.97.1"
 license = "GPL-3.0-or-later"
