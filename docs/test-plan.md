@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -505,6 +505,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N206 | Such a surface is destroyed while something keeps a handle of it (A95, `state/explicit_sync/tests.rs`) | No release point is kept, and one opening stays |
 | N207 | A GPU buffer is refused, then a shared-memory one of the size shown before comes with a pixel of damage (A93, `state/room/tests.rs`) | The picture is read whole: no old pixels |
 | N208 | One shared-memory buffer waits for room on a child and shows on its window (A93, `state/room/tests.rs`) | It goes back once, after both |
+| N209 | A menu holds the grab; a right click in another client's window closes it and that client opens its menu with that press; then the same back in the first window (A79) | Each menu opened by the press that closed the other takes the grab and stays |
+| N210 | As N209, the window pressed having a menu of its own without a grab (A79) | That menu stays: only the other client's closes |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

@@ -5351,6 +5351,68 @@ fn n159_after_a_menu_closed_itself_a_right_click_opens_the_next_one() {
     assert!(!other.client.popup_done, "the menu was dismissed");
 }
 
+/// N209 (A79): a menu is open and holds the grab; a right click in another
+/// client's window closes it, and is that client's press: the menu it opens
+/// with it may take the grab and stays open. So is the next one, back in the
+/// first window.
+#[test]
+fn n209_a_press_that_closes_a_menu_opens_the_next_clients_menu() {
+    let (mut fx, mut other, second, at) = away_from_a_grabbing_menu();
+    button_at(&fx, second, at, 0x111, true);
+    fx.until_other(&mut other, |c| c.buttons == [(0x111, true)]);
+    fx.until(|c| c.popup_done);
+    fx.client.destroy_popup();
+    let (qh, serial) = (other.queue.handle(), other.client.pointer_serial);
+    button_at(&fx, second, at, 0x111, false);
+    fx.until_other(&mut other, |c| c.buttons.len() == 2);
+    other
+        .client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until_other(&mut other, |c| c.popup_configured);
+    for _ in 0..3 {
+        fx.both(&mut other);
+    }
+    assert!(!other.client.popup_done, "the menu was dismissed");
+
+    let first = fx.opened();
+    let pressed = fx.client.buttons.len() + 1;
+    button_at(&fx, first, (10.0, 10.0), 0x111, true);
+    fx.until(|c| c.buttons.len() == pressed);
+    fx.until_other(&mut other, |c| c.popup_done);
+    let (qh, serial) = (fx.queue.handle(), fx.client.pointer_serial);
+    fx.client.popup_done = false;
+    fx.client.popup_configured = false;
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+        .expect("xdg popup");
+    fx.until(|c| c.popup_configured);
+    for _ in 0..3 {
+        fx.step();
+    }
+    assert!(!fx.client.popup_done, "the first window's was dismissed");
+}
+
+/// N210 (A79): the menu that press closes is the other client's only: a menu
+/// without a grab of the window pressed stays, as its client decides.
+#[test]
+fn n210_a_press_under_a_grab_keeps_the_menus_of_the_window_it_is_in() {
+    let (mut fx, mut other, second, at) = away_from_a_grabbing_menu();
+    let qh = other.queue.handle();
+    other
+        .client
+        .create_popup(&qh, (80, 40), (200, 150))
+        .expect("xdg popup");
+    fx.until_other(&mut other, |c| c.popup_configured);
+    button_at(&fx, second, at, 0x110, true);
+    fx.until_other(&mut other, |c| c.buttons == [(0x110, true)]);
+    fx.until(|c| c.popup_done);
+    for _ in 0..3 {
+        fx.both(&mut other);
+    }
+    assert!(!other.client.popup_done, "its own menu was closed");
+}
+
 /// N159: the session goes to another console and back with the pointer
 /// kept from the window under it, by a menu's grab or by a drag.
 #[test]

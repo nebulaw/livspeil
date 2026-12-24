@@ -441,7 +441,6 @@ impl ServerState {
         }
     }
 
-    /// Close the menus that hold the grab, and end it.
     /// Let go of what the seat holds that `held` names: the popup grab,
     /// the keyboard focus, and the pointer's focus and grab. A client that
     /// is gone at once (a buried XWayland) must not leave the seat aimed at
@@ -477,6 +476,7 @@ impl ServerState {
         }
     }
 
+    /// Close the menus that hold the grab, and end it.
     pub(super) fn dismiss_popup_grab(&mut self) {
         if let Some(mut grab) = self.popup_grab.take() {
             grab.ungrab(PopupUngrabStrategy::All);
@@ -801,6 +801,15 @@ impl ServerState {
         self.update_constraint();
     }
 
+    /// The window the pointer is on, also while a menus' grab keeps the
+    /// pointer from it: then no surface has the pointer, but the place Live
+    /// last said is known.
+    fn window_under(&self, pointer: &PointerHandle<Self>) -> Option<usize> {
+        let focus = pointer.current_focus();
+        let place = || Some(self.pointer_place.as_ref()?.target.0.clone());
+        self.window_of(&focus.or_else(place)?)
+    }
+
     pub(super) fn pointer_button(&mut self, button: u32, pressed: bool) {
         if self.paused {
             return;
@@ -808,14 +817,14 @@ impl ServerState {
         let Some(pointer) = self.seat.get_pointer() else {
             return;
         };
-        let serial = SERIALS.next_serial();
-        let focus = pointer.current_focus();
         if pressed {
-            let on = focus.as_ref().and_then(|surface| self.window_of(surface));
-            self.press_closes_menus(on);
+            self.press_closes_menus(self.window_under(&pointer));
         }
+        let serial = SERIALS.next_serial();
+        // Asked only now: closing the menus may have ended their grab, which
+        // gives the pointer to the surface under it, and the press with it.
         if pressed
-            && let Some(surface) = focus
+            && let Some(surface) = pointer.current_focus()
             && let Some(client) = self.client_key(&surface)
         {
             self.last_pointer_press = Some((serial, client));
