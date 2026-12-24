@@ -262,7 +262,7 @@ component_styles! {
         /// Size of the query's text.
         text_size: f32 = 28.0, 8.0 to 100.0;
         /// Size of the search icon, never more than the row's height.
-        icon_size: f32 = 36.0, 8.0 to 128.0;
+        icon_size: f32 = 32.0, 8.0 to 128.0;
         /// Space before the search icon, inside the panel's `pad_x`.
         pad_x: f32 = 0.0, 0.0 to 200.0;
         /// Space between the search icon and the query.

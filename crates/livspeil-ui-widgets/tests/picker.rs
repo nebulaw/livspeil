@@ -345,9 +345,9 @@ fn the_search_icon_starts_at_the_panels_padding() {
     let query = |f: &Fx| bounds(f, "pick-query").x - bounds(f, "dialog").x;
     // The panel's padding, the icon and the gap, with nothing between them
     // (and the panel's border, at most).
-    assert!((query(&f) - (15.0 + 36.0 + 6.0)).abs() <= 1.0);
+    assert!((query(&f) - (15.0 + 32.0 + 6.0)).abs() <= 1.0);
     f.style(|c| c.picker.search.pad_x = 10.0);
-    assert!((query(&f) - (15.0 + 10.0 + 36.0 + 6.0)).abs() <= 1.0);
+    assert!((query(&f) - (15.0 + 10.0 + 32.0 + 6.0)).abs() <= 1.0);
 }
 
 #[test]

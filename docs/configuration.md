@@ -314,7 +314,7 @@ is `row_radius` plus the space around the rows.
 | `components.picker.note_gap`           | 0 to 100      | 8       | Space above and below the note under the rows.                                  |
 | `components.picker.search.height`      | 16 to 200     | 56      | Height of the search row, never less than its text needs.                       |
 | `components.picker.search.text_size`   | 8 to 100      | 28      | Size of the query's text.                                                       |
-| `components.picker.search.icon_size`   | 8 to 128      | 36      | Size of the search icon, never more than the row's height.                      |
+| `components.picker.search.icon_size`   | 8 to 128      | 32      | Size of the search icon, never more than the row's height.                      |
 | `components.picker.search.pad_x`       | 0 to 200      | 0       | Space before the search icon, inside the panel's `pad_x`.                       |
 | `components.picker.search.gap`         | 0 to 100      | 6       | Space between the search icon and the query.                                    |
 | `components.picker.search.caret_width` | 1 to 10       | 2       | Width of the query's caret.                                                     |

@@ -1,10 +1,10 @@
 quad dialog-scrim 0,0 800x600 fill=oklch(0 0 0 / 0.45)
 quad dialog 60,23 680x555 r=14 fill=oklch(0.19 0 0 / 1) border=1 oklch(1 0 0 / 0.06) shadow=E4
 text dialog-title 76,39 648x18 "Choose" size=15 weight=600 color=oklch(0.97 0 0 / 0.92)
-icon mark 76,79 36x36 basic/bx-search color=oklch(0.97 0 0 / 0.62)
-clip 118,69 606x56 r=0
-  text text 118,80 72x34 "item1" size=28 color=oklch(0.97 0 0 / 0.92)
-  quad caret 190,80 2x32 fill=oklch(0.9 0 0 / 1)
+icon mark 76,81 32x32 basic/bx-search color=oklch(0.97 0 0 / 0.62)
+clip 114,69 610x56 r=0
+  text text 114,80 72x34 "item1" size=28 color=oklch(0.97 0 0 / 0.92)
+  quad caret 186,80 2x32 fill=oklch(0.9 0 0 / 1)
 pop
 quad separator 76,125 648x1 fill=oklch(1 0 0 / 0.06)
 clip 76,134 648x428 r=0
