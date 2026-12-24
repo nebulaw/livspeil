@@ -32,7 +32,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
-| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -521,6 +521,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N224 | One client opens 300 menus; another opens one (A15) | The first meets its limit; the other's opens |
 | N225 | Through Live: a press opens a menu that takes the grab; the pointer is dragged into it and let go (A15, `nested/menus.rs`) | The menu hears the pointer and the release |
 | N226 | A menu is closed by its client while it is pressed (A15, `nested/menus.rs`, `nested.rs`) | The Floor hears the release once; the window has the pointer at once and the next click |
+| N227 | A menu asks for the grab with the press of a key; another client asks with the same press; then a click, a key and the click's menu (A98, `tests/server.rs`) | The first and the last take the grab and stay; the other client's is dismissed |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

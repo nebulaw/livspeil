@@ -214,6 +214,9 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
                 ..
             } => {
                 state.serial = serial;
+                if s == wl_keyboard::KeyState::Pressed {
+                    state.key_serial = serial;
+                }
                 state.keys.push((key, s == wl_keyboard::KeyState::Pressed));
                 state.key_mods.push(state.mods_depressed);
                 state.heard.push(Heard::Key(key));

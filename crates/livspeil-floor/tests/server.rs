@@ -1799,6 +1799,65 @@ fn n02b_n_xdg_popup_grab_rejects_an_untrusted_serial() {
     fx.until(|client| client.popup_done);
 }
 
+/// N227 (A98): a menu opened with a key (the Menu key) takes the grab with that
+/// key's press and stays, and so does one opened after a click as a key is
+/// pressed: each kind of press counts for itself. A key another client heard is
+/// no authority.
+#[test]
+fn n227_a_menu_opened_with_a_key_takes_the_grab() {
+    const MENU: u32 = 127;
+    let mut fx = fx();
+    let (mut other, second) = fx.other();
+    let window = fx.opened();
+    fx.until(TestClient::has_seat);
+    fx.focus(window, true);
+    fx.until(|client| client.keyboard_focus);
+    let key = |fx: &Fx, code, pressed| {
+        fx.server.send(ToFloor::Key {
+            code,
+            pressed,
+            mods: Mods::default(),
+        });
+    };
+    key(&fx, MENU, true);
+    fx.until(|client| client.keys.contains(&(MENU, true)));
+    let with_key = fx.client.key_serial;
+
+    // The other client heard no press, and may not use this one's.
+    let qh = other.queue.handle();
+    other
+        .client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), with_key)
+        .expect("xdg popup");
+    fx.until_other(&mut other, |c| c.popup_done);
+
+    let qh = fx.queue.handle();
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), with_key)
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    key(&fx, MENU, false);
+    settle(&mut fx);
+    assert!(!fx.client.popup_done, "the menu was dismissed");
+    fx.client.destroy_popup();
+    settle(&mut fx);
+
+    // A click, then a key: the click still opens a menu.
+    button_at(&fx, window, (10.0, 10.0), 0x111, true);
+    fx.until(|client| client.buttons.contains(&(0x111, true)));
+    let with_click = fx.client.pointer_serial;
+    key(&fx, 42, true);
+    fx.until(|client| client.keys.contains(&(42, true)));
+    fx.client.popup_configured = false;
+    fx.client
+        .create_grabbing_popup(&qh, (80, 40), (30, 20), with_click)
+        .expect("xdg popup");
+    fx.until(|client| client.popup_configured);
+    settle(&mut fx);
+    assert!(!fx.client.popup_done, "the click's menu was dismissed");
+    let _ = second;
+}
+
 #[test]
 fn n02b_f_synchronized_children_publish_with_the_parent_commit() {
     let mut fx = fx();

@@ -756,9 +756,8 @@ pub(crate) struct ServerState {
     /// coordinates in the parent window's coordinate space.
     popup_manager: PopupManager,
     popup_grab: Option<PopupGrab<ServerState>>,
-    /// The serial and client of the last pointer press, for validating an
-    /// `xdg_popup.grab` request without trusting an arbitrary client serial.
-    last_pointer_press: Option<(Serial, ClientKey)>,
+    /// The last presses clients heard, for an `xdg_popup.grab`.
+    presses: input::Presses,
     /// The latest absolute logical pointer position supplied by Live. This
     /// is kept independently from Smithay's client-local pointer location so
     /// a detached drag icon can follow the pointer over empty desktop space.

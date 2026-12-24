@@ -15,6 +15,24 @@ pub(super) struct PointerPlace {
     at: (f64, f64),
 }
 
+/// The last press of each kind a client heard, and which client: what a menu
+/// may take the grab with (`xdg_popup.grab` names the press that opened it). A
+/// menu opens with a click or a key (the Menu key, an arrow into a submenu), and
+/// one kind does not make the other old: a key may be pressed between a click
+/// and the menu it opens.
+#[derive(Debug, Default)]
+pub(super) struct Presses {
+    pointer: Option<(Serial, ClientKey)>,
+    key: Option<(Serial, ClientKey)>,
+}
+
+impl Presses {
+    /// Whether `client` heard the press `serial`, the last of its kind.
+    pub(super) fn heard(&self, client: ClientKey, serial: Serial) -> bool {
+        [self.pointer, self.key].contains(&Some((serial, client)))
+    }
+}
+
 impl ServerState {
     /// Remove the pointer's current surface focus without changing Live's
     /// logical pointer position. This is the protocol-side half of a VT
@@ -51,7 +69,7 @@ impl ServerState {
             pointer.unset_grab(self, SERIALS.next_serial(), self.time());
         }
         self.finish_dnd();
-        self.last_pointer_press = None;
+        self.presses = Presses::default();
         self.clear_pointer_focus();
         self.update_keyboard_focus();
     }
@@ -775,7 +793,7 @@ impl ServerState {
             && let Some(surface) = pointer.current_focus()
             && let Some(client) = self.client_key(&surface)
         {
-            self.last_pointer_press = Some((serial, client));
+            self.presses.pointer = Some((serial, client));
         }
         let event = ButtonEvent {
             button,
@@ -857,6 +875,12 @@ impl ServerState {
         let serial = SERIALS.next_serial();
         let time = self.time();
         keyboard.input_forward(self, keycode, key_state, serial, time, mods_changed);
+        if pressed
+            && let Some(focus) = keyboard.current_focus()
+            && let Some(client) = focus.wl_surface().and_then(|s| self.client_key(&s))
+        {
+            self.presses.key = Some((serial, client));
+        }
     }
 
     /// Hold `mods` (locks are kept as they are) and tell the focused

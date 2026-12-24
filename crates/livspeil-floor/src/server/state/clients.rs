@@ -79,7 +79,7 @@ impl ServerState {
             desired_keyboard_focus: None,
             popup_manager: PopupManager::default(),
             popup_grab: None,
-            last_pointer_press: None,
+            presses: input::Presses::default(),
             pointer_position: (0, 0),
             pointer_place: None,
             #[cfg(test)]
