@@ -21,7 +21,7 @@ use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 use crate::text_field::{FieldSize, TextField};
 
-/// Width of a picker in a dialog; one that floats has the spotlight's.
+/// Width of a picker in a dialog; one that floats has the launcher's.
 const WIDTH: f32 = 680.0;
 /// Rows a picker in a dialog shows at once, unless [`Picker::set_rows`]
 /// says otherwise.
@@ -335,7 +335,7 @@ impl Picker {
     /// Float near the top of the window, as a launcher does
     /// ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it
     /// closes the picker), a short fade and scale. Its look is the theme's
-    /// `[components.spotlight]`.
+    /// `[components.launcher]`.
     pub fn float(self, app: &mut App) {
         self.parts.dialog.update(app, |d, cx| {
             d.set_floating();
@@ -413,12 +413,12 @@ impl Picker {
 }
 
 impl Parts {
-    /// The space around the rows: the spotlight's when floating (a dialog
+    /// The space around the rows: the launcher's when floating (a dialog
     /// has its own).
     fn padding(self, app: &App) -> Vec2 {
         if self.dialog.read(app).is_floating() {
-            let spotlight = app.theme().tokens.components.spotlight;
-            Vec2::new(spotlight.pad_x, spotlight.pad_y)
+            let launcher = app.theme().tokens.components.launcher;
+            Vec2::new(launcher.pad_x, launcher.pad_y)
         } else {
             Vec2::ZERO
         }
@@ -428,7 +428,7 @@ impl Parts {
     fn most_rows(self, app: &App) -> usize {
         self.state.read(app).rows.unwrap_or_else(|| {
             if self.dialog.read(app).is_floating() {
-                app.theme().tokens.components.spotlight.rows
+                app.theme().tokens.components.launcher.rows
             } else {
                 ROWS
             }

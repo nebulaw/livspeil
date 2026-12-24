@@ -71,7 +71,7 @@ impl Fx {
 
     /// Float, starting at `top` of the window's height.
     fn float_at(&mut self, top: f32) {
-        self.style(|c| c.spotlight.top = top);
+        self.style(|c| c.launcher.top = top);
         self.picker.float(&mut self.h.app);
     }
 
@@ -182,7 +182,7 @@ fn it_looks_like_this() {
 }
 
 #[test]
-fn the_floating_spotlight_looks_like_this() {
+fn the_floating_launcher_looks_like_this() {
     let mut f = fixture();
     f.float_at(0.1);
     f.picker.set_rows(&mut f.h.app, 9);
@@ -274,12 +274,12 @@ fn a_changed_style_reaches_an_open_picker() {
         c.picker.search.height = 80.0;
         c.picker.search.text_size = 20.0;
         c.picker.search.icon_size = 40.0;
-        c.spotlight.width = 500.0;
-        c.spotlight.radius = 30.0;
-        c.spotlight.pad_x = 20.0;
-        c.spotlight.rows = 3;
-        c.spotlight.top = 0.05;
-        c.spotlight.dim = Some(0.8);
+        c.launcher.width = 500.0;
+        c.launcher.radius = 30.0;
+        c.launcher.pad_x = 20.0;
+        c.launcher.rows = 3;
+        c.launcher.top = 0.05;
+        c.launcher.dim = Some(0.8);
     }
     let shown = |before: bool| {
         let mut f = fixture();
@@ -328,7 +328,7 @@ fn dim_sets_how_dark_the_screen_behind_gets() {
     };
     // Unset, it is the theme's scrim.
     let usual = scrim(&f).unwrap();
-    f.style(|c| c.spotlight.dim = Some(0.2));
+    f.style(|c| c.launcher.dim = Some(0.2));
     let dimmed = scrim(&f).unwrap();
     assert_ne!(usual, dimmed);
     f.h.app.set_theme(fill(0.2));

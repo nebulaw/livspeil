@@ -116,7 +116,7 @@ speed = 1.2
 | Material | Use | Recipe (T2) |
 |---|---|---|
 | Solid | dense tools, inspectors | surface.1/2, 1 px hairline (white 6% alpha), e1 |
-| Frost | menubar, docks, sidebars, the spotlight | backdrop blur 24, tint surface.1 at ~0.72, saturate x1.3, inner highlight white 8%, e2 |
+| Frost | menubar, docks, sidebars, the launcher | backdrop blur 24, tint surface.1 at ~0.72, saturate x1.3, inner highlight white 8%, e2 |
 | Glass | transient overlays, tooltips, menus | backdrop blur 16, tint ~0.5, top rim highlight 12%, e3 |
 | Ink | text/controls directly over the scene | no surface; subtle text shadow for legibility |
 T1 reduces blur radius/resolution and drops saturate; T0 and "Reduce transparency" replace blur with an opaque tint.

@@ -15,9 +15,9 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `components::LauncherStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
-- `components::SpotlightStyle`
 
 ```rust
 /// A color in OKLab with straight (non-premultiplied) alpha.
@@ -98,8 +98,8 @@ pub enum ColorParseError {
 pub struct Components {
     /// The rows of every picker.
     pub picker: PickerStyle,
-    /// The spotlight's panel.
-    pub spotlight: SpotlightStyle,
+    /// The launcher's panel.
+    pub launcher: LauncherStyle,
 }
 impl Components {
     /// Every component setting, table by table.

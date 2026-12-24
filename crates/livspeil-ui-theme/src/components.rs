@@ -174,7 +174,7 @@ macro_rules! component_styles {
 }
 
 component_styles! {
-    /// The rows of every picker: the spotlight's and those in a dialog.
+    /// The rows of every picker: the launcher's and those in a dialog.
     PickerStyle, RawPicker, "components.picker" {
         /// Height of a row.
         row_height: f32 = 44.0, 16.0 to 200.0;
@@ -207,8 +207,8 @@ component_styles! {
         gap: f32 = 12.0, 0.0 to 100.0;
     }
 
-    /// The spotlight: the panel of a picker that floats near the top.
-    SpotlightStyle, RawSpotlight, "components.spotlight" {
+    /// The launcher: the panel of a picker that floats near the top.
+    LauncherStyle, RawLauncher, "components.launcher" {
         /// Width of the panel, kept inside the screen.
         width: f32 = 680.0, 160.0 to 4000.0;
         /// Corner radius of the panel.
@@ -233,8 +233,8 @@ component_styles! {
 pub struct Components {
     /// The rows of every picker.
     pub picker: PickerStyle,
-    /// The spotlight's panel.
-    pub spotlight: SpotlightStyle,
+    /// The launcher's panel.
+    pub launcher: LauncherStyle,
 }
 
 /// `[components]` in `theme.toml`.
@@ -242,7 +242,7 @@ pub struct Components {
 #[serde(deny_unknown_fields)]
 pub(crate) struct RawComponents {
     picker: Option<RawPicker>,
-    spotlight: Option<RawSpotlight>,
+    launcher: Option<RawLauncher>,
 }
 
 impl RawComponents {
@@ -250,8 +250,8 @@ impl RawComponents {
         if let Some(raw) = self.picker {
             raw.apply(&mut styles.picker, err)?;
         }
-        if let Some(raw) = self.spotlight {
-            raw.apply(&mut styles.spotlight, err)?;
+        if let Some(raw) = self.launcher {
+            raw.apply(&mut styles.launcher, err)?;
         }
         Ok(())
     }
@@ -261,6 +261,6 @@ impl Components {
     /// Every component setting, table by table.
     #[must_use]
     pub fn settings() -> Vec<StyleSetting> {
-        [PickerStyle::settings(), SpotlightStyle::settings()].concat()
+        [PickerStyle::settings(), LauncherStyle::settings()].concat()
     }
 }

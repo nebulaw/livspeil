@@ -28,7 +28,7 @@
 //! accent = "oklch(0.70 0.15 300)"
 //! "surface.0" = "#101014"
 //!
-//! [components.spotlight]      # one widget's sizes
+//! [components.launcher]      # one widget's sizes
 //! radius = 22
 //! ```
 

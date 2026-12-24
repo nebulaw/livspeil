@@ -268,7 +268,7 @@ Enter presses the default button unless a button has focus (then that
 one), Escape presses the cancel button (or just closes). Any button closes
 and then runs its callback; focus returns to the opener. Dialogs fade in and
 slide 8 px; sheets slide down from above the window with the Large class;
-neither scales; both fade out. A floating dialog (the spotlight,
+neither scales; both fade out. A floating dialog (the launcher,
 `Picker::float`) is the exception: it fades and scales in from 94%
 (124 ms in, 111 ms out), with corner radii of its own, a dimmed scrim and
 the Frost material, so its surface follows the theme's tier (opaque at T0,
@@ -298,7 +298,7 @@ row's icon is optional: `PickerItem::icon(name)` for a glyph of the set,
 `PickerItem::image(data)` for a picture in its own colors. The
 rounded rows and the separator stand clear of the panel's edges. The sizes are the
 theme's component styles, `[components.picker]` for the rows and
-`[components.spotlight]` for the floating panel (`docs/configuration.md`).
+`[components.launcher]` for the floating panel (`docs/configuration.md`).
 The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.

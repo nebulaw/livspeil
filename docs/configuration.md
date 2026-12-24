@@ -201,7 +201,7 @@ Scopes in use:
 |---|---|
 | `windows` | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace. |
 | `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion). `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
-| `picker` | The spotlight's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change. |
+| `picker` | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change. |
 
 A scope without an override uses the global values; `[overrides.windows]`
 does not change the workspace switch. Live Mode uses the `large` class in
@@ -247,7 +247,7 @@ e3 = ["0 14 40 / 0.6", "0 2 6 / 0.5"]
 accent = "oklch(0.70 0.15 300)"
 "surface.0" = "#101014"
 
-[components.spotlight]      # one widget's sizes
+[components.launcher]      # one widget's sizes
 radius = 22
 ```
 
@@ -294,9 +294,9 @@ against `surface.1` (a lightness difference of at least 0.30).
 
 Sizes that belong to one widget, applied as the file is saved, also to one
 that is open. `[components.picker]` is the rows of every picker (the
-spotlight's, and Dream's lists in a dialog); `[components.spotlight]` is the
-panel of the spotlight (mod+Space). `components.spotlight.dim` replaces how dark
-`scrim` is, for the spotlight only. For corners that run parallel, `radius`
+launcher's, and Dream's lists in a dialog); `[components.launcher]` is the
+panel of the launcher (mod+Space). `components.launcher.dim` replaces how dark
+`scrim` is, for the launcher only. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
 | Key | Range | Default | Meaning |
@@ -313,14 +313,14 @@ is `row_radius` plus the space around the rows.
 | `components.picker.search.icon_size` | 8 to 128 | 28 | Size of the search icon, never more than the row's height. |
 | `components.picker.search.pad_x` | 0 to 200 | 0 | Space before the search icon, inside the panel's `pad_x`. |
 | `components.picker.search.gap` | 0 to 100 | 12 | Space between the search icon and the query. |
-| `components.spotlight.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
-| `components.spotlight.radius` | 0 to 100 | 18 | Corner radius of the panel. |
-| `components.spotlight.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
-| `components.spotlight.pad_y` | 0 to 200 | 11 | Space above and below the rows. |
-| `components.spotlight.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |
-| `components.spotlight.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
-| `components.spotlight.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
-| `components.spotlight.dim` | 0 to 1 | unset | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`. |
+| `components.launcher.width` | 160 to 4000 | 680 | Width of the panel, kept inside the screen. |
+| `components.launcher.radius` | 0 to 100 | 18 | Corner radius of the panel. |
+| `components.launcher.pad_x` | 0 to 200 | 15 | Space between the panel's sides and what it holds. |
+| `components.launcher.pad_y` | 0 to 200 | 11 | Space above and below the rows. |
+| `components.launcher.top` | 0 to 1 | 0.24 | Where the panel starts, as a part of the screen's height. |
+| `components.launcher.rows` | 1 to 50 | 8 | Rows shown at once; more scroll. |
+| `components.launcher.open_scale` | 0.5 to 1 | 0.94 | The scale it opens from and closes to; 1 only fades. |
+| `components.launcher.dim` | 0 to 1 | unset | How dark the screen behind gets: 0 not at all, 1 black; unset, as `scrim`. |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

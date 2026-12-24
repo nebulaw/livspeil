@@ -199,7 +199,7 @@ impl Dialog {
     /// fades in growing in 124 ms and goes the same way in 111 ms, easing
     /// out, never overshooting. Under Reduce Motion only the fades stay.
     /// Where it stands and how large it is are the theme's
-    /// ([`SpotlightStyle`](livspeil_ui_theme::SpotlightStyle)); it is kept
+    /// ([`LauncherStyle`](livspeil_ui_theme::LauncherStyle)); it is kept
     /// inside the window.
     #[must_use]
     pub fn floating(mut self) -> Self {
@@ -298,7 +298,7 @@ impl Dialog {
             DIALOG_WIDTH
         };
         let wanted = if self.floating {
-            theme.tokens.components.spotlight.width
+            theme.tokens.components.launcher.width
         } else {
             self.width.unwrap_or(fixed)
         };
@@ -446,11 +446,11 @@ fn button_key(i: usize) -> String {
     format!("button-{i}")
 }
 
-/// The scrim's color: the theme's, as dark as the spotlight's style says
+/// The scrim's color: the theme's, as dark as the launcher's style says
 /// behind a floating dialog.
 fn scrim(theme: &Theme, floating: bool) -> Color {
     let color = theme.colors().scrim;
-    match theme.tokens.components.spotlight.dim {
+    match theme.tokens.components.launcher.dim {
         Some(dim) if floating => color.with_alpha(dim),
         _ => color,
     }
@@ -466,7 +466,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     let hidden = look != Look::Shown;
     let leaving = look == Look::Leaving;
     let pad = d.padding(theme);
-    let spotlight = theme.tokens.components.spotlight;
+    let launcher = theme.tokens.components.launcher;
     let w = d.panel_width(theme, vp.width);
     let h = d
         .panel_height(app, w)
@@ -474,7 +474,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         .max(40.0);
     let x = ((vp.width - w) / 2.0).max(0.0);
     let y = if d.floating {
-        let top = (vp.height * spotlight.top).round();
+        let top = (vp.height * launcher.top).round();
         top.min(vp.height - h - MARGIN).max(MARGIN)
     } else if d.sheet {
         0.0
@@ -531,7 +531,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             // The panel's surface follows the theme's tier (T0 opaque, T1
             // half blur, T2 full), like every Frost material.
             .material(Material::Frost)
-            .scale(if hidden { spotlight.open_scale } else { 1.0 })
+            .scale(if hidden { launcher.open_scale } else { 1.0 })
             .motion_scope(FLOAT_SCOPE)
             .transition_with(Some(Transition::Tween(time, CURVE)))
     } else {
@@ -562,7 +562,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
             bottom_left: theme.tokens.radii.lg,
         })
     } else if d.floating {
-        panel.rounded(spotlight.radius).clip()
+        panel.rounded(launcher.radius).clip()
     } else {
         panel.rounded(theme.tokens.radii.lg)
     };

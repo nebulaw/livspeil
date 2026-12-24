@@ -264,13 +264,13 @@ accent = "oklch(0.6 0.2 300)"
 #[test]
 fn theme_sets_component_styles_and_keeps_the_rest() {
     let theme = Theme::parse(
-        "[components.picker]\nrow_height = 50\n[components.spotlight]\nrows = 5\ntop = 0.1\n",
+        "[components.picker]\nrow_height = 50\n[components.launcher]\nrows = 5\ntop = 0.1\n",
     )
     .unwrap();
     let mut wanted = Theme::default().tokens.components;
     wanted.picker.row_height = 50.0;
-    wanted.spotlight.rows = 5;
-    wanted.spotlight.top = 0.1;
+    wanted.launcher.rows = 5;
+    wanted.launcher.top = 0.1;
     assert_eq!(theme.tokens.components, wanted);
 }
 
@@ -302,8 +302,8 @@ fn theme_errors_have_locations() {
         ("component", "[components.dock]\nradius = 1\n"),
         ("component-key", "[components.picker]\nheight = 1\n"),
         ("component-range", "[components.picker]\nrow_height = 0\n"),
-        ("component-nan", "[components.spotlight]\nradius = nan\n"),
-        ("component-whole", "[components.spotlight]\nrows = 2.5\n"),
+        ("component-nan", "[components.launcher]\nradius = nan\n"),
+        ("component-whole", "[components.launcher]\nrows = 2.5\n"),
     ];
     let mut out = String::new();
     for (name, src) in cases {
