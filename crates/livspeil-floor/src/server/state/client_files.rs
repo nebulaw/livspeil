@@ -17,7 +17,7 @@ use std::{
     sync::{Arc, Weak},
 };
 
-use smithay::reexports::wayland_server::backend::ClientId;
+use super::budget::Payer;
 
 /// Files one client may hold. Toolkits that draw on the CPU keep one pool
 /// for all their buffers (SCTK, Qt) or one per buffer (GTK 4, Firefox and
@@ -57,7 +57,7 @@ pub(super) struct ClientFiles {
     per_client: usize,
     per_xwayland: usize,
     /// Only clients that held a file; one strong count per file held.
-    by_client: HashMap<ClientId, Weak<Holder>>,
+    by_client: HashMap<Payer, Weak<Holder>>,
 }
 
 #[derive(Debug)]
@@ -98,9 +98,9 @@ impl ClientFiles {
         }
     }
 
-    /// One more file for `client` (Xwayland when `xwayland`), unless
-    /// it holds its cap.
-    pub(super) fn take(&mut self, client: ClientId, xwayland: bool) -> Result<HeldFile, FilesFull> {
+    /// One more file for `client` (Xwayland when `xwayland`), unless it holds
+    /// its cap. All connections of a process are one client here.
+    pub(super) fn take(&mut self, client: Payer, xwayland: bool) -> Result<HeldFile, FilesFull> {
         let cap = if xwayland {
             self.per_xwayland
         } else {
@@ -124,8 +124,8 @@ impl ClientFiles {
 
     /// The files `client` holds.
     #[cfg(test)]
-    fn held(&self, client: &ClientId) -> usize {
-        self.by_client.get(client).map_or(0, Weak::strong_count)
+    fn held(&self, client: Payer) -> usize {
+        self.by_client.get(&client).map_or(0, Weak::strong_count)
     }
 }
 
@@ -133,44 +133,22 @@ impl ClientFiles {
 mod tests {
     use super::*;
 
-    use smithay::reexports::wayland_server::{Display, backend::ClientData};
-    use std::os::unix::net::UnixStream;
+    use crate::server::ClientKey;
 
-    struct Data;
-    impl ClientData for Data {}
-
-    /// Two clients of a display that is never served, and what keeps them.
-    fn two_clients() -> (ClientId, ClientId, (Display<()>, Vec<UnixStream>)) {
-        let display = Display::<()>::new().expect("display");
-        let mut handle = display.handle();
-        let mut ends = Vec::new();
-        let mut id = || {
-            let (a, b) = UnixStream::pair().expect("pair");
-            ends.push(b);
-            handle
-                .insert_client(a, Arc::new(Data))
-                .expect("client")
-                .id()
-        };
-        let (a, b) = (id(), id());
-        (a, b, (display, ends))
-    }
+    const A: Payer = Payer::Connection(ClientKey(1));
+    const B: Payer = Payer::Connection(ClientKey(2));
 
     #[test]
     fn a_client_holds_its_cap_and_no_more_and_others_are_not_touched() {
-        let (a, b, _ends) = two_clients();
         let mut files = ClientFiles::new(Some(32));
         let held: Vec<HeldFile> = (0..8)
-            .map(|_| files.take(a.clone(), false).expect("under the cap"))
+            .map(|_| files.take(A, false).expect("under the cap"))
             .collect();
-        assert_eq!(
-            files.take(a.clone(), false).err(),
-            Some(FilesFull { cap: 8 })
-        );
-        assert!(files.take(b.clone(), false).is_ok());
+        assert_eq!(files.take(A, false).err(), Some(FilesFull { cap: 8 }));
+        assert!(files.take(B, false).is_ok());
         drop(held);
-        assert_eq!(files.held(&a), 0);
-        assert!(files.take(a, false).is_ok());
+        assert_eq!(files.held(A), 0);
+        assert!(files.take(A, false).is_ok());
     }
 
     #[test]
@@ -182,16 +160,14 @@ mod tests {
         let usual = ClientFiles::new(Some(1024));
         assert_eq!((usual.per_client, usual.per_xwayland), (256, 256));
         let mut none = ClientFiles::new(Some(3));
-        let (a, _, _ends) = two_clients();
-        assert_eq!(none.take(a, true).err(), Some(FilesFull { cap: 0 }));
+        assert_eq!(none.take(A, true).err(), Some(FilesFull { cap: 0 }));
     }
 
     #[test]
     fn clients_that_hold_nothing_are_forgotten() {
-        let (a, b, _ends) = two_clients();
         let mut files = ClientFiles::new(None);
-        drop(files.take(a, false));
-        let _kept = files.take(b, false);
+        drop(files.take(A, false));
+        let _kept = files.take(B, false);
         assert_eq!(files.by_client.len(), 1);
     }
 }

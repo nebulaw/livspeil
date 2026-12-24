@@ -8,7 +8,7 @@
 use smithay::backend::allocator::{Fourcc, Modifier, dmabuf::DmabufFlags};
 use x11rb::connection::Connection as _;
 
-use super::output_tests::{Floor, x11_app, x11_window};
+use super::output_tests::{Floor, until, x11_app, x11_window};
 use super::xwayland_tests::{kill_xwayland, quick};
 use super::*;
 
@@ -43,7 +43,6 @@ fn n184_each_x11_app_pays_for_its_own_windows() {
         matches!((one, other), (Payer::X11 { .. }, Payer::X11 { .. })),
         "an X11 app pays, not XWayland: {payers:?}"
     );
-    assert_eq!(one.client(), other.client(), "one XWayland");
     assert_ne!(one, other, "two apps");
     payers.sort_unstable();
     assert_eq!(shm, payers, "each its own pictures");
@@ -91,6 +90,39 @@ fn n201_an_x11_app_past_its_share_ends_no_other() {
     x11_window(&second, second.generate_id().expect("id"));
     floor.ask(move |state| state.shm.set_limits(8 * share, 2 * share));
     floor.until("every window opens", move |state| open(state) == 4);
+}
+
+/// N202 (A94): a process pays once, however many connections it opens, X11 or
+/// Wayland. (The tests' own process is the Floor's, so the Floor is told that
+/// its own is another.)
+#[test]
+fn n202_a_process_pays_once_for_all_its_connections() {
+    let floor = Floor::start();
+    let Some(display) = floor.x11_display() else {
+        return;
+    };
+    floor.ask(|state| state.own_process = None);
+    let apps = [x11_app(display), x11_app(display)];
+    for app in &apps {
+        x11_window(app, app.generate_id().expect("id"));
+    }
+    let mut wayland = [floor.client(), floor.client()];
+    for (client, queue) in &mut wayland {
+        until(client, queue, |c| c.frames_drawn > 0);
+        queue.roundtrip(client).expect("what it drew is sent");
+    }
+    floor.until("every window opens", |state| {
+        state.windows.iter().filter(|w| w.mapped).count() == 4
+    });
+    let payers = floor.ask(|state| {
+        let charged = state.shm.by_payer();
+        charged
+            .into_iter()
+            .map(|(payer, _)| payer)
+            .collect::<Vec<_>>()
+    });
+    let me = Process::new(std::process::id()).map(Payer::Process);
+    assert_eq!(payers, Vec::from_iter(me));
 }
 
 /// A GPU buffer of `client`, as its driver would make one, of

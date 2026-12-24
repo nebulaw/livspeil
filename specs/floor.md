@@ -446,7 +446,8 @@ the session.
     signalled, as a point keeps its timeline's file after the client destroyed
     the timeline (so a file may count more than once, never less).
 
-  A client holds at most 2048, Xwayland 8192 (it is one client for every
+  A client (all connections of a process together) holds at most 2048,
+  Xwayland 8192 (it is one client for every
   X11 app, and without glamor it makes one pool per pixmap), and neither
   more than a quarter of the process's soft limit when the server started
   (256 under an unraised 1024). Toolkits keep one pool for all their buffers
@@ -815,17 +816,28 @@ buffers each. Limits that change (Live's device made again) apply from
 then on: what is charged stays, and an app over a lower limit is refused
 until it is under it.
 
-**Who pays** (`ServerState::payer`): a Wayland client for its windows, and an X11 app for its own, as
-XWayland is one Wayland client for all of them. An X11 app is its X11
-connection, told by the resource base of its window ids: the X server
-gives each connection its base and refuses ids outside it, so an app
-cannot name another's. It sets `_NET_WM_PID` and `WM_CLASS` itself, so
-either would let it charge another app or a new name per window. An app
-that opens more connections gets more shares, as a Wayland client does;
-the total bounds both. The process behind a connection (the X-Resource
-extension) would not change that, as an app can start more processes, and
-costs a question to the X server. Until the Floor's own X11 connection is
-there, XWayland pays for every X11 window.
+**Who pays** (`ServerState::payer`, D115): the process an app's connections
+come from. However many it opens, Wayland or X11 (Wine opens an X11
+connection for each thread), it is one payer. The kernel names the process,
+not the app: for a Wayland client from its socket, as it connects; for an
+X11 window from the X server, which has it of its own socket (the X-Resource
+extension's `LocalClientPID`), asked once, when the window first has a
+surface. An app sets `_NET_WM_PID` and `WM_CLASS` itself, so either would let
+it charge another app or a new name per window.
+
+An app that starts more processes still gets more shares; the total bounds
+them. A systemd scope or cgroup was considered instead and is not used:
+everything started from one terminal would share a budget, and a process can
+ask systemd for a scope of its own.
+
+When the process is not known (it is in another PID namespace) or is the
+Floor's own (which made the socket), a Wayland client pays by its
+connection, and an X11 app by its: the resource base of its window ids,
+which the X server gives each connection. Until the Floor's own X11
+connection is there, XWayland pays for every X11 window.
+
+The files of a client (above, "File descriptors") are counted for the same
+payer, but Xwayland's for Xwayland: they come over its one connection.
 
 **No room** (`server/state/room.rs`): the window keeps the picture it had,
 or is not open yet if it had none. The newest refused buffer of each
@@ -874,10 +886,9 @@ last message (`tell_of_closed_windows`). An open window shows its last
 picture and is not told this way. A refusal not told when it comes is in
 the log at `debug`.
 
-An X11 app given the resource base of one that left less than 10 seconds ago
-inherits its episode, and is not told: the Floor does not know when an X11
-app's connection closes without asking the X server. A window of it that
-cannot open is told all the same.
+An app whose number (its process's, or its X11 connection's) is that of one
+that left less than 10 seconds ago inherits its episode, and is not told. A
+window of it that cannot open is told all the same.
 
 Live shows one notice, "Not enough graphics memory" or, for shared memory,
 "Not enough memory", with the app's name

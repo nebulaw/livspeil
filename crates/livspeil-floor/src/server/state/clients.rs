@@ -94,6 +94,7 @@ impl ServerState {
             refusals: Episodes::default(),
             waiting: WaitingCount::default(),
             planes: Planes::default(),
+            own_process: Process::new(std::process::id()),
             files: ClientFiles::new(crate::open_files::current_limit()),
             lendings: Lendings::default(),
             dmabuf: DmabufState::new(),
@@ -202,16 +203,29 @@ impl ServerState {
     /// One more file for `client`, unless it holds its cap: the caller then
     /// cuts it off.
     pub(crate) fn take_file(&mut self, client: &Client) -> Result<HeldFile, FilesFull> {
-        let xwayland = self.xwayland.client_id() == Some(client.id());
-        let taken = self.files.take(client.id(), xwayland).or_else(|_| {
+        let xwayland = x11::xwayland_key(client);
+        let holder = match (xwayland, client.get_data::<ClientState>()) {
+            (Some(key), _) => Payer::Connection(key),
+            (None, Some(data)) => data.payer(),
+            // Every client is one or the other.
+            (None, None) => return Err(FilesFull { cap: 0 }),
+        };
+        let xwayland = xwayland.is_some();
+        let taken = self.files.take(holder, xwayland).or_else(|_| {
             // Some may be of buffers gone since.
             self.planes.sweep();
-            self.files.take(client.id(), xwayland)
+            self.files.take(holder, xwayland)
         });
         if let Err(full) = &taken {
             tracing::warn!(client = ?client.id(), cap = full.cap, "floor server: a client has too many files");
         }
         taken
+    }
+
+    /// Process `pid`, if it is an app's: the Floor's own is that of the
+    /// sockets it made or was given, whoever uses them.
+    pub(super) fn app_process(&self, pid: u32) -> Option<Process> {
+        Process::new(pid).filter(|&process| Some(process) != self.own_process)
     }
 
     pub(super) fn add_client(&mut self, stream: UnixStream) {
@@ -220,10 +234,16 @@ impl ServerState {
         let data = Arc::new(ClientState {
             compositor: CompositorClientState::default(),
             key,
+            process: OnceLock::new(),
             gone: self.gone.clone(),
         });
-        if let Err(e) = self.dh.insert_client(stream, data) {
-            tracing::warn!("floor server: client refused: {e}");
+        match self.dh.insert_client(stream, data.clone()) {
+            Ok(client) => {
+                let pid = client.get_credentials(&self.dh).map_or(0, |c| c.pid);
+                let process = self.app_process(pid.try_into().unwrap_or(0));
+                let _ = data.process.set(process);
+            }
+            Err(e) => tracing::warn!("floor server: client refused: {e}"),
         }
     }
 
@@ -269,7 +289,7 @@ impl ServerState {
         let ids: Vec<u64> = self
             .gpu
             .iter()
-            .filter_map(|(&id, gpu)| (gpu.charge.payer().client() == client).then_some(id))
+            .filter_map(|(&id, gpu)| (gpu.client == client).then_some(id))
             .collect();
         for id in ids {
             self.forget_gpu(id);
@@ -297,26 +317,34 @@ impl ServerState {
         }
     }
 
-    /// Who pays for the GPU buffers of window `index`: its client, or an
-    /// X11 window's app (A77). Without the Floor's own X11
-    /// connection, which tells the apps apart, XWayland pays for all.
+    /// Who pays for what window `index` shows: the process of its app (A94).
+    /// If that is not known, its client, or an X11 window's app (A77);
+    /// without the Floor's own X11 connection, which tells the apps apart,
+    /// XWayland pays for all.
     pub(super) fn payer(&self, index: usize) -> Payer {
         let window = &self.windows[index];
+        if let Some(process) = window.process {
+            return Payer::Process(process);
+        }
         match (window.x11(), self.xwayland.reader()) {
             (Some(x), Some(reader)) => Payer::X11 {
                 xwayland: window.client,
                 app: reader.app(x.window_id()),
             },
-            _ => Payer::Client(window.client),
+            _ => Payer::Connection(window.client),
         }
     }
 
     pub(super) fn client_key(&self, surface: &WlSurface) -> Option<ClientKey> {
         let client = self.dh.get_client(surface.id()).ok()?;
+        Self::key_of(&client)
+    }
+
+    pub(super) fn key_of(client: &Client) -> Option<ClientKey> {
         client
             .get_data::<ClientState>()
             .map(|c| c.key)
-            .or_else(|| x11::xwayland_key(&client))
+            .or_else(|| x11::xwayland_key(client))
     }
 
     /// Whether `surface`'s client was cut off (a protocol error) and is

@@ -79,8 +79,9 @@ tracing = "0.1"
 # The Floor's own X11 connection to its XWayland (A34): it reads what
 # Smithay's window manager leaves to it (a window's initial
 # `_NET_WM_STATE`). Already built for Smithay's `xwayland`; the tests use
-# it as an X11 client of the display their server started.
-x11rb = "0.13"
+# it as an X11 client of the display their server started. `res` (which
+# process a window's app is, A94) adds no crate.
+x11rb = { version = "0.13", features = ["res"] }
 livspeil-inspect = { path = "../livspeil-inspect" }
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "ansi"] }
 

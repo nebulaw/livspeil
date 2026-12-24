@@ -360,6 +360,7 @@ impl ServerState {
             // Open already: this surface is the window's content from now.
             self.output.enter(&surface);
         }
+        self.learn_x11_process(index);
         if let Some(kept) = self.unpaired.remove(&surface.id()) {
             let whole = Area::whole(u32::MAX, u32::MAX);
             self.apply(
@@ -369,6 +370,21 @@ impl ServerState {
                 whole,
                 kept.release,
             );
+        }
+    }
+
+    /// Ask the X server which process X11 window `index` is of, unless it is
+    /// known: once the window has a surface, as what it shows is charged from
+    /// then, and most windows of a toolkit never show.
+    fn learn_x11_process(&mut self, index: usize) {
+        let window = &self.windows[index];
+        let (None, Some(x), Some(reader)) = (window.process, window.x11(), self.xwayland.reader())
+        else {
+            return;
+        };
+        match reader.process(x.window_id()) {
+            Ok(pid) => self.windows[index].process = self.app_process(pid),
+            Err(reader::Unresponsive) => self.xwayland.unanswered(),
         }
     }
 

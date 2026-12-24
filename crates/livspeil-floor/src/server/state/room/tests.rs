@@ -26,8 +26,8 @@ const TOTAL: Full = Full {
     memory: AppMemory::Graphics,
     share_of: None,
 };
-const ONE: Full = share(Payer::Client(ClientKey(1)));
-const OTHER: Full = share(Payer::Client(ClientKey(2)));
+const ONE: Full = share(Payer::Connection(ClientKey(1)));
+const OTHER: Full = share(Payer::Connection(ClientKey(2)));
 
 /// N187 (A77): a full total is one episode, whichever apps are refused,
 /// however long it goes on.
@@ -37,7 +37,7 @@ fn n187_a_full_total_is_one_episode_for_all_apps() {
     let start = Instant::now();
     let told: Vec<u32> = (0..60)
         .filter(|&n| {
-            let app = Payer::Client(ClientKey(u64::from(n)));
+            let app = Payer::Connection(ClientKey(u64::from(n)));
             let full = Full::of(AppMemory::Graphics, app, NoRoom::Total);
             episodes.refused(full, start + QUIET / 2 * n, HashSet::new)
         })
@@ -88,7 +88,7 @@ fn n187_new_apps_do_not_make_messages_closer() {
     let second = Duration::from_secs(1);
     let told: Vec<u32> = (0..60)
         .filter(|&n| {
-            let app = share(Payer::Client(ClientKey(u64::from(n))));
+            let app = share(Payer::Connection(ClientKey(u64::from(n))));
             episodes.refused(app, start + second * n, nobody)
         })
         .collect();

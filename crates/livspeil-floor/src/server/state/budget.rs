@@ -8,9 +8,8 @@
 //! long as the value that carries the charge, whatever becomes of the window,
 //! surface or client it was made for.
 //!
-//! Who is charged is the [`Payer`]: the Wayland client, or for an X11 window
-//! its X11 app (A77, A93), as XWayland is one Wayland client for every X11
-//! app.
+//! Who is charged is the [`Payer`]: the process an app's connections come
+//! from (A94).
 
 use std::{
     cell::{Cell, RefCell},
@@ -21,25 +20,36 @@ use std::{
 use super::ClientKey;
 use super::x11::App;
 
-/// Who is charged for what a window makes the Floor keep.
+/// A process, by its number.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub(super) enum Payer {
-    /// A Wayland client.
-    Client(ClientKey),
-    /// An X11 app of XWayland client `xwayland`.
-    X11 { xwayland: ClientKey, app: App },
+pub(super) struct Process(u32);
+
+impl Process {
+    /// Process `pid`; none is 0 (one the kernel cannot name here, as it is in
+    /// another PID namespace).
+    pub(super) fn new(pid: u32) -> Option<Self> {
+        (pid != 0).then_some(Self(pid))
+    }
 }
 
-impl Payer {
-    /// The Wayland client whose connection holds what is charged.
-    pub(super) fn client(self) -> ClientKey {
-        match self {
-            Payer::Client(client)
-            | Payer::X11 {
-                xwayland: client, ..
-            } => client,
-        }
+impl std::fmt::Display for Process {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "process {}", self.0)
     }
+}
+
+/// Who is charged for what an app makes the Floor keep. However many
+/// connections a process opens, Wayland or X11, it is one payer: the kernel
+/// names it, not the app.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub(super) enum Payer {
+    /// The process a client connected from.
+    Process(Process),
+    /// A Wayland client whose process is not known, or is the Floor's own
+    /// (it made the socket: XWayland's, or one it was given).
+    Connection(ClientKey),
+    /// An X11 app of XWayland client `xwayland` whose process is not known.
+    X11 { xwayland: ClientKey, app: App },
 }
 
 /// Why a charge does not fit.
@@ -155,7 +165,7 @@ impl Budget {
         self.0.charged.borrow().total
     }
 
-    /// What each payer is charged, in the order their clients connected.
+    /// What each payer is charged, sorted.
     pub(super) fn by_payer(&self) -> Vec<(Payer, usize)> {
         let charged = self.0.charged.borrow();
         let mut payers: Vec<_> = charged.by_payer.iter().map(|(&p, &b)| (p, b)).collect();
@@ -170,13 +180,6 @@ pub(super) struct Charge {
     ledger: Rc<Ledger>,
     payer: Payer,
     bytes: usize,
-}
-
-impl Charge {
-    /// Who is charged.
-    pub(super) fn payer(&self) -> Payer {
-        self.payer
-    }
 }
 
 impl Drop for Charge {
@@ -198,9 +201,9 @@ impl Drop for Charge {
 mod tests {
     use super::{Budget, ClientKey, NoRoom, Payer};
 
-    const FIRST: Payer = Payer::Client(ClientKey(1));
-    const SECOND: Payer = Payer::Client(ClientKey(2));
-    const THIRD: Payer = Payer::Client(ClientKey(3));
+    const FIRST: Payer = Payer::Connection(ClientKey(1));
+    const SECOND: Payer = Payer::Connection(ClientKey(2));
+    const THIRD: Payer = Payer::Connection(ClientKey(3));
 
     #[test]
     fn storage_is_bounded_fairly_and_reusable() {

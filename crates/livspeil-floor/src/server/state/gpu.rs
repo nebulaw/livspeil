@@ -69,6 +69,8 @@ impl ServerState {
         }
 
         let bytes = Self::dmabuf_bytes(buffer).ok_or(NotTaken::Unsupported)?;
+        let client = buffer.client().and_then(|client| Self::key_of(&client));
+        let client = client.ok_or(NotTaken::Unsupported)?;
         let charge = self
             .gpu_budget
             .charge(payer, bytes)
@@ -80,7 +82,8 @@ impl ServerState {
             id,
             GpuState {
                 buffer: buffer.clone(),
-                charge,
+                client,
+                _charge: charge,
                 commits: 1,
                 held: Vec::new(),
                 released: false,

@@ -335,7 +335,7 @@ mod tests {
 
     use super::*;
 
-    const CLIENT: Payer = Payer::Client(ClientKey(1));
+    const CLIENT: Payer = Payer::Connection(ClientKey(1));
     const WINDOW: WindowId = WindowId(1);
 
     fn stored(budget: &Budget, side: u32) -> StoredPicture {

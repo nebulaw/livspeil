@@ -23,6 +23,7 @@ use std::time::Duration;
 
 use x11rb::connection::Connection as _;
 use x11rb::errors::{ConnectError, ConnectionError, ReplyError};
+use x11rb::protocol::res::{ClientIdMask, ClientIdSpec, ConnectionExt as _};
 use x11rb::protocol::xproto::{Atom, AtomEnum, ConnectionExt as _, Window};
 
 use super::deadline::{self, Timed};
@@ -159,6 +160,32 @@ impl Reader {
             }
         };
         Ok(Initial { fullscreen })
+    }
+
+    /// The process whose connection made `window` (the X-Resource
+    /// extension: the kernel names it to the X server, not the app); 0 if the
+    /// server does not know, as for a window gone since.
+    pub(in crate::server::state) fn process(&self, window: Window) -> Result<u32, Unresponsive> {
+        let asked = ClientIdSpec {
+            client: window,
+            mask: ClientIdMask::LOCAL_CLIENT_PID,
+        };
+        let reply = self
+            .conn
+            .res_query_client_ids(&[asked])
+            .map_err(ReplyError::from)
+            .and_then(x11rb::cookie::Cookie::reply);
+        match reply {
+            Ok(reply) => {
+                let first = reply.ids.first().and_then(|id| id.value.first());
+                Ok(first.copied().unwrap_or(0))
+            }
+            Err(e) if deadline::timed_out(&e) => Err(Unresponsive),
+            Err(e) => {
+                tracing::debug!(window, "floor server: no process of an X11 window: {e}");
+                Ok(0)
+            }
+        }
     }
 
     /// The app `window` is of.

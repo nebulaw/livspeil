@@ -33,7 +33,7 @@ mod x11_budget_tests;
 #[cfg(test)]
 mod xwayland_tests;
 
-use budget::{Budget, Charge, NoRoom, Payer};
+use budget::{Budget, Charge, NoRoom, Payer, Process};
 use client_files::ClientFiles;
 pub(crate) use client_files::{FilesFull, HeldFile};
 use content::*;
@@ -52,8 +52,8 @@ use std::os::fd::OwnedFd;
 use std::os::unix::fs::{FileTypeExt, MetadataExt};
 use std::os::unix::net::UnixStream;
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::mpsc::SyncSender;
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use smithay::{
@@ -254,9 +254,11 @@ struct Held {
 #[derive(Debug)]
 struct GpuState {
     buffer: WlBuffer,
+    /// The client whose connection it is of.
+    client: ClientKey,
     /// A conservative byte estimate of the imported allocation, charged to
-    /// its client while the buffer lives.
-    charge: Charge,
+    /// its app while the buffer lives.
+    _charge: Charge,
     /// The number of its last commit (from 1).
     commits: u64,
     /// Its commits Live has not given back.
@@ -274,6 +276,9 @@ static SERIALS: SerialCounter = SerialCounter::new();
 pub(crate) struct ClientState {
     compositor: CompositorClientState,
     key: ClientKey,
+    /// The process it connected from, if that is an app's
+    /// ([`ServerState::app_process`]); set as it connects.
+    process: OnceLock<Option<Process>>,
     /// Clients gone, told to Live once their windows are (after the loop
     /// has cleaned their objects up).
     gone: Gone,
@@ -282,6 +287,18 @@ pub(crate) struct ClientState {
 /// Clients that disconnected, waiting to be told.
 type Gone = Arc<std::sync::Mutex<Vec<ClientKey>>>;
 type SurfaceTreeSignature = Vec<(SurfacePartId, (i32, i32))>;
+
+impl ClientState {
+    fn process(&self) -> Option<Process> {
+        self.process.get().copied().flatten()
+    }
+
+    /// Who pays for what this client makes the Floor keep.
+    fn payer(&self) -> Payer {
+        self.process()
+            .map_or(Payer::Connection(self.key), Payer::Process)
+    }
+}
 
 impl ClientData for ClientState {
     fn initialized(&self, _client: ClientId) {}
@@ -484,6 +501,9 @@ struct LayerWindow {
 struct Window {
     id: WindowId,
     client: ClientKey,
+    /// The process of its app, if known: an X11 window's once it has a
+    /// surface (XWayland's own connection says nothing of its apps).
+    process: Option<Process>,
     shell: Shell,
     /// Its surface: an `xdg_toplevel`'s from the start, an X11 window's
     /// once XWayland associated one (it goes when the window is
@@ -546,9 +566,12 @@ impl Window {
             Shell::InputMethod(popup) => Some(popup.wl_surface().clone()),
             Shell::DndIcon(surface) => Some(surface.clone()),
         };
+        let app = surface.as_ref().and_then(Resource::client);
+        let process = app.and_then(|app| app.get_data::<ClientState>()?.process());
         Window {
             id,
             client,
+            process,
             shell,
             surface,
             overlay: false,
@@ -775,6 +798,8 @@ pub(crate) struct ServerState {
     files: ClientFiles,
     /// The places of DMA-BUF planes among them.
     planes: Planes,
+    /// The Floor's own process, which is no app's.
+    own_process: Option<Process>,
     /// The shared-memory pictures Live has.
     lendings: Lendings,
     dmabuf: DmabufState,

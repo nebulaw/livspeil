@@ -202,7 +202,7 @@ pub struct Data {
     pub state: FloorState,
     pub display: Display<FloorState>,
 }
-// impl Debug, ClientData, XWaylandShellHandler, XwmHandler
+// impl Debug, XWaylandShellHandler, XwmHandler
 
 /// Fatal error of a backend.
 #[derive(Debug)]
@@ -1256,8 +1256,8 @@ pub struct XwaylandPolicy {
 /// Maximum shared-memory picture storage across all clients of one Floor.
 pub const MAX_SHM_BYTES: usize = 1 << 30;
 
-/// Maximum shared-memory picture storage charged to one client.
-pub const MAX_SHM_BYTES_PER_CLIENT: usize = 512 << 20;
+/// Maximum shared-memory picture storage charged to one app.
+pub const MAX_SHM_BYTES_PER_APP: usize = 512 << 20;
 
 /// A toplevel window of a client, numbered by the server from 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1319,6 +1319,15 @@ pub enum ContentKind {
     Game,
 }
 
+/// What the memory apps make the Floor and Live hold is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AppMemory {
+    /// GPU buffers, in graphics memory.
+    Graphics,
+    /// The pictures of shared-memory buffers, in system memory.
+    Shared,
+}
+
 /// What the server tells Live.
 #[derive(Debug)]
 pub enum FromFloor {
@@ -1341,8 +1350,10 @@ pub enum FromFloor {
         /// The first shown window of an app that shares its client with others (an X11 app: XWayland is one client for all of them).
         new_app: bool,
     },
-    /// The DMA-BUF budget has no room for a window's new GPU buffer ([`DmabufLimits`]): the window keeps the picture it had, or is not open yet if it had none, until there is.
+    /// There is no room for a window's new buffer, in the budget for GPU buffers ([`DmabufLimits`]) or for shared-memory pictures ([`MAX_SHM_BYTES`]): the window keeps the picture it had, or is not open yet if it had none, until there is.
     NoRoom {
+        /// Which memory is full.
+        memory: AppMemory,
         /// The window (Live may not know it yet).
         window: WindowId,
         /// Its title (may be empty).
