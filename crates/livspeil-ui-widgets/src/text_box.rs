@@ -38,6 +38,8 @@ pub(crate) enum Outcome {
 struct Cache {
     text: String,
     size: f32,
+    /// Letter spacing the layout was built with (em); part of the cache key.
+    tracking: f32,
     layout: TextLayout,
 }
 
@@ -47,6 +49,8 @@ pub(crate) struct TextBox {
     /// Horizontal scroll (px) keeping the caret visible.
     pub(crate) scroll: f32,
     tnum: bool,
+    /// Extra letter spacing in em; feeds both the layout and the drawn text.
+    tracking: f32,
     cache: Cache,
     last_press: Option<(Duration, Point, u8)>,
 }
@@ -63,8 +67,8 @@ impl std::fmt::Debug for TextBox {
 
 /// The editing layout's style: the font the text elements drawn from it
 /// use, so carets and selections sit on the glyphs.
-fn style_for(size: f32, tnum: bool) -> TextStyle {
-    let s = TextStyle::sized(size);
+fn style_for(size: f32, tnum: bool, tracking: f32) -> TextStyle {
+    let s = TextStyle::sized(size).with_tracking(tracking);
     if tnum {
         s.with_feature(FontFeature::TNUM)
     } else {
@@ -89,36 +93,48 @@ impl TextBox {
         let layout = TextLayout::new(
             &mut env.fonts(),
             text,
-            &style_for(size, tnum),
+            &style_for(size, tnum, 0.0),
             LayoutOptions::default(),
         );
         TextBox {
             editor: Editor::new(text),
             scroll: 0.0,
             tnum,
+            tracking: 0.0,
             cache: Cache {
                 text: text.to_owned(),
                 size,
+                tracking: 0.0,
                 layout,
             },
             last_press: None,
         }
     }
 
-    /// Rebuild the layout if the display text or size changed.
+    /// Extra letter spacing in em; the layout is rebuilt on the next
+    /// [`Self::refresh`], so the caret and selection follow the glyphs.
+    pub(crate) fn set_tracking(&mut self, tracking: f32) {
+        self.tracking = tracking;
+    }
+
+    /// Rebuild the layout if the display text, size or tracking changed.
     pub(crate) fn refresh(&mut self, env: &Env, size: f32) {
         let display = self.editor.display_text();
-        if self.cache.text != *display || (self.cache.size - size).abs() > f32::EPSILON {
+        if self.cache.text != *display
+            || (self.cache.size - size).abs() > f32::EPSILON
+            || self.cache.tracking != self.tracking
+        {
             let display = display.into_owned();
             let layout = TextLayout::new(
                 &mut env.fonts(),
                 &display,
-                &style_for(size, self.tnum),
+                &style_for(size, self.tnum, self.tracking),
                 LayoutOptions::default(),
             );
             self.cache = Cache {
                 text: display,
                 size,
+                tracking: self.tracking,
                 layout,
             };
         }
@@ -315,6 +331,7 @@ impl TextBox {
                         .absolute(Rect::new(pad_x, y, 1.0, lh))
                         .style(|s| s.size.width = livspeil_ui_layout::style::Dimension::auto())
                         .font_size(size)
+                        .tracking(self.tracking)
                         .text_color(theme.colors().text_tertiary)
                         .hit_test(false),
                 );
@@ -325,6 +342,7 @@ impl TextBox {
                     .key("text")
                     .absolute(Rect::new(x0, y, layout.width().max(1.0), lh))
                     .font_size(size)
+                    .tracking(self.tracking)
                     .text_color(text_color)
                     .hit_test(false),
             );

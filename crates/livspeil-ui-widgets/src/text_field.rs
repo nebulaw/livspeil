@@ -48,6 +48,12 @@ pub(crate) const TEXT_ACTIONS: &[&str] = &[
     actions::TEXT_KEY,
 ];
 
+/// The height a field set at the font size `font` renders at: twice the
+/// font size, so the largest size keeps a comfortable line.
+pub(crate) fn field_height(font: f32) -> f32 {
+    font * 2.0
+}
+
 /// A single-line text input.
 ///
 /// - Caret and selection from `livspeil-ui-text` layout hit testing; click
@@ -62,7 +68,9 @@ pub(crate) const TEXT_ACTIONS: &[&str] = &[
 /// - IME: the preedit is shown at the caret with a thin underline (thick
 ///   under the IME's target range); commit inserts it as one undo step.
 /// - Placeholder when empty; focus shows the caret and an accent border
-///   (plus the core focus ring when focused from the keyboard).
+///   (plus the core focus ring when focused from the keyboard). A [`bare`]
+///   field drops the frame: transparent, no border, no hover, no inner
+///   padding — text sits where its container puts it.
 ///
 /// The focusable element is named [`TextField::element_name`].
 pub struct TextField {
@@ -72,7 +80,10 @@ pub struct TextField {
     label: Option<SharedString>,
     /// `None`: as wide as what it is in.
     width: Option<f32>,
+    /// `None`: the theme's body size.
+    font_size: Option<f32>,
     disabled: bool,
+    bare: bool,
     on_change: Option<TextFn>,
     on_submit: Option<TextFn>,
     name: Option<SharedString>,
@@ -97,7 +108,9 @@ impl TextField {
             placeholder: None,
             label: None,
             width: Some(200.0),
+            font_size: None,
             disabled: false,
+            bare: false,
             on_change: None,
             on_submit: None,
             name: None,
@@ -129,6 +142,31 @@ impl TextField {
     #[must_use]
     pub fn fill(mut self) -> Self {
         self.width = None;
+        self
+    }
+
+    /// Font size in px (the theme's body size unless set); the field grows
+    /// to twice it, so a large query keeps its proportions.
+    #[must_use]
+    pub fn font_size(mut self, size: f32) -> Self {
+        self.font_size = Some(size);
+        self
+    }
+
+    /// Extra letter spacing in em, negative to tighten (macOS queries run
+    /// slightly tight at display sizes). The layout is rebuilt from it, so
+    /// the caret and selection sit on the glyphs.
+    #[must_use]
+    pub fn tracking(mut self, em: f32) -> Self {
+        self.tb.set_tracking(em);
+        self
+    }
+
+    /// No frame of its own: transparent, no border, no hover, no inner
+    /// padding. For a query field inside a panel that provides the padding.
+    #[must_use]
+    pub fn bare(mut self) -> Self {
+        self.bare = true;
         self
     }
 
@@ -164,6 +202,13 @@ impl TextField {
     #[must_use]
     pub fn text(&self) -> &str {
         self.tb.editor.text()
+    }
+
+    /// The height the field renders at: the theme's field height, or
+    /// [`field_height`] when the size is overridden.
+    fn height(&self, theme: &livspeil_ui_theme::Theme) -> f32 {
+        self.font_size
+            .map_or_else(|| metrics(theme).height, field_height)
     }
 
     /// The editor (selection, preedit, undo state).
@@ -221,7 +266,7 @@ impl TextField {
 
 /// Run `f` on the field, then fire `on_change` if the text changed.
 fn edit(view: View<TextField>, cx: &mut App, f: impl FnOnce(&mut TextField, f32) -> Outcome) {
-    let size = metrics(cx.theme()).font;
+    let size = view.read(cx).font_size.unwrap_or(metrics(cx.theme()).font);
     let changed = view.update(cx, |tf, vcx| {
         let out = f(tf, size);
         if out != Outcome::Ignored {
@@ -260,8 +305,8 @@ impl Render for TextField {
         if !focused {
             self.tb.editor.break_undo_group();
         }
-        let (height, pad) = (m.height, m.pad_x);
-        self.tb.refresh(&self.env, m.font);
+        let (height, pad) = (self.height(&theme), if self.bare { 0.0 } else { m.pad_x });
+        self.tb.refresh(&self.env, self.font_size.unwrap_or(m.font));
         // A field that fills knows its width once it has been laid out.
         let width = self.width.or_else(|| {
             let laid_out = cx.bounds(cx.find(&name)?)?;
@@ -270,39 +315,38 @@ impl Render for TextField {
         if let Some(width) = width {
             self.tb.keep_caret_visible(width - 2.0 * pad);
         }
-        let border = if focused {
-            theme.accent()
-        } else {
-            style::hairline(&theme)
-        };
         let el = div().name(name);
         let el = match self.width {
             Some(width) => el.size(width, height),
             None => el.w_full().h(height),
         };
-        let mut el = el
-            .rounded(m.radius)
-            .bg(c.surface[1])
-            .border(1.0, border)
-            .clip()
-            .transition(MotionClass::Micro)
-            .children(self.tb.elements(
-                &theme,
-                height,
-                pad,
-                focused,
-                c.text_primary,
-                self.placeholder.as_deref(),
-            ));
+        let mut el = el.clip();
+        if !self.bare {
+            let border = if focused {
+                theme.accent()
+            } else {
+                style::hairline(&theme)
+            };
+            el = el.rounded(m.radius).bg(c.surface[1]).border(1.0, border);
+        }
+        let mut el = el.transition(MotionClass::Micro).children(self.tb.elements(
+            &theme,
+            height,
+            pad,
+            focused,
+            c.text_primary,
+            self.placeholder.as_deref(),
+        ));
         el = self.semantics().apply(el);
         if self.disabled {
             return style::disabled(el, true);
         }
         let env = self.env.clone();
+        el = el.key_context("TextField").focusable();
+        if !self.bare {
+            el = el.hover(|r| r.bg(c.surface[2]));
+        }
         el = el
-            .key_context("TextField")
-            .focusable()
-            .hover(|r| r.bg(c.surface[2]))
             .on_pointer_down(move |ev, cx| {
                 env.sync_focus(cx);
                 let p = ev.position;
