@@ -10,8 +10,8 @@ use std::rc::Rc;
 
 use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Surface, SurfaceId};
 use livspeil_ui_core::{
-    App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Role,
-    Semantics, View, div, icon, text,
+    App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Phase,
+    PointerFilter, Role, Semantics, View, div, icon, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
@@ -317,13 +317,7 @@ pub(crate) fn window(
     if !interactive {
         return frame.child(buttons(id, false, filled, shared, theme));
     }
-    frame = frame
-        .on_pointer_down(move |_, cx| {
-            if shown(live, cx, id) {
-                let _ = command(live, cx, Command::Focus(id));
-            }
-        })
-        .child(drop_overlay(radius, layers.drop, theme));
+    frame = focus_on_press(frame, id, live).child(drop_overlay(radius, layers.drop, theme));
     if !filled {
         for edge in EDGES {
             frame = frame.child(handle(edge, id, shared));
@@ -378,7 +372,13 @@ fn fullscreen(
     if !interactive {
         return frame;
     }
-    frame.on_pointer_down(move |_, cx| {
+    focus_on_press(frame, id, live)
+}
+
+/// A press anywhere in the frame of `id` focuses it before anything inside hears
+/// of the press: its app then has the keyboard when the press comes (A99).
+fn focus_on_press(frame: Element, id: SurfaceId, live: Model<Live>) -> Element {
+    frame.on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
         if shown(live, cx, id) {
             let _ = command(live, cx, Command::Focus(id));
         }

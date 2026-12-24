@@ -16,7 +16,7 @@ use std::{
 use livspeil_desk::{Command, Desktop, Launch, Rect, Surface, SurfaceId};
 use livspeil_floor::{
     DmabufLayout,
-    testclient::{ClientConfig, TestClient},
+    testclient::{ClientConfig, Heard, TestClient},
 };
 use livspeil_gpu_interop::dev_minor;
 use livspeil_live::nested::Nested;
@@ -162,10 +162,10 @@ impl Fx {
     }
 
     fn command(&mut self, command: Command) {
-        let _ = self
-            .m
-            .live
-            .update(&mut self.h.app, |l, _| l.command(command));
+        let _ = self.m.live.update(&mut self.h.app, |l, cx| {
+            cx.notify();
+            l.command(command)
+        });
         self.step();
     }
 
@@ -451,6 +451,54 @@ fn n31_a_click_with_ctrl_held_comes_with_ctrl() {
     fx.until("clicked again", |fx| fx.client(i).buttons.len() == 4);
     let held: Vec<bool> = fx.client(i).button_mods.iter().map(|&m| m != 0).collect();
     assert_eq!(held, [true, true, false, false]);
+}
+
+/// N232 (A99): a press in a window without the keyboard: its app has the
+/// keyboard before it hears the press, also when the press closes another app's
+/// menu, whose grab held the keyboard.
+#[test]
+fn n232_the_window_pressed_has_the_keyboard_before_the_press() {
+    let mut fx = fx();
+    let a = fx.open("a");
+    let b = fx.open("b");
+    for menu in [false, true] {
+        let id = fx.id("a");
+        fx.command(Command::Focus(id));
+        fx.until("a has the keyboard", |fx| {
+            fx.client(a).keyboard_focus && !fx.client(b).keyboard_focus
+        });
+        if menu {
+            let at = part(&fx, "a", &["content", "wayland"]);
+            fx.h.pointer_move(at.x + 40.0, at.y + 30.0);
+            fx.h.pointer_down(at.x + 40.0, at.y + 30.0);
+            fx.until("a's press", |fx| !fx.client(a).buttons.is_empty());
+            let qh = fx.clients[a].queue.handle();
+            let serial = fx.client(a).pointer_serial;
+            fx.h.pointer_up(at.x + 40.0, at.y + 30.0);
+            fx.clients[a]
+                .client
+                .create_grabbing_popup(&qh, (80, 40), (30, 20), serial)
+                .expect("xdg popup");
+            fx.until("a's menu", |fx| fx.client(a).popup_configured);
+        }
+        fx.clients[b].client.heard.clear();
+        let at = part(&fx, "b", &["content", "wayland"]);
+        let (x, y) = (at.x + at.width - 20.0, at.y + at.height - 20.0);
+        fx.h.click(x, y);
+        let pressed = |h: &Heard| matches!(h, Heard::Button { pressed: true, .. });
+        fx.until("b's press and keyboard", |fx| {
+            fx.client(b).heard.iter().any(pressed) && fx.client(b).keyboard_focus
+        });
+        let heard = &fx.client(b).heard;
+        let keyboard = heard
+            .iter()
+            .position(|h| matches!(h, Heard::KeyboardEnter { .. }));
+        assert!(
+            keyboard.is_some() && keyboard < heard.iter().position(pressed),
+            "menu open: {menu}: {heard:?}"
+        );
+        assert!(!menu || fx.client(a).popup_done, "a's menu closed");
+    }
 }
 
 /// The bounds of window `title`'s part at `path` (keys below the window).

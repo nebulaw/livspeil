@@ -34,7 +34,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77 (nested Live; N36, N37 and N39 on this machine's GPU) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
 | `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
@@ -527,6 +527,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N229 | Two frames without an answer, one overdue, as the output starts afresh; their answers come later (A64, `session_host/state/tests/submit.rs`; the record alone: `livspeil-ui-compositor/src/flight.rs`) | The Floor hears once of each window's content, also what both carried; the late answers tell it nothing |
 | N230 | An app's buffer given to the screen as it is; its answer comes after the deadline and says that it was never shown (A64, `session_host/state/tests/unshown.rs`) | Live composes a frame; a buffer that was shown draws nothing |
 | N231 | A process that listens is sent `SIGINT`, `SIGTERM` or `SIGHUP`, `SIGHUP` right after it, and the signal again later (A100, `crates/livspeil-live/tests/stop.rs`) | It is told and goes on, both together being one request; the later one ends it at once with code 130 |
+| N232 | A press in the window without the keyboard, plainly and with another app's menu open (A99, `crates/livspeil-live/tests/nested`) | Its app has the keyboard before it hears the press; the menu closed |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the
