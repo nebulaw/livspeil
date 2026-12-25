@@ -33,8 +33,9 @@ impl Txn {
         }
     }
 
-    /// Make the batch permanent: queue its events.
+    /// Make the batch permanent: queue its events and say what it touched.
     pub(crate) fn commit(self, tree: &mut Tree) {
+        tree.moved.extend(self.originals.into_keys());
         for event in self.events {
             tree.events.push(event);
         }
@@ -237,18 +238,23 @@ impl Tree {
                 delay,
                 tag,
             } => {
-                // D106: the kind of the new change decides, a grab always continues.
-                let finish_old = !matches!(how, How::Grab { .. })
-                    && self.motion.resolve_interrupt(kind) == Interrupt::Finish;
+                // D106: the kind of the new change decides, a grab always
+                // continues. Only what a pointer let go may pass its target.
+                let grabbed = matches!(how, How::Grab { .. });
+                let finish_old =
+                    !grabbed && self.motion.resolve_interrupt(kind) == Interrupt::Finish;
                 if delay > MAX_DELAY || velocity.is_some_and(|v| v.0.iter().any(|c| !c.is_finite()))
                 {
                     return Err(ApplyError::InvalidMotion);
                 }
-                let style = match self.motion.resolve_settled(
-                    None,
-                    kind.class(),
-                    prop.kind().property_kind(),
-                ) {
+                let spec = self
+                    .motion
+                    .resolve_change(kind, prop.kind().property_kind());
+                let style = match if grabbed {
+                    spec
+                } else {
+                    spec.without_overshoot()
+                } {
                     MotionSpec::Instant => Style::Curve {
                         duration: 0.0,
                         easing: Easing::Linear,

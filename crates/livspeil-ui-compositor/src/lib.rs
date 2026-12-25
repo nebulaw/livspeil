@@ -25,6 +25,9 @@
 //! a client repeatedly opening and closing windows cannot grow compositor
 //! state without limit.
 //!
+//! Whoever shows the scene asks [`Tree::take_moved`] which nodes are seen
+//! differently since it last asked, so a frame costs what moved.
+//!
 //! This crate intentionally does not know about Desk surfaces, Wayland
 //! buffers, GPU objects or the Shell process. Those adapters belong in later
 //! stages. In particular, Floor's `FloorSender` is not reused as a wire
@@ -90,6 +93,8 @@ pub use node::FlatNode;
 pub use props::{Prop, PropKind, Properties, Velocity};
 pub use tree::Tree;
 
+#[cfg(test)]
+mod moved_tests;
 #[cfg(test)]
 mod tests;
 

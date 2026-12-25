@@ -28,6 +28,10 @@ pub struct Tree {
     pub(crate) nodes: BTreeMap<NodeId, Node>,
     pub(crate) active: BTreeSet<NodeId>,
     pub(crate) departing: BTreeSet<NodeId>,
+    /// The nodes seen differently since [`Tree::take_moved`] last took them.
+    /// Written where a batch commits and where a tick advances a node, and
+    /// never larger than the nodes there are plus those removed in between.
+    pub(crate) moved: BTreeSet<NodeId>,
     /// The highest id ever created. A new id must exceed it, so a removed id
     /// is never reused and a late event cannot be misattributed.
     pub(crate) high_water: u64,
@@ -50,6 +54,7 @@ impl Tree {
             nodes: BTreeMap::from([(ROOT, Node::new(None, Content::Group))]),
             active: BTreeSet::new(),
             departing: BTreeSet::new(),
+            moved: BTreeSet::new(),
             high_water: ROOT.0,
             motion: MotionConfig::default(),
             now: Duration::ZERO,
@@ -203,11 +208,14 @@ impl Tree {
         self.now = now;
         let nodes = &mut self.nodes;
         let events = &mut self.events;
+        let moved = &mut self.moved;
         self.active.retain(|id| {
             let Some(node) = nodes.get_mut(id) else {
                 return false;
             };
-            node.advance(*id, now, settle, events);
+            if node.advance(*id, now, settle, events) {
+                moved.insert(*id);
+            }
             node.is_animating()
         });
         self.remove_departed();
@@ -244,6 +252,13 @@ impl Tree {
         self.subtree(root)
             .iter()
             .all(|id| !self.active.contains(id))
+    }
+
+    /// The nodes changed or moved since the last call, by id: created, set,
+    /// moved by a tick, given another parent or flags, or removed (it is no
+    /// longer in the tree then). At rest it is empty and allocates nothing.
+    pub fn take_moved(&mut self) -> Vec<NodeId> {
+        std::mem::take(&mut self.moved).into_iter().collect()
     }
 
     /// Drain all currently queued events in FIFO order, with the count of

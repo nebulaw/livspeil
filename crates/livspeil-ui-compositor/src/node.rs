@@ -184,16 +184,17 @@ impl Node {
 
     /// Move every running property to `now`; a settled one emits `Finished`.
     /// A frozen node does not move. With `settle`, every motion jumps to its
-    /// target (a stalled clock). Allocates nothing.
+    /// target (a stalled clock). Allocates nothing. Returns whether the clock
+    /// ran, that is, whether the node may be seen differently now.
     pub(crate) fn advance(
         &mut self,
         id: NodeId,
         now: Duration,
         settle: bool,
         out: &mut EventQueue,
-    ) {
+    ) -> bool {
         if self.flags.contains(NodeFlags::FROZEN) {
-            return;
+            return false;
         }
         for kind in PropKind::all() {
             let slot = kind.index();
@@ -231,5 +232,6 @@ impl Node {
                 self.motions[slot] = Some(motion);
             }
         }
+        true
     }
 }

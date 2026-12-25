@@ -31,7 +31,8 @@ pub enum How {
     },
     /// Like [`How::Animate`], for a motion a finger or pointer takes over
     /// (D106): it always continues from what is seen, whatever `interrupt`
-    /// says for `kind`, and `velocity: None` keeps the running velocity.
+    /// says for `kind`, `velocity: None` keeps the running velocity, and a
+    /// spring the person set keeps its damping.
     Grab {
         /// The semantic reason for choosing a motion profile.
         kind: ChangeKind,

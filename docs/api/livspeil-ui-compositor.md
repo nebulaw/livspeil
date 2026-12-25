@@ -505,7 +505,7 @@ pub enum How {
         /// Correlates the resulting event with a caller operation.
         tag: Tag,
     },
-    /// Like [`How::Animate`], for a motion a finger or pointer takes over (D106): it always continues from what is seen, whatever `interrupt` says for `kind`, and `velocity: None` keeps the running velocity.
+    /// Like [`How::Animate`], for a motion a finger or pointer takes over (D106): it always continues from what is seen, whatever `interrupt` says for `kind`, `velocity: None` keeps the running velocity, and a spring the person set keeps its dampi...
     Grab {
         /// The semantic reason for choosing a motion profile.
         kind: ChangeKind,
@@ -704,6 +704,8 @@ impl Tree {
     pub fn flatten(&self) -> Vec<FlatNode>;
     /// Advance all unfrozen motion to `now`.
     pub fn tick(&mut self, now: Duration) -> Result<(), TickError>;
+    /// The nodes changed or moved since the last call, by id: created, set, moved by a tick, given another parent or flags, or removed (it is no longer in the tree then).
+    pub fn take_moved(&mut self) -> Vec<NodeId>;
     /// Drain all currently queued events in FIFO order, with the count of events lost to overflow since the last drain.
     pub fn take_events(&mut self) -> Events;
 }
