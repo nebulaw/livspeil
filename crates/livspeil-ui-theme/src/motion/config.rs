@@ -382,16 +382,21 @@ impl MotionConfig {
             };
             let micro = pick(raw_profile.micro, base.map(|b| b.micro), "micro")?;
             let standard = pick(raw_profile.standard, base.map(|b| b.standard), "standard")?;
+            let names_large = raw_profile.large.is_some();
             let large = pick(raw_profile.large, base.map(|b| b.large), "large")?;
             let profile = MotionProfile {
                 micro,
                 standard,
                 large,
-                // One of the person's own may leave it out: windows then move as
-                // its large things do.
+                // Without one, windows move as the large things the profile
+                // names, or as the built-in one has them.
                 window: pick(
                     raw_profile.window,
-                    base.map(|b| b.window).or(Some(large)),
+                    if names_large {
+                        Some(large)
+                    } else {
+                        base.map(|b| b.window)
+                    },
                     "window",
                 )?,
             };

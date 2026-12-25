@@ -648,4 +648,7 @@ fn a_profile_of_ones_own_moves_windows_as_its_large_things_unless_it_says() {
     assert!((response(own) - 0.3).abs() < 1e-6);
     let said = format!("{own}window = {{ response = 0.5, damping = 1.0 }}\n");
     assert!((response(&said) - 0.5).abs() < 1e-6);
+    // The same where only `large` of a built-in profile is one's own.
+    let large = "[profiles.snappy]\nlarge = { response = 0.4, damping = 1.0 }\n";
+    assert!((response(large) - 0.4).abs() < 1e-6);
 }
