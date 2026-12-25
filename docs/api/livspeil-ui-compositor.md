@@ -371,6 +371,9 @@ pub const MAX_NODES: usize = 65_536;
 /// How far above the highest id ever created a new node's id may be.
 pub const MAX_ID_JUMP: u64 = MAX_CHANGES as u64;
 
+/// The maximum number of changes in one batch.
+pub const MAX_CHANGES: usize = 4096;
+
 /// Why an atomic change batch was rejected.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ApplyError {

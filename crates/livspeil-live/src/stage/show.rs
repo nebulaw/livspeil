@@ -117,15 +117,15 @@ impl Show {
         self.show_moved(app);
     }
 
-    /// The pointer lets window `id` go at `velocity` (pixels per second).
-    /// Call it after the command that places the window: it moves from where
+    /// The pointer lets window `id` go, thrown at `velocity` (pixels per
+    /// second) or, without one, only put down. Call it after the command that places the window: it moves from where
     /// it is seen to `rect`, or without one to where it was before.
     pub(crate) fn let_go(
         &mut self,
         app: &mut App,
         id: SurfaceId,
         rect: Option<Rect>,
-        velocity: Vec2,
+        velocity: Option<Vec2>,
     ) {
         self.stage.let_go(id, rect, velocity);
         self.show_moved(app);
@@ -135,7 +135,7 @@ impl Show {
     /// has it, or to where it was before.
     pub(crate) fn let_all_go(&mut self, app: &mut App, placed: impl Fn(SurfaceId) -> Option<Rect>) {
         for id in self.stage.held() {
-            self.stage.let_go(id, placed(id), Vec2::ZERO);
+            self.stage.let_go(id, placed(id), None);
         }
         self.show_moved(app);
     }

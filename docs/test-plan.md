@@ -282,6 +282,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J71 | Close a window and press where it still fades, over another | The window under it has the press (A58) |
 | J72 | Send a window to another workspace, and back at once | It leaves as itself and turns round, nothing jumps (A58) |
 | J73 | Fill, with the built-in settings and with `[changes.resize] speed = 0.5` | It takes the time the settings say (A58) |
+| J74 | Resize a tile while its app goes; drag a tile and press mod+F | Every window goes to its place, fully opaque (A58) |
+| J75 | Send a window away; its app closes before it is gone | It goes on fading where it is seen (A58) |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was

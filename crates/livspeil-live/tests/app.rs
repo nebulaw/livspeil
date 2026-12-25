@@ -2814,3 +2814,65 @@ fn j73_windows_move_for_as_long_as_the_settings_say() {
     let slow = frames("[changes.resize]\nspeed = 0.5\n");
     assert!(slow > usual * 3 / 2, "{slow} of {usual}");
 }
+
+/// However a drag ends, no window stays where it had it (A58, S5): the resized
+/// window's app goes, and a dragged tile is filled by key.
+#[test]
+fn j74_a_drag_that_loses_its_window_lets_every_window_go() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let one = f.id("Window 1");
+    let c = f.seen(f.part("Window 1", &["right"])).center();
+    f.h.pointer_down(c.x, c.y);
+    f.h.pointer_move(c.x + 60.0, c.y);
+    f.h.step();
+    f.command(Command::ForceClose(one));
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(f.rect("Window 2")));
+    f.h.pointer_up(c.x + 60.0, c.y);
+    f.settle();
+
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let one = f.id("Window 1");
+    let at = f.title_bar("Window 1");
+    f.h.pointer_down(at.x, at.y);
+    f.h.pointer_move(at.x + 80.0, at.y + 40.0);
+    f.h.step();
+    f.command(Command::Fill(one));
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+    assert_eq!(f.opacity("window:Window 1"), 1.0);
+    f.h.pointer_up(at.x + 80.0, at.y + 40.0);
+    f.settle();
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+}
+
+/// A window that closes while it leaves goes on fading where it is seen
+/// (A58, S5).
+#[test]
+fn j75_a_window_closed_while_it_is_sent_away_fades_where_it_is_seen() {
+    let mut f = fx();
+    f.key("n");
+    f.key("1");
+    let one = f.id("Window 1");
+    let live = f.m.live;
+    for command in [
+        Command::ToWorkspace {
+            surface: one,
+            index: 1,
+        },
+        Command::ForceClose(one),
+    ] {
+        live.update(&mut f.h.app, |l, cx| {
+            cx.notify();
+            l.command(command).unwrap();
+        });
+        f.h.step();
+    }
+    let group = f.el("workspace:1");
+    let leaving = f.el("leaving:Window 1");
+    assert!(f.h.app.bounds_within(leaving, group).is_some());
+    f.settle();
+    assert!(f.h.app.find("leaving:Window 1").is_none());
+}

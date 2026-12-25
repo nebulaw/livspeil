@@ -1040,8 +1040,8 @@ these slices make visible.
   off.
 - `interrupt` (D106, replacing the "Motion Jump" setting): per kind of
   motion, what a new input does to a running one, `continue` or `finish`.
-  Not built (board A58); today a workspace switch finishes through Live's
-  own legacy path and window motion continues.
+  Windows follow it; a workspace switch still always finishes, through
+  Live's own path, until S6 (board A58).
 - Config errors (a broken `rules.toml`) are printed in the terminal and
   shown as a notice in Live (section 9); they will take the Shell's style
   when the Shell exists.

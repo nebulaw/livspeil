@@ -578,7 +578,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             shared
                 .stage
                 .borrow_mut()
-                .let_go(cx, id, placed, drag.velocity);
+                .let_go(cx, id, placed, Some(drag.velocity));
             shared.drive(cx);
         }
         DragPhase::End => {
@@ -586,7 +586,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             // made first, so nothing springs towards where it was before.
             let _ = command(live, cx, Command::Move { surface: id, to });
             let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
-            shared.stage.borrow_mut().let_go(cx, id, placed, Vec2::ZERO);
+            shared.stage.borrow_mut().let_go(cx, id, placed, None);
             shared.drive(cx);
         }
         DragPhase::Cancel => {
@@ -594,7 +594,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             shared
                 .stage
                 .borrow_mut()
-                .let_go(cx, id, None, drag.velocity);
+                .let_go(cx, id, None, Some(drag.velocity));
             shared.drive(cx);
         }
     }
@@ -712,6 +712,10 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         shared.drive(cx);
     }
     let Some(base) = shared.stage.borrow().taken_at(id) else {
+        // The window is gone; the tiles that followed it are not.
+        if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
+            give_up_resize(shared, cx);
+        }
         return;
     };
     let d = DesktopDrag::of(ev, cx).total;
@@ -757,17 +761,20 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
             });
             shared.drive(cx);
         }
-        DragPhase::Cancel => {
-            live.update(cx, |l, _| {
-                let all: Vec<SurfaceId> = l.desktop().stack().map(Surface::id).collect();
-                for s in all {
-                    l.resized(s);
-                }
-            });
-            shared.stage.borrow_mut().let_all_go(cx, |_| None);
-            shared.drive(cx);
-        }
+        DragPhase::Cancel => give_up_resize(shared, cx),
     }
+}
+
+/// Every window goes back to where the desktop has it, and its client is told.
+fn give_up_resize(shared: &Shared, cx: &mut EventCx<'_>) {
+    shared.live.update(cx, |l, _| {
+        let all: Vec<SurfaceId> = l.desktop().stack().map(Surface::id).collect();
+        for s in all {
+            l.resized(s);
+        }
+    });
+    shared.stage.borrow_mut().let_all_go(cx, |_| None);
+    shared.drive(cx);
 }
 
 /// `base` with the sides of `edge` moved by `dx`, `dy`, never narrower or

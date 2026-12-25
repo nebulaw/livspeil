@@ -455,23 +455,24 @@ impl Book {
         vec![now(p.node, frame(rect))]
     }
 
-    /// The pointer lets window `id` go; the desktop has it at `rect`, or
-    /// where it was.
+    /// The pointer lets window `id` go, seen at `seen`; the desktop has it at
+    /// `rect`, or where it was. See [`super::Stage::let_go`].
     pub(super) fn let_go(
         &mut self,
         id: SurfaceId,
+        seen: Rect,
         rect: Option<Rect>,
-        velocity: Velocity,
+        velocity: Option<Velocity>,
     ) -> Vec<Change> {
         let Some(p) = self.windows.get_mut(&id).filter(|p| p.held) else {
             return Vec::new();
         };
         let rect = rect.unwrap_or(p.rect);
-        let kind = change_of_place(p.rect, rect);
+        let kind = change_of_place(seen, rect);
         p.held = false;
         p.rect = rect;
-        vec![
-            Change::Set {
+        let placed = match velocity {
+            Some(velocity) => Change::Set {
                 node: p.node,
                 prop: frame(rect),
                 how: How::Grab {
@@ -481,6 +482,10 @@ impl Book {
                     tag: Tag::default(),
                 },
             },
+            None => animate(p.node, frame(rect), kind),
+        };
+        vec![
+            placed,
             animate(p.node, Prop::Opacity(1.0), ChangeKind::Fade),
         ]
     }

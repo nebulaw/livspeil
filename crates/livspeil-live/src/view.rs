@@ -62,6 +62,8 @@ struct Win {
     look: Look,
     /// Drawn as one on its way to another workspace.
     leaving: bool,
+    /// The workspace it is drawn in.
+    drawn_in: WorkspaceId,
 }
 
 /// A closed window on its way out, drawn on the workspace it was on.
@@ -431,13 +433,14 @@ impl DesktopView {
                 // The drop target overlay shows only while a tile is
                 // dragged over this one.
                 App::layer(cx, view.id(), DROP).set_opacity(cx, 0.0);
-                let leaving = false;
+                let (leaving, drawn_in) = (false, look.workspace);
                 self.windows.insert(
                     id,
                     Win {
                         view,
                         look,
                         leaving,
+                        drawn_in,
                     },
                 );
                 view
@@ -450,11 +453,11 @@ impl DesktopView {
     /// Window `id` has closed: its view goes, once the stage no longer shows
     /// it.
     fn close_window(&mut self, cx: &mut ViewContext<'_, Self>, id: SurfaceId) {
-        let Some(Win { view, look, .. }) = self.windows.remove(&id) else {
+        let Some(Win { view, drawn_in, .. }) = self.windows.remove(&id) else {
             return;
         };
         if self.stage.borrow().is_closing(id) {
-            let workspace = look.workspace;
+            let workspace = drawn_in;
             view.update(cx, |w, vcx| {
                 (w.leaving, w.focused) = (true, false);
                 vcx.notify();
@@ -475,6 +478,9 @@ impl DesktopView {
         }
         for (id, win) in &mut self.windows {
             let leaving = self.stage.borrow().is_leaving(*id);
+            if let Some(space) = self.stage.borrow().space(*id) {
+                win.drawn_in = space;
+            }
             if std::mem::replace(&mut win.leaving, leaving) != leaving {
                 win.view.update(cx, |w, vcx| {
                     w.leaving = leaving;

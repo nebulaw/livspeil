@@ -296,6 +296,54 @@ fn more_windows_than_may_be_leaving_close_at_once() {
 }
 
 #[test]
+fn more_changes_than_one_batch_takes_are_all_made() {
+    let mut f = fixture("");
+    let mut all = Vec::new();
+    for _ in 0..16 {
+        let client = f.desktop.connect(Launch::User).unwrap();
+        for _ in 0..60 {
+            let request = Request::OpenWindow {
+                title: "w".into(),
+                app_id: "test.w".into(),
+                size: Size::new(600.0, 400.0),
+            };
+            let Ok(Reply::Opened(id)) = f.desktop.request(client, request) else {
+                panic!("no window");
+            };
+            all.push(id);
+        }
+    }
+    let changes = f.stage.tree.len() + all.len() * 6;
+    assert!(changes > MAX_CHANGES, "{changes}");
+    f.follow();
+    f.settle();
+}
+
+#[test]
+fn a_resize_given_up_settles_as_a_resize_without_a_bounce() {
+    let spring = "{ response = 0.3, damping = 0.4 }";
+    let mut f = fixture(&format!(
+        "profile = \"springy\"\n[changes.move]\nspeed = 0\n[profiles.springy]\n\
+         micro = {spring}\nstandard = {spring}\nlarge = {spring}\n"
+    ));
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.stage.hold(w, false);
+    f.stage.drag(
+        w,
+        Rect::new(home.x, home.y, home.width + 200.0, home.height),
+    );
+    f.stage.let_go(w, None, None);
+    let mut widths = Vec::new();
+    while f.step() {
+        widths.push(f.seen(w).0.width);
+    }
+    assert!(widths[0] > home.width + 1.0, "it does not jump: {widths:?}");
+    assert!(widths.iter().all(|w| *w >= home.width - 0.01), "{widths:?}");
+}
+
+#[test]
 fn a_window_moves_from_where_it_is_seen_and_only_on_the_shown_workspace() {
     let mut f = fixture("");
     f.two_spaces();
@@ -331,7 +379,7 @@ fn a_held_window_follows_the_pointer_and_settles_with_its_speed() {
     assert_eq!(f.seen(w).0, at);
     // Let go moving away from home: it goes on a little, then settles, and
     // does not pass its place.
-    f.stage.let_go(w, Some(home), Vec2::new(1500.0, 0.0));
+    f.stage.let_go(w, Some(home), Some(Vec2::new(1500.0, 0.0)));
     f.step();
     assert!(x_of(&f, w) > at.x, "it keeps the speed of the hand");
     let mut least = f32::MAX;
@@ -582,7 +630,7 @@ fn hostile_orders_end_as_the_desktop_has_it() {
                 }
                 (4 | 5, Some(w)) => {
                     let at = f.placed(w);
-                    f.stage.let_go(w, Some(at), Vec2::new(-900.0, 400.0));
+                    f.stage.let_go(w, Some(at), Some(Vec2::new(-900.0, 400.0)));
                     None
                 }
                 (6, _) => {
@@ -614,7 +662,7 @@ fn hostile_orders_end_as_the_desktop_has_it() {
         for i in 0..f.desktop.workspaces().len() {
             let on: Vec<_> = f.desktop.stack_on(i).map(|s| (s.id(), s.rect())).collect();
             for (w, at) in on {
-                f.stage.let_go(w, Some(at), Vec2::ZERO);
+                f.stage.let_go(w, Some(at), None);
             }
         }
         for _ in 0..200 {

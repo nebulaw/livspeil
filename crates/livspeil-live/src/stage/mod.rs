@@ -25,7 +25,9 @@ mod tests;
 use std::time::Duration;
 
 use livspeil_desk::{Rect, SurfaceId, WorkspaceId};
-use livspeil_ui_compositor::{Change, How, NodeFlags, NodeId, Prop, PropKind, Tree, Velocity};
+use livspeil_ui_compositor::{
+    Change, How, MAX_CHANGES, NodeFlags, NodeId, Prop, PropKind, Tree, Velocity,
+};
 use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::MotionConfig;
 
@@ -89,12 +91,20 @@ impl Stage {
         self.apply(changes);
     }
 
-    /// The pointer lets window `id` go at `velocity` (pixels per second):
-    /// it moves to `rect`, where the desktop has it, or without one to where
-    /// the desktop had it before.
-    pub(crate) fn let_go(&mut self, id: SurfaceId, rect: Option<Rect>, velocity: Vec2) {
-        let velocity = Velocity([velocity.x, velocity.y, 0.0, 0.0]);
-        let changes = self.book.let_go(id, rect, velocity);
+    /// The pointer lets window `id` go: it moves to `rect`, where the
+    /// desktop has it, or without one to where the desktop had it before.
+    /// Thrown at `velocity` (pixels per second) it goes on from that, and a
+    /// spring the person set keeps its bounce; put down (`None`) it settles.
+    pub(crate) fn let_go(&mut self, id: SurfaceId, rect: Option<Rect>, velocity: Option<Vec2>) {
+        let Some(seen) = self
+            .book
+            .node(id)
+            .and_then(|n| changes::seen(&self.tree, n))
+        else {
+            return;
+        };
+        let velocity = velocity.map(|v| Velocity([v.x, v.y, 0.0, 0.0]));
+        let changes = self.book.let_go(id, seen, rect, velocity);
         self.apply(changes);
     }
 
@@ -179,15 +189,22 @@ impl Stage {
         if changes.is_empty() {
             return;
         }
-        if self.tree.apply(changes.iter().copied()).is_err() {
+        // In parts the scene takes; all are applied before anything is seen.
+        let mut still = false;
+        for part in changes.chunks(MAX_CHANGES) {
+            if self.tree.apply(part.iter().copied()).is_ok() {
+                continue;
+            }
             // More windows close at once than may be leaving: they go without
             // motion. The scene ends as the desktop has it either way.
-            if let Err(e) = self.tree.apply(changes.into_iter().map(at_once)) {
+            still = true;
+            if let Err(e) = self.tree.apply(part.iter().copied().map(at_once)) {
                 debug_assert!(false, "the stage's changes do not fit the scene: {e}");
                 eprintln!("livspeil-live: the stage is out of step with the desktop: {e}");
             }
-            let changes = self.book.settle_all();
-            let _ = self.tree.apply(changes);
+        }
+        if still {
+            self.settle_all();
         }
         self.settle();
     }
@@ -201,14 +218,25 @@ impl Stage {
             if events.is_empty() {
                 return;
             }
-            let changes = if events.needs_resync() {
-                self.book.settle_all()
-            } else {
-                self.book.settled(&events.events)
-            };
-            if self.tree.apply(changes).is_err() {
-                let changes = self.book.settle_all();
-                let _ = self.tree.apply(changes);
+            if events.needs_resync() {
+                self.settle_all();
+                continue;
+            }
+            let changes = self.book.settled(&events.events);
+            for part in changes.chunks(MAX_CHANGES) {
+                if self.tree.apply(part.iter().copied()).is_err() {
+                    debug_assert!(false, "what follows a motion does not fit the scene");
+                }
+            }
+        }
+    }
+
+    /// Nothing waits for a motion any more.
+    fn settle_all(&mut self) {
+        let changes = self.book.settle_all();
+        for part in changes.chunks(MAX_CHANGES) {
+            if self.tree.apply(part.iter().copied()).is_err() {
+                debug_assert!(false, "what waited does not fit the scene");
             }
         }
     }

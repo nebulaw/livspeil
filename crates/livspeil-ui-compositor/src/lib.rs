@@ -76,7 +76,8 @@ pub const MAX_TICK_GAP: Duration = Duration::from_secs(60);
 pub const MAX_NODES: usize = 65_536;
 /// How far above the highest id ever created a new node's id may be.
 pub const MAX_ID_JUMP: u64 = MAX_CHANGES as u64;
-pub(crate) const MAX_CHANGES: usize = 4096;
+/// The maximum number of changes in one batch.
+pub const MAX_CHANGES: usize = 4096;
 const MAX_DELAY: Duration = Duration::from_secs(60);
 const MAX_COORD: f32 = 10_000_000.0;
 const MAX_SCALE: f32 = 1000.0;
