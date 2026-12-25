@@ -231,6 +231,9 @@ impl Render for Slider {
                     set_value(&view, cx, |s, _| s.snap(s.value_at(x, track)));
                 })
                 .on_drag(move |ev, cx| {
+                    if !view.is_alive(cx) {
+                        return;
+                    }
                     let track = cx.bounds();
                     let thumb = cx.element_id().child("thumb");
                     let x = cx.layout_position(ev.position).x;

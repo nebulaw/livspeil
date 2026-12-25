@@ -232,6 +232,8 @@ pub struct NodeCanvas<M: NodeGraphModel> {
     zoom_target: f32,
     selection: BTreeSet<NodeId>,
     gesture: Gesture,
+    /// The node whose card has the drag.
+    dragged: Option<NodeId>,
     space: bool,
     button: Option<MouseButton>,
     shift: bool,
@@ -279,6 +281,7 @@ impl<M: NodeGraphModel> NodeCanvas<M> {
             zoom_target: 1.0,
             selection: BTreeSet::new(),
             gesture: Gesture::None,
+            dragged: None,
             space: false,
             button: None,
             shift: false,
@@ -613,7 +616,7 @@ impl<M: NodeGraphModel> NodeCanvas<M> {
             match self.cards.get(&node.id) {
                 Some(card) => {
                     NodeCard::place(*card, cx, node.rect.origin());
-                    render |= !inside;
+                    render |= !inside && self.dragged != Some(node.id);
                 }
                 None => render |= inside,
             }
@@ -776,6 +779,9 @@ fn panning<M: NodeGraphModel>(s: &NodeCanvas<M>) -> bool {
 }
 
 fn background_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent, cx: &mut App) {
+    if !view.is_alive(cx) {
+        return;
+    }
     let start_at = view_point(view, cx, ev.start);
     let now_at = view_point(view, cx, ev.position);
     view.update(cx, |s, vcx| {
@@ -833,6 +839,28 @@ fn background_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent,
     });
 }
 
+/// The card of `id` is dragged, or one of its ports: it is kept, wherever it
+/// goes, until the drag ends. Whether the canvas is still there.
+fn drag_from<M: NodeGraphModel>(
+    view: View<NodeCanvas<M>>,
+    id: NodeId,
+    ev: &DragEvent,
+    cx: &mut App,
+) -> bool {
+    if !view.is_alive(cx) {
+        return false;
+    }
+    let ended = matches!(ev.phase, DragPhase::End | DragPhase::Cancel);
+    view.update(cx, |s, vcx| {
+        s.dragged = (!ended).then_some(id);
+        if ended {
+            // The next render lets the card go if it is out of view.
+            vcx.notify();
+        }
+    });
+    true
+}
+
 fn node_down<M: NodeGraphModel>(view: View<NodeCanvas<M>>, id: NodeId, cx: &mut App) {
     view.update(cx, |s, vcx| {
         if panning(s) {
@@ -866,7 +894,15 @@ fn node_click<M: NodeGraphModel>(view: View<NodeCanvas<M>>, id: NodeId, cx: &mut
     });
 }
 
-fn node_drag<M: NodeGraphModel>(view: View<NodeCanvas<M>>, ev: &DragEvent, cx: &mut App) {
+fn node_drag<M: NodeGraphModel>(
+    view: View<NodeCanvas<M>>,
+    id: NodeId,
+    ev: &DragEvent,
+    cx: &mut App,
+) {
+    if !drag_from(view, id, ev, cx) {
+        return;
+    }
     let model = view.read(cx).model;
     let moves = view.update(cx, |s, vcx| {
         if ev.phase == DragPhase::Start {
@@ -924,6 +960,9 @@ fn port_drag<M: NodeGraphModel>(
     ev: &DragEvent,
     cx: &mut App,
 ) {
+    if !drag_from(view, port.node, ev, cx) {
+        return;
+    }
     if ev.phase == DragPhase::Start && panning(view.read(cx)) {
         view.update(cx, |s, _| s.gesture = Gesture::Pan);
     }
@@ -1083,7 +1122,16 @@ impl<M: NodeGraphModel> Render for NodeCanvas<M> {
         self.place(cx);
 
         // Wires below the cards, in canvas coordinates.
-        let shown = cache.nodes_in(&area);
+        let mut shown = cache.nodes_in(&area);
+        // A drag lives with its card's element.
+        let dragged = self.dragged.and_then(|id| {
+            let mut nodes = cache.nodes.iter();
+            nodes.position(|n| n.id == id)
+        });
+        if let Some(i) = dragged.filter(|i| !shown.contains(i)) {
+            let at = shown.partition_point(|s| *s < i);
+            shown.insert(at, i);
+        }
         let wires = match self.wires {
             Some(w) => w,
             None => {

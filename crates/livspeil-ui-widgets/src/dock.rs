@@ -800,6 +800,9 @@ impl Render for DockView {
             }
         }
         root.on_drag(move |ev, cx| {
+            if !view.is_alive(cx) {
+                return;
+            }
             let bounds = cx.bounds();
             view.update(cx, |d, vcx| {
                 match ev.phase {

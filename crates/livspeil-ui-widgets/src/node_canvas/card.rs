@@ -289,7 +289,7 @@ impl<M: NodeGraphModel> Render for NodeCard<M> {
                 }
             })
             .on_click(move |_, cx| node_click(view, id, cx))
-            .on_drag(move |ev, cx| node_drag(view, ev, cx));
+            .on_drag(move |ev, cx| node_drag(view, id, ev, cx));
         let mut sem = Semantics::new(Role::Node)
             .label(&*n.title)
             .selected(selected);

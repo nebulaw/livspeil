@@ -1113,3 +1113,30 @@ fn a_small_view_has_no_minimap() {
     let large = fixture_with(DemoGraph::sample(), Size::new(900.0, 600.0));
     assert!(large.h.app.find("minimap").is_some());
 }
+
+/// A node dragged far out of view stays with the pointer: its card is kept
+/// until the drag ends, and only then let go (A58).
+#[test]
+fn a_node_dragged_out_of_view_stays_with_the_pointer() {
+    let mut f = fixture();
+    let from = f.node("Time");
+    let start = f.graph.read(&f.h.app).nodes[0].position;
+    f.h.pointer_move(from.x, from.y);
+    f.h.pointer_down(from.x, from.y);
+    for i in 1..=20 {
+        f.h.pointer_move(from.x - 200.0 * i as f32, from.y);
+        f.h.step();
+    }
+    let x = |f: &Fx| f.graph.read(&f.h.app).nodes[0].position.x;
+    assert!((x(&f) - (start.x - 4000.0)).abs() < 1.0, "{}", x(&f));
+    f.h.pointer_move(from.x + 30.0, from.y);
+    f.h.pointer_up(from.x + 30.0, from.y);
+    f.h.run_until_idle(50);
+    assert!((x(&f) - (start.x + 30.0)).abs() < 1.0, "{}", x(&f));
+    // Dropped out of view, its card goes.
+    let from = f.node("Time");
+    f.h.drag(from, from - Vec2::new(4000.0, 0.0), 10);
+    f.h.run_until_idle(50);
+    assert!((x(&f) - (start.x - 3970.0)).abs() < 1.0, "{}", x(&f));
+    assert!(f.h.app.find("node:Time").is_none());
+}

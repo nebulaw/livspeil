@@ -946,6 +946,9 @@ fn thumb(view: View<ScrollView>, vertical: bool, theme: &Theme, layer: Layer) ->
             run(view, cx);
         })
         .on_drag(move |ev, cx| {
+            if !view.is_alive(cx) {
+                return;
+            }
             poke(view, cx, |s, _| {
                 if ev.phase == DragPhase::Start {
                     s.thumb_grab = Some(s.scroller.clamp(s.scroller.offset));

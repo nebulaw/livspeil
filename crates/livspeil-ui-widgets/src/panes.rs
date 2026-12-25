@@ -490,6 +490,9 @@ fn drag(
     phase: DragPhase,
     total: livspeil_ui_layout::Vec2,
 ) {
+    if !view.is_alive(cx) {
+        return;
+    }
     if phase == DragPhase::Start {
         let Some(extent) = extent(view, cx, id, axis) else {
             return;
