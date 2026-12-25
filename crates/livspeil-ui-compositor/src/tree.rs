@@ -122,6 +122,15 @@ impl Tree {
         self.nodes.get(&node).map(|n| n.shown.get(prop))
     }
 
+    /// Where the property will be seen `ahead` from now, if nothing changes
+    /// until then: its motion, sampled there. What is seen now for a node whose
+    /// clock is stopped.
+    #[must_use]
+    pub fn shown_in(&self, node: NodeId, prop: PropKind, ahead: Duration) -> Option<Prop> {
+        let node = self.nodes.get(&node)?;
+        Some(node.shown_at(prop, self.now.saturating_add(ahead)))
+    }
+
     /// The node's flags.
     #[must_use]
     pub fn flags(&self, node: NodeId) -> Option<NodeFlags> {

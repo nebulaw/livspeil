@@ -138,3 +138,46 @@ fn only_what_a_pointer_let_go_keeps_a_persons_bounce() {
     });
     assert!(released > 5.0, "{released}");
 }
+
+/// Where a node will be seen is where it is seen once the time has come.
+#[test]
+fn a_node_is_seen_later_where_it_was_said_it_would_be() {
+    let mut tree = two_at_rest("");
+    tree.apply([to(1, 300.0, animate(ChangeKind::Resize))])
+        .unwrap();
+    let frame = |tree: &Tree, frames| tree.shown_in(NodeId(1), PropKind::Frame, FRAME * frames);
+    assert_eq!(frame(&tree, 0), tree.shown(NodeId(1), PropKind::Frame));
+    for step in 1..80 {
+        // One frame before `step`: so many frames from here.
+        let said = [1, 3, 9].map(|ahead| frame(&tree, ahead + 1));
+        tree.tick(FRAME * step).unwrap();
+        assert_eq!(frame(&tree, 0), tree.shown(NodeId(1), PropKind::Frame));
+        let mut later = tree.clone();
+        for (ahead, said) in [1, 3, 9].into_iter().zip(said) {
+            later.tick(FRAME * (step + ahead)).unwrap();
+            assert_eq!(
+                said,
+                later.shown(NodeId(1), PropKind::Frame),
+                "{step}+{ahead}"
+            );
+        }
+    }
+    assert_eq!(frame(&tree, 500), tree.model(NodeId(1), PropKind::Frame));
+    assert_eq!(
+        tree.shown_in(NodeId(1), PropKind::Frame, Duration::MAX),
+        tree.model(NodeId(1), PropKind::Frame),
+        "no time is too far"
+    );
+    // A stopped clock: it stays where it is.
+    tree.apply([
+        to(2, 300.0, animate(ChangeKind::Resize)),
+        Change::Freeze {
+            node: NodeId(2),
+            frozen: true,
+        },
+    ])
+    .unwrap();
+    let now = tree.shown(NodeId(2), PropKind::Frame);
+    assert_eq!(tree.shown_in(NodeId(2), PropKind::Frame, FRAME * 900), now);
+    assert_eq!(tree.shown_in(NodeId(9), PropKind::Frame, FRAME), None);
+}
