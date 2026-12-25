@@ -24,6 +24,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `livspeil_ui_render::BlurSupport`
 - `livspeil_ui_render::SurfaceRequest`
 - `livspeil_ui_render::SurfaceTexture`
+- `livspeil_ui_render::TexturePart`
 - `accesskit_winit`
 - `wgpu`
 - `winit`

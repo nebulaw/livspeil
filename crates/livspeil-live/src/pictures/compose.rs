@@ -8,9 +8,8 @@ use super::*;
 impl Pictures {
     /// The texture to draw `window`'s next picture into: its own (not a part's,
     /// shown as it is) when it has this size and format, else a new one; also whether it is new. A
-    /// new texture enters `textures` only once the caller has drawn into it
-    /// (`textures.insert`), so a refusal on the way leaves the window's
-    /// texture as it was. `None` when the size is out of the device's
+    /// new texture is the window's only once the caller has drawn into it
+    /// ([`Drawn`]), so a refusal on the way leaves what it shows as it was. `None` when the size is out of the device's
     /// range, or when the GPU made no new texture (D109).
     pub(super) fn window_texture(
         &mut self,
@@ -22,13 +21,14 @@ impl Pictures {
         let (w, h) = size;
         let max = device.limits().max_texture_dimension_2d;
         if w == 0 || h == 0 || w > max || h > max {
-            self.textures.remove(&window);
+            self.drawn.remove(&window);
             return None;
         }
         if let Some(texture) = self
-            .textures
+            .drawn
             .get(&window)
-            .filter(|t| !t.is_part && t.size == size && t.texture.format() == format)
+            .and_then(|drawn| drawn.source.own())
+            .filter(|t| t.size == size && t.texture.format() == format)
         {
             return Some((texture.clone(), false));
         }
@@ -197,8 +197,8 @@ impl Pictures {
     }
 
     /// Make `window`'s texture what `frame` shows, from its parts' textures:
-    /// whether that took a composition. A window that is one surface shown whole
-    /// needs none: its part's texture is shown as it is.
+    /// whether that took a composition. A window that is one surface needs none:
+    /// it is drawn from its part's texture, cut as it is shown.
     ///
     /// Every part's content is taken, also when another part fails: the Floor
     /// has the frame back then, and does not send what changed again.
@@ -220,16 +220,26 @@ impl Pictures {
         taken?;
         let root = self.parts.get(&(window, frame.root));
         let root = root.ok_or(CompositionError::InvalidFrame)?.clone();
-        let composed = !(frame.is_root_only() && root.is_whole());
-        if composed {
-            self.compose_layers(window, frame, &root)?;
+        let layout = frame.parts.iter().find(|part| part.id == frame.root);
+        let layout = layout.ok_or(CompositionError::InvalidFrame)?.layout;
+        let composed = !frame.is_root_only();
+        let drawn = if composed {
+            let texture = self.compose_layers(window, frame, &root)?;
+            Drawn {
+                size: texture.size,
+                crop: Area::whole(texture.size.0, texture.size.1),
+                source: Source::Composed(texture),
+                layout,
+            }
         } else {
-            let shown = Texture {
-                is_part: true,
-                ..root.texture
-            };
-            self.textures.insert(window, shown);
-        }
+            Drawn {
+                size: root.texture.size,
+                crop: root.shown.crop,
+                source: Source::Part(root.texture),
+                layout,
+            }
+        };
+        self.drawn.insert(window, drawn);
         self.parts.retain(|(kept_window, id), _| {
             *kept_window != window || frame.parts.iter().any(|part| part.id == *id)
         });
@@ -238,13 +248,13 @@ impl Pictures {
     }
 
     /// Draw `frame`'s parts over each other into `window`'s own texture, at the
-    /// resolution of its `root`.
+    /// resolution of its `root`: the texture.
     fn compose_layers(
         &mut self,
         window: WindowId,
         frame: &SurfaceFrame,
         root: &KeptPart,
-    ) -> Result<(), CompositionError> {
+    ) -> Result<Texture, CompositionError> {
         let (device, queue) = self.gpu.clone().ok_or(CompositionError::MissingGpu)?;
         let Shown { crop, logical } = root.shown;
         let target_size = (crop.width, crop.height);
@@ -276,7 +286,6 @@ impl Pictures {
             .as_mut()
             .ok_or(CompositionError::ComposerUnavailable)?;
         let gpu_time = composer.render(&device, &queue, &target.texture, &layers);
-        self.textures.insert(window, target);
         if let Some(gpu_time) = gpu_time {
             let mut store = self.store.borrow_mut();
             store.counts.gpu_composition_gpu_ns = store
@@ -284,7 +293,7 @@ impl Pictures {
                 .gpu_composition_gpu_ns
                 .saturating_add(duration_nanos(gpu_time));
         }
-        Ok(())
+        Ok(target)
     }
 
     pub(super) fn prune_forgotten_imports(&mut self) {
@@ -322,9 +331,9 @@ impl Pictures {
     /// with saturation so diagnostics cannot wrap on hostile client sizes.
     pub(super) fn refresh_resident_storage(&mut self) {
         let bytes = self
-            .textures
+            .drawn
             .values()
-            .filter(|texture| !texture.is_part)
+            .filter_map(|drawn| drawn.source.own())
             .chain(self.parts.values().map(|kept| &kept.texture))
             .map(|texture| rgba_bytes(texture.size))
             .fold(0, u64::saturating_add);
@@ -342,7 +351,7 @@ pub(super) fn rgba_bytes((width, height): (u32, u32)) -> u64 {
 }
 
 /// All of a texture or target, as a layer's rectangles say it.
-const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+pub(super) const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 
 /// `crop` of a `size` texture in texture coordinates.
 pub(super) fn uv_of(crop: Area, size: (u32, u32)) -> [f32; 4] {
@@ -373,13 +382,6 @@ impl Shown {
         } else {
             self
         }
-    }
-}
-
-impl KeptPart {
-    /// Whether all of its content is shown.
-    fn is_whole(&self) -> bool {
-        self.shown.crop == Area::whole(self.texture.size.0, self.texture.size.1)
     }
 }
 

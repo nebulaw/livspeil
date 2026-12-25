@@ -707,14 +707,16 @@ shown, and so does a commit that cannot be sent (`PartState::sent_view`). Live
 keeps every part as one record (`KeptPart`): a texture of the part's own with
 its whole content (a GPU buffer's is a copy), and how it is shown. Every part of
 a frame is taken even if another fails, as the Floor does not send again what
-it has back. A window that is one surface shown whole is that
-texture; any other is composed from its parts into the window's own texture. A
-window in shared memory with a shadow outside its geometry so has two textures
-and one GPU pass for each picture; a crop in the surface the UI renderer draws
-would save both, for GPU buffers too (not built). A window that is one GPU
-buffer is not kept so: it is shown as it is while it is whole, held from its
-client; cut, only the part shown is copied and the buffer goes back, so another
-crop needs the client's next buffer (A97). The app pays for its whole
+it has back. A window that is
+one surface is drawn from its texture; any other is composed from its parts into
+the window's own texture. A window that is one GPU buffer is drawn from that
+buffer, held from its client while it shows, cut or not (video in NV12 is
+converted first, whole). What a window is drawn from is one record (`Drawn`,
+`pictures/drawn.rs`): the source, the part of it that is the window's and the
+layout it answers. The UI renderer draws that part (`SurfaceTexture::part`) and
+samples nothing beside it, so a shadow outside the geometry costs no copy, no
+second texture and no pass, and another crop is a change of the record (A97).
+Only a buffer shown whole can go to the screen as it is. The app pays for its whole
 buffer, however little of it shows, on each surface that shows it.
 
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte

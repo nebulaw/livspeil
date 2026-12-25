@@ -528,6 +528,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N230 | An app's buffer given to the screen as it is; its answer comes after the deadline and says that it was never shown (A64, `session_host/state/tests/unshown.rs`) | Live composes a frame; a buffer that was shown draws nothing |
 | N231 | A process that listens is sent `SIGINT`, `SIGTERM` or `SIGHUP`, `SIGHUP` right after it, and the signal again later (A100, `crates/livspeil-live/tests/stop.rs`) | It is told and goes on, both together being one request; the later one ends it at once with code 130 |
 | N232 | A press in the window without the keyboard, plainly and with another app's menu open (A99, `crates/livspeil-live/tests/nested`) | Its app has the keyboard before it hears the press; the menu closed |
+| N233 | A surface that is a part of its texture, at its size, larger and smaller, with another colour all around the part (A97, `livspeil-ui-render/tests/gpu_vs_cpu.rs`) | Only the part is seen, to its edges |
+| N234 | A lone window whose GPU buffer is cut from the start sets another geometry of the same size, twice, without a buffer (A97, `crates/livspeil-live/tests/nested/crop.rs`) | The other part is shown each time; Live has no texture for it; no scanout |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

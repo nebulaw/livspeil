@@ -51,7 +51,7 @@ use livspeil_gpu_interop::{
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::wgpu;
 use livspeil_ui_host_winit::{
-    DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture,
+    DeviceNeeds, SurfaceGpu, SurfaceRequest, SurfaceSource, SurfaceTexture, TexturePart,
 };
 use livspeil_ui_render::GpuTimer;
 
@@ -60,6 +60,8 @@ use crate::nested::{Children, LaunchGate};
 
 mod compose;
 mod composer;
+mod drawn;
+use drawn::{Drawn, Source, Texture};
 mod inspect;
 pub use inspect::PicturesReport;
 mod lease;
@@ -334,18 +336,6 @@ struct ComposedPart {
     layout: SurfaceLayout,
 }
 
-/// A window's texture.
-#[derive(Clone)]
-struct Texture {
-    view: wgpu::TextureView,
-    size: (u32, u32),
-    opaque: bool,
-    texture: wgpu::Texture,
-    /// It is a part's own texture ([`KeptPart`]), shown as it is: nothing
-    /// may be drawn into it as the window's.
-    is_part: bool,
-}
-
 /// A GPU buffer made a texture.
 struct Imported {
     texture: wgpu::Texture,
@@ -478,13 +468,14 @@ pub enum Direct {
 /// picture goes into a texture of the window's own (`Bgra8Unorm`: the
 /// pixels as the client wrote them), only the part that changed
 /// (`queue.write_texture`), all of it when the texture is new. A GPU
-/// buffer is imported once and drawn as it is, or its window's part copied
-/// into the window's texture when the geometry cuts it.
+/// buffer is imported once and drawn from as it is. Of either only the part that
+/// is the window's is drawn, when its geometry cuts it (A97).
 pub struct Pictures {
     store: Rc<RefCell<Store>>,
     gpu: Option<(wgpu::Device, wgpu::Queue)>,
     composer: Option<FrameComposer>,
-    textures: HashMap<WindowId, Texture>,
+    /// What each window is drawn from.
+    drawn: HashMap<WindowId, Drawn>,
     /// The parts Live keeps of each window.
     parts: HashMap<(WindowId, SurfacePartId), KeptPart>,
     /// GPU buffers imported, by number.
@@ -505,16 +496,6 @@ pub struct Pictures {
     /// Of those, the ones their clients destroyed, for the screen to let
     /// go of ([`Pictures::take_gone_scanouts`]).
     gone_scanouts: Vec<u64>,
-    /// Logical size of the content currently represented by the renderer
-    /// source. Floor may publish a newer layout before its pixels have been
-    /// composed; keeping this separate prevents an older texture from being
-    /// stretched into a resize or fullscreen rectangle.
-    rendered_sizes: HashMap<WindowId, (u32, u32)>,
-    /// The root crop Live applied to make the renderer source (a GPU import
-    /// or a tree with a GPU root). This catches state-only crop changes that
-    /// keep the logical size. A window shown from a picture the Floor
-    /// already cropped has no entry.
-    rendered_layouts: HashMap<WindowId, SurfaceLayout>,
     /// Per-window composition warning counts. Warnings use exponential
     /// backoff so a broken client cannot turn one bad frame into a log flood.
     composition_warning_counts: HashMap<WindowId, u32>,
@@ -530,7 +511,7 @@ pub struct Pictures {
 impl std::fmt::Debug for Pictures {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Pictures")
-            .field("textures", &self.textures.len())
+            .field("drawn", &self.drawn.len())
             .finish_non_exhaustive()
     }
 }
@@ -629,7 +610,7 @@ impl Pictures {
             store,
             gpu: None,
             composer: None,
-            textures: HashMap::new(),
+            drawn: HashMap::new(),
             parts: HashMap::new(),
             imported: HashMap::new(),
             forgotten: HashSet::new(),
@@ -639,8 +620,6 @@ impl Pictures {
             screen: ScreenHolds::default(),
             offered: HashSet::new(),
             gone_scanouts: Vec::new(),
-            rendered_sizes: HashMap::new(),
-            rendered_layouts: HashMap::new(),
             composition_warning_counts: HashMap::new(),
             traced_pictures: HashMap::new(),
             resend_pending: HashSet::new(),
@@ -675,9 +654,7 @@ impl Pictures {
                     && scanout_geometry_eligible(candidate, size)
             }
             None if store.frames.contains_key(&window) => false,
-            // Shown cut by its window, it has a texture beside the buffer.
-            None if self.textures.contains_key(&window) => false,
-            None => store.shows_gpu(window).is_some_and(|id| {
+            None => self.shows_as_it_is(window).is_some_and(|id| {
                 if self.screen.holds(id) {
                     return true;
                 }
@@ -840,10 +817,8 @@ impl Pictures {
             (store.take_gone(), store.take_forgotten())
         };
         for w in gone {
-            self.textures.remove(&w);
+            self.drawn.remove(&w);
             self.parts.retain(|(window, _), _| *window != w);
-            self.rendered_sizes.remove(&w);
-            self.rendered_layouts.remove(&w);
             self.composition_warning_counts.remove(&w);
             self.import_warning_counts.remove(&w);
             self.traced_pictures.retain(|(window, _), _| *window != w);
@@ -874,8 +849,7 @@ impl Pictures {
     /// The GPU buffer `window` shows as it is: all of it, with no texture of
     /// Live's between.
     fn shows_as_it_is(&self, window: WindowId) -> Option<u64> {
-        let shown = self.store.borrow().shows_gpu(window);
-        shown.filter(|_| !self.textures.contains_key(&window))
+        self.drawn.get(&window).and_then(Drawn::whole_buffer)
     }
 
     /// Give the host no picture for `window` this frame, counting why. The

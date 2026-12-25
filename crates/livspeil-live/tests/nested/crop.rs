@@ -33,7 +33,7 @@ fn pixel_at(
         // Asked first: the frame drawn now is the newest that came before it.
         let is_size = fx.nested.store().borrow().size(WindowId(1)) == Some(size);
         if let Some(shown) = rig.frame(fx).filter(|_| is_size) {
-            return read_surface_pixel(gpu.0, gpu.1, &shown.view, size, at.0, at.1);
+            return read_surface_pixel(gpu.0, gpu.1, &shown, size, at.0, at.1);
         }
         assert!(Instant::now() < deadline, "never shown at {size:?}");
     }
@@ -242,7 +242,7 @@ fn n216_a_refused_picture_with_another_crop_leaves_the_last_one() {
     while refusals(&fx) == 0 {
         assert!(Instant::now() < deadline, "never refused");
         let shown = rig.frame(&mut fx).expect("the window kept its picture");
-        let pixel = read_surface_pixel(&device, &queue, &shown.view, WHOLE, 8, 8);
+        let pixel = read_surface_pixel(&device, &queue, &shown, WHOLE, 8, 8);
         assert_eq!(pixel, grey(LEFT));
     }
 }
@@ -286,6 +286,49 @@ fn n217_a_new_geometry_cuts_the_gpu_buffer_shown() {
     let pixel = pixel_at(&mut fx, &mut rig, gpu, WHOLE, (8, 8));
     assert_eq!(pixel, grey(LEFT));
     assert!(rig.scanout_eligible(surface, WHOLE));
+}
+
+/// N234 (A97): a lone window whose GPU buffer was cut from the start, as an
+/// app's with a shadow of its own is, sets another geometry of the same size
+/// without a new buffer: the other part is shown. Live has made no texture for
+/// it, and the screen is not given a buffer that is cut.
+#[test]
+fn n234_a_new_geometry_moves_the_cut_in_the_gpu_buffer_shown() {
+    let Some((instance, adapter, device, queue, dev)) = gpu() else {
+        return;
+    };
+    let Some(Ok(gbm)) = render_node(dev).map(gbm::Device::new) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(&fx, (&instance, &adapter, &device, &queue), WHOLE);
+    let gpu = (&device, &queue);
+    let i = fx.open("shadowed");
+    settle(&mut fx, &mut rig);
+    let half = (240, 300);
+    let level = |x| if x < 240 { LEFT } else { RIGHT };
+    let (_bo, buffer) = gpu_buffer(&gbm, &mut fx.clients[i], WHOLE, 255, level);
+    fx.clients[i].client.set_geometry(240, 0, half.0, half.1);
+    fx.clients[i].client.attach(&buffer, 480, 300);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while pixel_at(&mut fx, &mut rig, gpu, half, (8, 8)) != grey(RIGHT)
+        || fx.nested.store().borrow().shows_gpu(WindowId(1)).is_none()
+    {
+        assert!(Instant::now() < deadline, "the buffer never came");
+    }
+    for (x, level) in [(0, LEFT), (240, RIGHT)] {
+        fx.clients[i].client.set_geometry(x, 0, half.0, half.1);
+        fx.clients[i].client.commit_surface_state();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while pixel_at(&mut fx, &mut rig, gpu, half, (8, 8)) != grey(level) {
+            assert!(Instant::now() < deadline, "the part from {x} never came");
+        }
+    }
+    let surface = livspeil_ui_core::SurfaceId(1);
+    assert!(!rig.scanout_eligible(surface, half) && !rig.scanout_eligible(surface, WHOLE));
+    let resident = fx.nested.store().borrow().counts().resident_texture_bytes;
+    assert_eq!(resident, 0, "drawn from the app's own buffer");
 }
 
 /// N218 (A02): a lone window gets a child below it whose buffer the GPU cannot

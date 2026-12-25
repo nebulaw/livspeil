@@ -355,7 +355,6 @@ impl Pictures {
                 size: (descriptor.size.width, descriptor.size.height),
                 opaque,
                 texture,
-                is_part: false,
             })
         })
     }

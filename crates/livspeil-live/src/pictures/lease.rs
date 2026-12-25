@@ -245,110 +245,57 @@ impl Pictures {
         self.release_now(id, commit);
     }
 
-    /// Reproject the still-held standalone GPU source after a state-only
-    /// geometry commit. The client has not supplied a new buffer, so the
-    /// source remains valid; only the visible crop and destination metadata
-    /// changed. This keeps a root-only `Keep` transition live instead of
-    /// withholding the old source indefinitely.
-    pub(super) fn refresh_showing_gpu_layout(
-        &mut self,
-        window: WindowId,
-        layout: SurfaceLayout,
-    ) -> bool {
-        let Some(id) = self.store.borrow().shows_gpu(window) else {
-            return false;
-        };
-        let Some((device, queue)) = self.gpu.clone() else {
-            return false;
-        };
-        let Some(imported) = self.imported.get(&id) else {
-            return false;
-        };
-        let source_size = (imported.texture.width(), imported.texture.height());
-        if !crop_is_within(layout.crop, source_size) {
-            tracing::warn!(
-                window = window.0,
-                id,
-                ?layout.crop,
-                ?source_size,
-                "rejecting invalid retained GPU crop"
-            );
-            return false;
-        }
-        let whole = layout.crop == Area::whole(source_size.0, source_size.1);
-        let native_rgb = imported.format == ImportedFormat::Rgb;
-        if whole && native_rgb {
-            self.textures.remove(&window);
-        } else {
-            match self.copy(window, id, layout.crop, &device, &queue) {
-                Ok(true) => {}
-                Ok(false) => return false,
-                Err(error) => {
-                    self.sync_blocked.insert(id);
-                    tracing::error!(window = window.0, id, %error, "cannot reproject retained GPU source");
-                    return false;
-                }
-            }
-        }
-        self.rendered_sizes.insert(window, layout.logical);
-        self.rendered_layouts.insert(window, layout);
-        true
-    }
-
-    /// Show GPU `buffer` in `window`: import it the first time, then draw
-    /// it as it is, or copy the window's part when its geometry cuts it.
-    /// What the window showed before goes back to its client.
+    /// Show GPU `buffer` in `window`: import it the first time, then draw the
+    /// window from it, cut as its layout says, or from a texture it is converted
+    /// into when the renderer cannot draw its format. What the window showed
+    /// before goes back to its client.
     pub(super) fn show_gpu(&mut self, window: WindowId, buffer: &GpuBuffer) -> bool {
-        let Some((device, queue)) = self.gpu.clone() else {
+        if self.gpu.is_none() {
             self.release_now(buffer.id, buffer.commit);
             return false;
-        };
+        }
         let (id, commit) = (buffer.id, buffer.commit);
         if self.ensure_imported(window, buffer).is_none() {
             return false;
         }
         let before = self.store.borrow_mut().showing.remove(&window);
-        let whole = buffer.crop == Area::whole(buffer.size.0, buffer.size.1);
-        let native_rgb = self
-            .imported
-            .get(&id)
-            .is_some_and(|imported| imported.format == ImportedFormat::Rgb);
-        // The same buffer shown before is held by this newer commit too
-        // (a release up to it gives back both).
-        if whole && native_rgb {
+        let is_rgb = |imported: &Imported| imported.format == ImportedFormat::Rgb;
+        let source = if self.imported.get(&id).is_some_and(is_rgb) {
+            // The same buffer shown before is held by this newer commit too
+            // (a release up to it gives back both).
             self.store.borrow_mut().showing.insert(window, (id, commit));
-            self.textures.remove(&window);
+            Source::Buffer(id)
         } else {
-            match self.copy(window, id, buffer.crop, &device, &queue) {
-                Ok(true) => self.release_after_gpu(id, commit),
-                Ok(false) => {
-                    // No texture for its part (D109): the window keeps
-                    // what it showed, and this buffer goes back.
+            match self.convert(window, id) {
+                Ok(Some(texture)) => {
+                    self.release_after_gpu(id, commit);
+                    Source::Converted(texture)
+                }
+                not_made => {
+                    // No texture for it (D109), or no access to it: the window
+                    // keeps what it showed, and this buffer goes back.
+                    if let Err(error) = not_made {
+                        self.sync_blocked.insert(id);
+                        tracing::error!(id, %error, "cannot synchronize converted DMA-BUF");
+                    }
                     self.keep_showing(window, before, (id, commit));
                     return false;
                 }
-                Err(error) => {
-                    self.sync_blocked.insert(id);
-                    self.store.borrow_mut().showing.insert(window, (id, commit));
-                    tracing::error!(id, %error, "cannot synchronize cropped imported DMA-BUF");
-                }
             }
-        }
+        };
         if let Some((old, old_commit)) = before
             && old != id
         {
             self.release_after_gpu(old, old_commit);
         }
         self.memory.settled(window);
-        self.rendered_sizes.insert(window, buffer.logical);
-        self.rendered_layouts.insert(
-            window,
-            SurfaceLayout {
-                crop: buffer.crop,
-                logical: buffer.logical,
-                opaque: buffer.opaque,
-            },
-        );
+        let layout = SurfaceLayout {
+            crop: buffer.crop,
+            logical: buffer.logical,
+            opaque: buffer.opaque,
+        };
+        let drawn = Drawn::content(source, buffer.size, layout);
+        self.drawn.insert(window, drawn);
         true
     }
 
@@ -367,86 +314,39 @@ impl Pictures {
         }
     }
 
-    /// Copy `crop` of imported buffer `id` into `window`'s texture:
-    /// whether it did. It did not when the GPU made no texture for it
-    /// (D109): the window's texture is what it was.
-    pub(super) fn copy(
-        &mut self,
-        window: WindowId,
-        id: u64,
-        crop: Area,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-    ) -> Result<bool, SyncError> {
-        let Some(source) = self.imported.get(&id) else {
-            return Ok(true);
+    /// Draw imported buffer `id`, whole, into `window`'s own texture: the
+    /// texture, or `None` when the GPU made none for it (D109), and then the
+    /// window's texture is what it was.
+    fn convert(&mut self, window: WindowId, id: u64) -> Result<Option<Texture>, SyncError> {
+        let Some((device, queue)) = self.gpu.clone() else {
+            return Ok(None);
         };
-        let (texture, format, opaque, source) = (
-            source.texture.clone(),
-            source.texture.format(),
-            source.opaque,
-            source.layer_source().ok_or(SyncError::Unsupported)?,
-        );
-        let target_format = if matches!(source, LayerSource::Nv12 { .. }) {
-            wgpu::TextureFormat::Bgra8Unorm
-        } else {
-            format
+        let Some(imported) = self.imported.get(&id) else {
+            return Ok(None);
         };
+        let (buffer, opaque) = (imported.texture.clone(), imported.opaque);
+        let source = imported.layer_source().ok_or(SyncError::Unsupported)?;
+        let size = (buffer.width(), buffer.height());
         let Some((mut target, _)) =
-            self.window_texture(window, (crop.width, crop.height), target_format)
+            self.window_texture(window, size, wgpu::TextureFormat::Bgra8Unorm)
         else {
-            return Ok(false);
+            return Ok(None);
         };
         target.opaque = opaque;
-        let target_texture = target.texture.clone();
-        match source {
-            LayerSource::Rgb(_) => {
-                let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Transfer)?;
-                queue.submit([acquire]);
-                let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                    label: Some("window part"),
-                });
-                encoder.copy_texture_to_texture(
-                    wgpu::TexelCopyTextureInfo {
-                        texture: &texture,
-                        mip_level: 0,
-                        origin: wgpu::Origin3d {
-                            x: crop.x,
-                            y: crop.y,
-                            z: 0,
-                        },
-                        aspect: wgpu::TextureAspect::All,
-                    },
-                    target_texture.as_image_copy(),
-                    wgpu::Extent3d {
-                        width: crop.width,
-                        height: crop.height,
-                        depth_or_array_layers: 1,
-                    },
-                );
-                queue.submit([encoder.finish()]);
-                let release = release_sampled(device, &texture, ExternalSampledUse::Transfer)?;
-                queue.submit([release]);
-            }
-            LayerSource::Nv12 { .. } => {
-                let acquire = acquire_sampled(device, &texture, ExternalSampledUse::Fragment)?;
-                queue.submit([acquire]);
-                let crop_size = (texture.width(), texture.height());
-                let layer = GpuLayer {
-                    source,
-                    rect: [0.0, 0.0, 1.0, 1.0],
-                    uv: compose::uv_of(crop, crop_size),
-                    opaque: true,
-                };
-                if let Some(composer) = &mut self.composer {
-                    composer.render(device, queue, &target_texture, &[layer]);
-                }
-                let release = release_sampled(device, &texture, ExternalSampledUse::Fragment)?;
-                queue.submit([release]);
-            }
+        let acquire = acquire_sampled(&device, &buffer, ExternalSampledUse::Fragment)?;
+        queue.submit([acquire]);
+        let whole = GpuLayer {
+            source,
+            rect: compose::WHOLE,
+            uv: compose::WHOLE,
+            opaque: true,
+        };
+        if let Some(composer) = &mut self.composer {
+            composer.render(&device, &queue, &target.texture, &[whole]);
         }
-        self.textures.insert(window, target);
-        Ok(true)
+        let release = release_sampled(&device, &buffer, ExternalSampledUse::Fragment)?;
+        queue.submit([release]);
+        Ok(Some(target))
     }
 }
 

@@ -209,14 +209,7 @@ fn n179_abgr_and_xbgr_buffers_are_read_in_their_order_and_xbgr_is_opaque() {
     }
     let pixel = |output: &livspeil_ui_host_winit::SurfaceTexture, at: (i32, i32)| {
         let centre = (at.0 as u32 + CHILD.0 / 2, at.1 as u32 + CHILD.1 / 2);
-        read_surface_pixel(
-            &gpu.device,
-            &gpu.queue,
-            &output.view,
-            ROOT,
-            centre.0,
-            centre.1,
-        )
+        read_surface_pixel(&gpu.device, &gpu.queue, output, ROOT, centre.0, centre.1)
     };
     // The children may come in frames of their own: wait for the first
     // composed frame that shows both over the root.

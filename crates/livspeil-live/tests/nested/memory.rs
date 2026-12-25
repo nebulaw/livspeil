@@ -45,7 +45,7 @@ fn n170_a_window_without_video_memory_keeps_its_last_picture() {
     let qh = fx.clients[i].queue.handle();
     let refusals = |fx: &Fx| fx.nested.store().borrow().counts().memory_refusals;
     let centre = |shown: &livspeil_ui_host_winit::SurfaceTexture| {
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, ROOT.0 / 2, ROOT.1 / 2)
+        read_surface_pixel(&device, &queue, shown, ROOT, ROOT.0 / 2, ROOT.1 / 2)
     };
     let whole = (0, 0, ROOT.0 as i32, ROOT.1 as i32);
 
@@ -118,7 +118,7 @@ fn n171_a_part_refused_once_shows_once_memory_is_free() {
     }
     let qh = fx.clients[i].queue.handle();
     let pixel = |shown: &livspeil_ui_host_winit::SurfaceTexture, at: (u32, u32)| {
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, at.0, at.1)
+        read_surface_pixel(&device, &queue, shown, ROOT, at.0, at.1)
     };
     let centre = (CHILD_OFFSET.0 + CHILD.0 / 2, CHILD_OFFSET.1 + CHILD.1 / 2);
     let before = rig.frame(&mut fx).expect("the window's picture");
@@ -164,7 +164,7 @@ fn n172_a_part_refused_while_it_grows_is_not_shown_stale() {
     }
     let qh = fx.clients[i].queue.handle();
     let pixel = |shown: &livspeil_ui_host_winit::SurfaceTexture, at: (u32, u32)| {
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, at.0, at.1)
+        read_surface_pixel(&device, &queue, shown, ROOT, at.0, at.1)
     };
     let child = fx.clients[i]
         .client
@@ -272,7 +272,7 @@ fn n173_a_refused_gpu_buffer_keeps_the_last_one_until_the_next_commit() {
             .expect("dmabuf")
     };
     let centre = |shown: &livspeil_ui_host_winit::SurfaceTexture| {
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, ROOT.0 / 2, ROOT.1 / 2)
+        read_surface_pixel(&device, &queue, shown, ROOT, ROOT.0 / 2, ROOT.1 / 2)
     };
     let shows = |fx: &mut Fx, rig: &mut Rig<'_>, grey: u8, what: &str| {
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -345,7 +345,7 @@ fn n174_a_part_refused_while_the_root_draws_every_frame_shows_once_memory_is_fre
     let qh = fx.clients[i].queue.handle();
     let whole = (0, 0, ROOT.0 as i32, ROOT.1 as i32);
     let pixel = |shown: &livspeil_ui_host_winit::SurfaceTexture, at: (u32, u32)| {
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, at.0, at.1)
+        read_surface_pixel(&device, &queue, shown, ROOT, at.0, at.1)
     };
     let centre = (CHILD_OFFSET.0 + CHILD.0 / 2, CHILD_OFFSET.1 + CHILD.1 / 2);
 

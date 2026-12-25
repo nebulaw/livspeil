@@ -1035,8 +1035,8 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         "the second is not back while shown"
     );
 
-    // A window geometry that cuts the buffer: its part is copied, and the
-    // buffer goes back at once, as does the second.
+    // A window geometry that cuts the buffer: its part is drawn from it, so it
+    // is held while it shows like a whole one, and the second goes back (A97).
     fx.clients[i].client.set_geometry(10, 10, 460, 280);
     let third = commit(&mut fx, &c);
     let (second, third) = (
@@ -1045,7 +1045,7 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
     );
     // A cropped buffer is not eligible for direct scanout. The admission
     // check must happen before the pending GPU commit is consumed, so the
-    // normal compositor path still owns the source and can copy its crop.
+    // normal compositor path still owns the source and can draw its crop.
     let deadline = Instant::now() + Duration::from_secs(5);
     while store.borrow().gpu_waiting(window).is_none() {
         assert!(Instant::now() < deadline, "the cropped buffer never waited");
@@ -1061,16 +1061,22 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         "a rejected scanout must preserve the pending GPU source"
     );
     let deadline = Instant::now() + Duration::from_secs(5);
-    while !(fx.client(i).released.contains(&second) && fx.client(i).released.contains(&third)) {
-        assert!(Instant::now() < deadline, "the second and third never back");
-        assert!(rig.frame(&mut fx).is_some(), "the copy is drawn");
+    while !fx.client(i).released.contains(&second) {
+        assert!(Instant::now() < deadline, "the second never back");
+        let part = rig.frame(&mut fx).expect("the part is drawn").part;
+        let part = part.map(|p| (p.x, p.y, p.width, p.height));
+        assert!(part.is_none_or(|part| part == (10, 10, 460, 280)));
     }
-    assert_eq!(
-        store.borrow().shows_gpu(window),
-        None,
-        "a copy, not the buffer"
-    );
+    assert!(store.borrow().shows_gpu(window).is_some(), "not a copy");
     assert_eq!(store.borrow().size(window), Some((460, 280)));
+    assert!(!fx.client(i).released.contains(&third), "held while shown");
+    // The next one gives it back, cut as it was.
+    commit(&mut fx, &a);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !fx.client(i).released.contains(&third) {
+        assert!(Instant::now() < deadline, "the cut buffer never back");
+        rig.frame(&mut fx);
+    }
 }
 
 #[test]
@@ -1172,14 +1178,14 @@ fn n38_a_gpu_root_kept_with_a_gpu_child_is_snapshotted_before_release() {
     }
     let output = composed.expect("composed surface texture");
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8),
+        read_surface_pixel(&device, &queue, &output, ROOT, 8, 8),
         [0, 0, 255, 255]
     );
     assert_eq!(
         read_surface_pixel(
             &device,
             &queue,
-            &output.view,
+            &output,
             ROOT,
             24 + CHILD.0 / 2,
             18 + CHILD.1 / 2
@@ -1319,14 +1325,14 @@ fn n39_fractional_scale_keeps_gpu_tree_pixels_in_logical_coordinates() {
         "fractional tree composition must retire standalone scanout state"
     );
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT_LOGICAL, 8, 8),
+        read_surface_pixel(&device, &queue, &output, ROOT_LOGICAL, 8, 8),
         [0, 0, 255, 255]
     );
     assert_eq!(
         read_surface_pixel(
             &device,
             &queue,
-            &output.view,
+            &output,
             ROOT_LOGICAL,
             CHILD_OFFSET.0 + CHILD.0 / 2,
             CHILD_OFFSET.1 + CHILD.1 / 2,
@@ -1390,9 +1396,9 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
         .client
         .draw_subsurface(&child, &qh, CHILD, 220);
     let output = compose(&mut fx, &mut rig);
-    let root_pixel = read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8);
+    let root_pixel = read_surface_pixel(&device, &queue, &output, ROOT, 8, 8);
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT, centre.0, centre.1),
+        read_surface_pixel(&device, &queue, &output, ROOT, centre.0, centre.1),
         [220, 220, 220, 255]
     );
 
@@ -1401,11 +1407,11 @@ fn n89_with_a_gpu_a_shared_memory_tree_is_composed_on_the_gpu() {
         .draw_subsurface(&child, &qh, CHILD, 140);
     let output = compose(&mut fx, &mut rig);
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT, centre.0, centre.1),
+        read_surface_pixel(&device, &queue, &output, ROOT, centre.0, centre.1),
         [140, 140, 140, 255]
     );
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8),
+        read_surface_pixel(&device, &queue, &output, ROOT, 8, 8),
         root_pixel,
         "the retained root changed with a child-only update"
     );
@@ -1437,7 +1443,7 @@ fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
     let first = first.expect("the window's first picture");
     let centre = (CHILD_OFFSET.0 + CHILD.0 / 2, CHILD_OFFSET.1 + CHILD.1 / 2);
     // The window's texture is reused: read the root before a child draws.
-    let root_centre = read_surface_pixel(&device, &queue, &first.view, ROOT, centre.0, centre.1);
+    let root_centre = read_surface_pixel(&device, &queue, &first, ROOT, centre.0, centre.1);
     let qh = fx.clients[i].queue.handle();
     let child = fx.clients[i]
         .client
@@ -1458,7 +1464,7 @@ fn n91_a_tree_that_shrinks_and_grows_again_keeps_its_picture() {
         }
     };
     let pixel = |output: &livspeil_ui_host_winit::SurfaceTexture, at: (u32, u32)| {
-        read_surface_pixel(&device, &queue, &output.view, ROOT, at.0, at.1)
+        read_surface_pixel(&device, &queue, output, ROOT, at.0, at.1)
     };
 
     fx.clients[i]
@@ -1731,16 +1737,16 @@ impl<'g> Rig<'g> {
         let over = self.popups.iter().rev().find_map(|(rect, _, drawn)| {
             Some((rect, drawn.as_ref()?)).filter(|(rect, _)| holds(rect))
         });
-        let (view, size, x, y) = match over {
+        let (source, size, x, y) = match over {
             Some((rect, popup)) => (
-                &popup.view,
+                popup,
                 (rect.width as u32, rect.height as u32),
                 x - rect.x as u32,
                 y - rect.y as u32,
             ),
-            None => (&shown.view, size, x, y),
+            None => (shown, size, x, y),
         };
-        read_surface_pixel(self.device, self.queue, view, size, x, y)
+        read_surface_pixel(self.device, self.queue, source, size, x, y)
     }
 
     /// The window's picture alone, without waiting or stepping.
@@ -1765,14 +1771,23 @@ impl std::ops::DerefMut for Rig<'_> {
     }
 }
 
+/// The pixel at (`x`, `y`) of `source` drawn at `size`: of the part of its
+/// texture that is the surface's, if it is one.
 fn read_surface_pixel(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
-    source: &wgpu::TextureView,
+    source: &livspeil_ui_host_winit::SurfaceTexture,
     size: (u32, u32),
     x: u32,
     y: u32,
 ) -> [u8; 4] {
+    let view = &source.view;
+    // Drawn whole, at the scale at which the part is `size`.
+    let (size, x, y) = source.part.map_or((size, x, y), |part| {
+        assert_eq!((part.width, part.height), size, "drawn at its own size");
+        let whole = view.texture().size();
+        ((whole.width, whole.height), part.x + x, part.y + y)
+    });
     let target = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("surface readback target"),
         size: wgpu::Extent3d {
@@ -1890,7 +1905,7 @@ fn read_surface_pixel(
         entries: &[
             wgpu::BindGroupEntry {
                 binding: 0,
-                resource: wgpu::BindingResource::TextureView(source),
+                resource: wgpu::BindingResource::TextureView(view),
             },
             wgpu::BindGroupEntry {
                 binding: 1,
@@ -2437,14 +2452,14 @@ fn n106_a_released_gpu_root_rewritten_by_its_client_stays_as_it_was_shown() {
     }
     let output = composed.expect("composed surface texture");
     assert_eq!(
-        read_surface_pixel(&device, &queue, &output.view, ROOT, 8, 8),
+        read_surface_pixel(&device, &queue, &output, ROOT, 8, 8),
         [0, 0, 255, 255]
     );
     assert_eq!(
         read_surface_pixel(
             &device,
             &queue,
-            &output.view,
+            &output,
             ROOT,
             24 + CHILD.0 / 2,
             18 + CHILD.1 / 2
@@ -2497,7 +2512,7 @@ fn n106_a_released_gpu_root_rewritten_by_its_client_stays_as_it_was_shown() {
     let deadline = Instant::now() + Duration::from_secs(5);
     let shown = loop {
         if let Some(shown) = rig.frame(&mut fx)
-            && read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1)
+            && read_surface_pixel(&device, &queue, &shown, ROOT, centre.0, centre.1)
                 == [255, 0, 0, 255]
         {
             break shown;
@@ -2505,7 +2520,7 @@ fn n106_a_released_gpu_root_rewritten_by_its_client_stays_as_it_was_shown() {
         assert!(Instant::now() < deadline, "the new child was never shown");
     };
     assert_eq!(
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+        read_surface_pixel(&device, &queue, &shown, ROOT, 8, 8),
         [0, 0, 255, 255],
         "a kept root sampled the client's reused buffer instead of the snapshot"
     );
@@ -2607,7 +2622,7 @@ fn n107_child_commits_made_while_live_does_not_draw_show_the_newest_and_release_
     let mut seen = None;
     let shown = loop {
         if let Some(shown) = rig.frame(&mut fx) {
-            let pixel = read_surface_pixel(&device, &queue, &shown.view, ROOT, centre.0, centre.1);
+            let pixel = read_surface_pixel(&device, &queue, &shown, ROOT, centre.0, centre.1);
             if pixel == newest {
                 break shown;
             }
@@ -2620,7 +2635,7 @@ fn n107_child_commits_made_while_live_does_not_draw_show_the_newest_and_release_
         );
     };
     assert_eq!(
-        read_surface_pixel(&device, &queue, &shown.view, ROOT, 8, 8),
+        read_surface_pixel(&device, &queue, &shown, ROOT, 8, 8),
         [0, 0, 255, 255],
         "the root left the picture"
     );

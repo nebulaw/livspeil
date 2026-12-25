@@ -19,13 +19,11 @@ impl SurfaceSource for Pictures {
         let composer = FrameComposer::new(gpu.device, gpu.queue);
         let gpu_timing_supported = composer.gpu_timing_supported();
         self.composer = Some(composer);
-        self.textures.clear();
+        self.drawn.clear();
         // A retained part is only as good as its texture: on a new device
         // the parts come again through `resend_all`.
         self.parts.clear();
         self.resend_pending.clear();
-        self.rendered_sizes.clear();
-        self.rendered_layouts.clear();
         self.imported.clear();
         self.forgotten.clear();
         self.sampled.clear();
@@ -127,10 +125,6 @@ impl SurfaceSource for Pictures {
         let keeps_buffer = consumed.control.is_some() && facts.shows_buffer;
         let root_layout = composed_layout.or(facts.root_layout.filter(|_| keeps_buffer));
         self.show_root_content(window, consumed);
-        if let Some(layout) = composed_layout {
-            self.rendered_sizes.insert(window, layout.logical);
-            self.rendered_layouts.insert(window, layout);
-        }
         self.refresh_resident_storage();
         self.current_texture(window, root_layout)
     }
@@ -222,13 +216,11 @@ impl Pictures {
     ) -> Consumed {
         if facts.keep_only && !facts.compose_kept {
             if let Some(layout) = facts.root_layout
-                && self
-                    .rendered_layouts
-                    .get(&window)
-                    .is_some_and(|rendered| *rendered != layout)
-                && self.store.borrow().shows_gpu(window).is_some()
+                && let Some(drawn) = self.drawn.get_mut(&window)
+                && drawn.layout != layout
+                && !drawn.show_as(layout)
             {
-                let _ = self.refresh_showing_gpu_layout(window, layout);
+                tracing::debug!(window = window.0, ?layout, "nothing to show as asked");
             }
             return Consumed {
                 control: Some(frame),
@@ -365,18 +357,19 @@ impl Pictures {
         window: WindowId,
         root_layout: Option<SurfaceLayout>,
     ) -> Option<SurfaceTexture> {
-        let rendered_layout = self.rendered_layouts.get(&window).copied();
-        if !rendered_layout_is_current(root_layout, rendered_layout) {
+        let drawn = self.drawn.get(&window).cloned();
+        let rendered = drawn.as_ref().map(|drawn| drawn.layout);
+        if !rendered_layout_is_current(root_layout, rendered) {
             tracing::trace!(
                 window = window.0,
                 ?root_layout,
-                ?rendered_layout,
+                ?rendered,
                 "withholding stale surface crop during geometry transition"
             );
             return self.withhold(window, Withheld::Crop);
         }
         let requested = self.store.borrow().size(window);
-        let rendered = self.rendered_sizes.get(&window).copied();
+        let rendered = rendered.map(|layout| layout.logical);
         if !rendered_content_is_current(requested, rendered) {
             tracing::trace!(
                 window = window.0,
@@ -386,20 +379,20 @@ impl Pictures {
             );
             return self.withhold(window, Withheld::Size);
         }
-        if let Some(id) = self.shows_as_it_is(window) {
-            if !self.prepare_sampled(id) {
-                return self.withhold(window, Withheld::Import);
+        let drawn = drawn?;
+        let part = drawn.part();
+        let (view, opaque) = match drawn.source {
+            Source::Buffer(id) => {
+                if !self.prepare_sampled(id) {
+                    return self.withhold(window, Withheld::Import);
+                }
+                let imported = self.imported.get(&id)?;
+                (imported.view.clone(), imported.opaque)
             }
-            if let Some(i) = self.imported.get(&id) {
-                return Some(SurfaceTexture {
-                    view: i.view.clone(),
-                    opaque: i.opaque,
-                });
+            Source::Converted(texture) | Source::Part(texture) | Source::Composed(texture) => {
+                (texture.view, texture.opaque)
             }
-        }
-        self.textures.get(&window).map(|t| SurfaceTexture {
-            view: t.view.clone(),
-            opaque: t.opaque,
-        })
+        };
+        Some(SurfaceTexture { view, opaque, part })
     }
 }
