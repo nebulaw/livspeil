@@ -4,7 +4,7 @@
 //! The desktop and its clients, run together: commands go in, events are
 //! carried to the clients, their requests come back through policy.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 
@@ -15,8 +15,8 @@ use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::ToastTone;
 
-use crate::client::{AppPicture, Client, ClientEvent, Configure, Outbox};
-use crate::frame::TITLE_BAR;
+use crate::client::{Client, ClientEvent, Configure, Outbox};
+use crate::frame;
 
 /// Rounds of events and requests carried per change before the rest waits
 /// for the next one, so two clients cannot keep the desktop busy forever.
@@ -40,6 +40,12 @@ pub struct Live {
     notices: Vec<Notice>,
     /// What each window's client was last told of how it is shown.
     configured: HashMap<SurfaceId, Configure>,
+    /// How each window on a stage is seen there ([`Live::seen`]).
+    shown: HashMap<SurfaceId, Shown>,
+    /// Windows on a stage that the desktop gave another size, whose clients
+    /// have not been told: the stage follows the desktop in this turn, and
+    /// then says how they are seen.
+    untold: BTreeSet<SurfaceId>,
     /// The focused window, as the clients were last told.
     focus: Option<SurfaceId>,
     /// The clients' overlays, oldest first (drawn in this order).
@@ -254,11 +260,7 @@ pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
 /// title bar, or all of it when fullscreen (no frame).
 pub(crate) fn content_rect(surface: &Surface) -> livspeil_desk::Rect {
     let rect = surface.rect();
-    let bar = if surface.is_fullscreen() {
-        0.0
-    } else {
-        TITLE_BAR
-    };
+    let bar = frame::title_bar(surface);
     livspeil_desk::Rect::new(
         rect.x,
         rect.y + bar,
@@ -280,6 +282,29 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
         resizing: false,
         fullscreen,
     }
+}
+
+/// How a window is seen on a stage: the size of its whole rect, and whether
+/// that is on its way to another.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Shown {
+    size: Size,
+    moving: bool,
+}
+
+/// How `surface` is shown, for its client: as the desktop has it, and where a
+/// stage shows it (`shown`) at another size than it is placed at, at that one.
+fn configure_as(surface: &Surface, focused: bool, shown: Option<Shown>) -> Configure {
+    let mut configure = configure_of(surface, focused);
+    let Some(shown) = shown else {
+        return configure;
+    };
+    let rect = surface.rect();
+    if shown.size != Size::new(rect.width, rect.height) {
+        configure.size = frame::content_size(shown.size, frame::title_bar(surface));
+    }
+    configure.resizing = shown.moving;
+    configure
 }
 
 /// What changed on the desktop since the view last looked, from its
@@ -317,6 +342,8 @@ impl Live {
             changes: Changes::default(),
             notices: Vec::new(),
             configured: HashMap::new(),
+            shown: HashMap::new(),
+            untold: BTreeSet::new(),
             focus: None,
             quit: false,
             hardware_pointer: false,
@@ -821,22 +848,40 @@ impl Live {
         }
     }
 
-    /// While `surface` is resized by hand, tell its client the size the
-    /// pointer gives it (`rect`, its frame included, in whole pixels), so
-    /// it draws at that size before the desktop places it there.
-    pub fn resizing(&mut self, surface: SurfaceId, rect: Rect) {
-        self.reconfigure_as(surface, |c| {
-            c.size = Size::new(
-                rect.width.round(),
-                (rect.height - TITLE_BAR).round().max(1.0),
-            );
-            c.resizing = true;
-        });
+    /// The stage shows `surface` at `size` (its frame included), `moving`
+    /// while that changes, by hand or by the desktop: its client is told, so
+    /// that it draws for the size its window is seen at and not only for the
+    /// one it is placed at (D117). A window on no stage is seen where it is
+    /// placed.
+    ///
+    /// One the desktop has just given another size is told by
+    /// [`Self::settle_sizes`], when the stage has followed the desktop: what
+    /// it says before that is of where the window was going.
+    ///
+    /// Returns the size of content its client is asked for.
+    pub(crate) fn seen(&mut self, surface: SurfaceId, size: Size, moving: bool) -> Option<Size> {
+        let s = self.desktop.surface(surface)?;
+        let shown = Shown { size, moving };
+        let asked = configure_as(s, false, Some(shown)).size;
+        let new = self.shown.insert(surface, shown) != Some(shown);
+        if new && !self.untold.contains(&surface) {
+            self.tell(surface);
+        }
+        Some(asked)
     }
 
-    /// The picture that the content of `surface` is, if it is one
-    /// ([`Client::picture`]).
-    pub(crate) fn picture(&mut self, surface: SurfaceId) -> Option<AppPicture> {
+    /// The stage has followed the desktop: the clients of the windows that
+    /// got another size are told how they are seen now, once, with whatever
+    /// else changed of them.
+    pub(crate) fn settle_sizes(&mut self) {
+        for surface in std::mem::take(&mut self.untold) {
+            self.tell(surface);
+        }
+    }
+
+    /// The size the content of `surface` was drawn for, if it is a picture
+    /// ([`Client::drawn_for`]).
+    pub(crate) fn drawn_for(&mut self, surface: SurfaceId) -> Option<Size> {
         let owner = self.desktop.surface(surface)?.owner();
         let slot = self.clients.get_mut(&owner)?;
         // One that failed shows Live's own words.
@@ -844,7 +889,7 @@ impl Live {
             return None;
         }
         let client = &slot.client;
-        catch_unwind(AssertUnwindSafe(|| client.picture(surface))).unwrap_or_else(|_| {
+        catch_unwind(AssertUnwindSafe(|| client.drawn_for(surface))).unwrap_or_else(|_| {
             slot.failed = Some("it stopped while drawing".to_owned());
             None
         })
@@ -857,29 +902,31 @@ impl Live {
         self.changes.redraw.insert(surface);
     }
 
-    /// A resize by hand of `surface` ended or was cancelled: tell its
-    /// client how it is shown now.
-    pub fn resized(&mut self, surface: SurfaceId) {
-        self.reconfigure(surface);
-    }
-
-    /// Tell the client of `surface` how it is shown, if that changed.
+    /// The desktop changed how `surface` is shown: its client is told. One on
+    /// a stage that got another size waits for the stage, which says in this
+    /// turn how it is seen: one message then carries both.
     fn reconfigure(&mut self, surface: SurfaceId) {
-        self.reconfigure_as(surface, |_| {});
+        let placed = self.desktop.surface(surface).map(|s| s.rect());
+        let seen = self.shown.get(&surface).map(|shown| shown.size);
+        match (placed, seen) {
+            (Some(rect), Some(size)) if size != Size::new(rect.width, rect.height) => {
+                self.untold.insert(surface);
+            }
+            _ => self.tell(surface),
+        }
     }
 
-    /// Tell the client of `surface` how it is shown, changed by `change`,
-    /// if that is not what it was last told.
-    fn reconfigure_as(&mut self, surface: SurfaceId, change: impl FnOnce(&mut Configure)) {
+    /// Tell the client of `surface` how it is shown, if that is not what it was
+    /// last told: at the size the stage last said, which for one the desktop
+    /// has just given another is the one it had.
+    fn tell(&mut self, surface: SurfaceId) {
         let focus = self.desktop.focus();
-        let Some((owner, mut configure)) = self
-            .desktop
-            .surface(surface)
-            .map(|s| (s.owner(), configure_of(s, focus == Some(surface))))
-        else {
+        let Some(s) = self.desktop.surface(surface) else {
             return;
         };
-        change(&mut configure);
+        let owner = s.owner();
+        let shown = self.shown.get(&surface).copied();
+        let configure = configure_as(s, focus == Some(surface), shown);
         if self.configured.get(&surface) == Some(&configure) {
             return;
         }
@@ -920,15 +967,19 @@ impl Live {
         match event {
             Event::Changed(s) => return self.reconfigure(s),
             Event::Focus(now) => {
-                // The window that loses the focus hears first.
+                // The window that loses the focus hears first, and both at
+                // once, also on their way to another size: the keyboard goes
+                // with the press that brought it (A99).
                 let was = std::mem::replace(&mut self.focus, now);
                 for s in [was.filter(|&w| Some(w) != now), now].into_iter().flatten() {
-                    self.reconfigure(s);
+                    self.tell(s);
                 }
                 return;
             }
             Event::Closed { surface, .. } => {
                 self.configured.remove(&surface);
+                self.shown.remove(&surface);
+                self.untold.remove(&surface);
                 self.save_places();
             }
             _ => {}
@@ -973,6 +1024,9 @@ impl Live {
         }
     }
 }
+
+#[cfg(test)]
+mod seen_tests;
 
 #[cfg(test)]
 mod overlay_tests {

@@ -1,7 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Which size a window's content was drawn for (D116). A client acknowledges a
+//! Which size a window's content was drawn for (D117: Live learns from it how
+//! long an app takes to draw for a size it is asked for). A client acknowledges a
 //! size, and the next buffer it commits is for it; the buffer it has may wait
 //! for its GPU while it acknowledges the next one, and a commit without a
 //! buffer draws nothing. So the size is part of the commit that attaches the

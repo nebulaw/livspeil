@@ -9,9 +9,9 @@
 //! - `goldens/film-<name>.png`, a sheet of pictures for the eye: the first
 //!   frames one by one, then the rest evenly;
 //! - `goldens/film-<name>.txt`, a table for reading and comparing: for each
-//!   frame how large the window's content is seen, the size the app drew, the
-//!   size that is seen at, how far it is scaled, and how much of the content it
-//!   leaves bare or has cut off.
+//!   frame how large the window's content is seen, the size the app drew for,
+//!   the size that is seen at, whether it is scaled (it never is, D117), and
+//!   how much of the content it leaves bare or has cut off.
 //!
 //! A change of a motion shows as a diff of the table. `FILM_FRAMES=1` also
 //! writes every frame as a picture of its own beside the sheet
@@ -21,7 +21,6 @@ use std::cell::Cell;
 use std::fmt::Write as _;
 use std::rc::Rc;
 
-use livspeil_live::AppPicture;
 use livspeil_testkit::assert_golden;
 use livspeil_ui_render::RgbaImage;
 
@@ -35,32 +34,11 @@ const COLUMNS: usize = 4;
 /// Frames come 60 a second.
 const FRAME_MS: f32 = 1000.0 / 60.0;
 
-/// When the app of a film draws, and for which size.
-#[derive(Clone, Copy, Debug)]
-enum Draws {
-    /// For the size it was told last, this many frames after it was told.
-    Told { after: usize },
-    /// For the size its window was seen at this many frames before: an app
-    /// that is asked for each size on the way (a proposal, A107).
-    Seen { behind: usize },
-}
-
-/// How its picture is shown in a window of another size.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Shown {
-    /// Scaled to the window (D116).
-    Scaled,
-    /// At its own size, from the top left; `filled`: what it leaves bare has
-    /// the colour of its edge.
-    OwnSize { filled: bool },
-}
-
 /// A program that draws as a terminal does: rows of text at one size, on a
 /// picture as large as it was told when it last drew.
 struct Terminal {
     told: Rc<Cell<Size>>,
     drawn: Rc<Cell<Size>>,
-    shown: Shown,
 }
 
 fn grey(lightness: f32) -> livspeil_ui_theme::Color {
@@ -105,19 +83,11 @@ impl Client for Terminal {
                 ),
             );
         }
-        let mut app = div().key("app").w_full().h_full().clip();
-        if self.shown == (Shown::OwnSize { filled: true }) {
-            app = app.bg(grey(0.28));
-        }
-        app.child(rows)
+        div().key("app").w_full().h_full().clip().child(rows)
     }
 
-    fn picture(&self, _: SurfaceId) -> Option<AppPicture> {
-        let size = self.drawn.get();
-        (self.shown == Shown::Scaled).then_some(AppPicture {
-            size,
-            drawn_for: size,
-        })
+    fn drawn_for(&self, _: SurfaceId) -> Option<Size> {
+        Some(self.drawn.get())
     }
 }
 
@@ -138,20 +108,20 @@ struct Film {
     f: Fx,
     told: Rc<Cell<Size>>,
     drawn: Rc<Cell<Size>>,
-    draws: Draws,
-    /// The size the app is about to draw for, and the frame it was told in.
+    /// How many frames the app takes to draw.
+    takes: usize,
+    /// The size the app is drawing for, and the frame it heard of it in.
     waits: Option<(usize, Size)>,
     frames: Vec<Frame>,
     note: String,
 }
 
 impl Film {
-    fn new(draws: Draws, shown: Shown) -> Film {
+    fn new(takes: usize) -> Film {
         let (told, drawn) = (Rc::new(Cell::default()), Rc::new(Cell::default()));
         let app = Terminal {
             told: told.clone(),
             drawn: drawn.clone(),
-            shown,
         };
         let f = fx(SCREEN.0, SCREEN.1, 0.0, |live| {
             live.launch(Launch::User, Box::new(app)).unwrap();
@@ -160,7 +130,7 @@ impl Film {
             f,
             told,
             drawn,
-            draws,
+            takes,
             waits: None,
             frames: Vec::new(),
             note: String::new(),
@@ -226,28 +196,13 @@ impl Film {
 
     fn frame(&mut self) {
         let n = self.frames.len();
-        let told = self.told.get();
-        match self.draws {
-            Draws::Told { after } => {
-                if told != self.drawn.get() && self.waits.map(|w| w.1) != Some(told) {
-                    self.waits = Some((n, told));
-                }
-                if let Some((at, size)) = self.waits
-                    && n >= at + after
-                {
-                    self.waits = None;
-                    self.draw(size);
-                    self.say(&format!("the app draws {}x{}", size.width, size.height));
-                }
-            }
-            Draws::Seen { behind } => {
-                let seen = n.checked_sub(behind).and_then(|at| self.frames.get(at));
-                let size =
-                    seen.map(|f| Size::new(f.content.width.round(), f.content.height.round()));
-                if let Some(size) = size.filter(|size| *size != self.drawn.get()) {
-                    self.draw(size);
-                }
-            }
+        // The app's picture for the size it heard of is there once it has had
+        // its frames to draw it.
+        if let Some((heard, size)) = self.waits
+            && n >= heard + self.takes
+        {
+            self.waits = None;
+            self.draw(size);
         }
         let (_, image) = self.f.shot();
         let app = &self.f.h.app;
@@ -264,6 +219,13 @@ impl Film {
             drawn: self.drawn.get(),
             note: std::mem::take(&mut self.note),
         });
+        // It hears the size it was asked for in this frame, unless it is still
+        // drawing for another: an app is asked for the next size when it has
+        // answered the last.
+        let told = self.told.get();
+        if self.waits.is_none() && told != self.drawn.get() {
+            self.waits = Some((n, told));
+        }
     }
 
     /// The frames on the sheet: the first ones, where most happens, then the
@@ -386,8 +348,8 @@ impl Story {
         }
     }
 
-    fn film(self, draws: Draws, shown: Shown) -> Film {
-        let mut film = Film::new(draws, shown);
+    fn film(self, takes: usize) -> Film {
+        let mut film = Film::new(takes);
         let id = film.f.id("Terminal");
         match self {
             Story::Grow => {
@@ -419,59 +381,17 @@ impl Story {
     }
 }
 
-/// How an app's picture goes with its window today (A105, D116): the app is
-/// told the last size at once and draws two frames later; its picture is
-/// scaled to the window.
+/// A window changes size, and its app is asked for each size on the way
+/// (A107, D117): one that draws in a frame, and one that takes four.
 #[test]
 fn j77_films_of_a_window_changing_size() {
     for story in Story::ALL {
-        let what = format!(
-            "{story:?}, as built: the app is told the last size at once and draws two frames \
-             later; its picture is scaled to the window."
-        );
-        let film = story.film(Draws::Told { after: 2 }, Shown::Scaled);
-        film.finish(&format!("built-{}", story.name()), &what, true);
-    }
-}
-
-/// Other ways, for the owner's review (A107). They are played by the app of
-/// the film, not built: sheets and tables go to `target/shots`.
-#[test]
-#[ignore = "films of proposals: cargo test -p livspeil-live --test goldens proposals -- --ignored"]
-fn proposals_for_an_apps_picture_in_a_changing_window() {
-    let own = Shown::OwnSize { filled: true };
-    let ways = [
-        (
-            "once",
-            "told the last size at once, drawn two frames later, shown at its own size \
-             with its edge colour where it is bare (as Hyprland 0.57 does)",
-            Draws::Told { after: 2 },
-            own,
-        ),
-        (
-            "live-1",
-            "asked for each size on the way and one frame behind, shown at its own size",
-            Draws::Seen { behind: 1 },
-            own,
-        ),
-        (
-            "live-3",
-            "asked for each size on the way and three frames behind, shown at its own size",
-            Draws::Seen { behind: 3 },
-            own,
-        ),
-        (
-            "live-3-bare",
-            "the same, with nothing where it is bare",
-            Draws::Seen { behind: 3 },
-            Shown::OwnSize { filled: false },
-        ),
-    ];
-    for story in Story::ALL {
-        for (name, how, draws, shown) in ways {
-            let what = format!("{story:?}, a proposal: the app is {how}.");
-            let film = story.film(draws, shown);
-            film.finish(&format!("{name}-{}", story.name()), &what, false);
+        for (speed, takes) in [("quick", 1), ("slow", 4)] {
+            let what = format!(
+                "{story:?}: the app takes {takes} frame(s) to draw for a size it is asked for."
+            );
+            let film = story.film(takes);
+            film.finish(&format!("{}-{speed}", story.name()), &what, true);
         }
     }
 }

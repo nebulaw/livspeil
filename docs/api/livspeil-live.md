@@ -15,7 +15,6 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also here, listed in their own module below:
 
-- `client::AppPicture`
 - `client::Blank`
 - `client::Client`
 - `client::ClientEvent`
@@ -201,7 +200,7 @@ pub struct Configure {
     pub filled: bool,
     /// It is a tile of a tiling layout.
     pub tiled: bool,
-    /// It is being resized by hand: `size` is where the pointer has it now, and more sizes follow until one without this.
+    /// It is being resized, by hand or by the desktop: `size` is what it is seen at now or in a moment, and more sizes follow until one without this.
     pub resizing: bool,
     /// It covers the whole output without a frame.
     pub fullscreen: bool,
@@ -224,8 +223,8 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
-    /// The picture that [`Client::content`] of `surface` is, if it is one: while the desktop moves the window from one size to another, it is shown scaled to the window.
-    fn picture(&self, _surface: SurfaceId) -> Option<AppPicture>;
+    /// The size of content that [`Client::content`] of `surface` was drawn for, if it is a picture drawn for one size: the stage learns from it how long the client takes to draw, to ask it that much ahead while its window changes size (D117).
+    fn drawn_for(&self, _surface: SurfaceId) -> Option<Size>;
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
     fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;
     /// Messages for it arrived from outside (another thread or process): send what they ask for.
@@ -246,15 +245,6 @@ pub trait Client {
     fn pointer_released(&mut self, _button: MouseButton);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
-}
-
-/// A picture an app has drawn ([`Client::picture`]), in logical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AppPicture {
-    /// The size it has.
-    pub size: Size,
-    /// The size of the content it was drawn for.
-    pub drawn_for: Size,
 }
 
 /// A client with one empty window, which closes when asked.
@@ -457,12 +447,8 @@ impl Live {
     pub fn pointer_pressed(&mut self);
     /// `button` was let go, wherever it was pressed.
     pub fn pointer_released(&mut self, button: MouseButton);
-    /// While `surface` is resized by hand, tell its client the size the pointer gives it (`rect`, its frame included, in whole pixels), so it draws at that size before the desktop places it there.
-    pub fn resizing(&mut self, surface: SurfaceId, rect: Rect);
     /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.
     pub fn redraw(&mut self, surface: SurfaceId);
-    /// A resize by hand of `surface` ended or was cancelled: tell its client how it is shown now.
-    pub fn resized(&mut self, surface: SurfaceId);
 }
 // impl Debug
 

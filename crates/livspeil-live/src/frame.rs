@@ -8,7 +8,7 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Surface, SurfaceId};
+use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Size, Surface, SurfaceId};
 use livspeil_ui_core::{
     App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Phase,
     PointerFilter, Role, Semantics, View, div, icon, text,
@@ -166,12 +166,20 @@ pub(crate) fn title_bar(surface: &Surface) -> f32 {
     }
 }
 
-/// The layers a window view draws on: the window, the app's content in it, its
-/// drop target overlay and its attention marker.
+/// The size of the content in a window as large as `window`, under a title bar
+/// of `title_bar`, in whole pixels: what its app is asked to draw for.
+pub(crate) fn content_size(window: Size, title_bar: f32) -> Size {
+    Size::new(
+        window.width.round().max(1.0),
+        (window.height - title_bar).round().max(1.0),
+    )
+}
+
+/// The layers a window view draws on: the window, its drop target
+/// overlay and its attention marker.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layers {
     pub(crate) frame: Layer,
-    pub(crate) content: Layer,
     pub(crate) drop: Layer,
     pub(crate) marker: Layer,
 }
@@ -743,31 +751,19 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
     match ev.phase {
         DragPhase::Start | DragPhase::Move => {
             // While a tile is resized, its neighbours follow, and every
-            // client draws at the size it is being given.
-            {
-                let mut stage = shared.stage.borrow_mut();
-                for &(tile, at) in &tiles {
-                    stage.size(cx, tile, at);
-                }
+            // client is asked for the size it is seen at (the stage says).
+            let mut stage = shared.stage.borrow_mut();
+            for &(tile, at) in &tiles {
+                stage.size(cx, tile, at);
             }
-            live.update(cx, |l, _| {
-                for (tile, at) in tiles {
-                    l.resizing(tile, at);
-                }
-            });
         }
         DragPhase::End => {
             let _ = command(live, cx, Command::Place { surface: id, rect });
             let desktop = live.read(cx).desktop();
             let placed: Vec<(SurfaceId, Rect)> =
                 desktop.stack().map(|s| (s.id(), s.rect())).collect();
-            // The resize is over: each client is told where it is now,
-            // even one whose place did not change.
-            live.update(cx, |l, _| {
-                for &(s, _) in &placed {
-                    l.resized(s);
-                }
-            });
+            // The resize is over: each goes where it is placed, and its
+            // client hears so once it is there.
             shared.stage.borrow_mut().let_all_go(cx, |s| {
                 placed.iter().find(|(p, _)| *p == s).map(|(_, r)| *r)
             });
@@ -777,14 +773,8 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
     }
 }
 
-/// Every window goes back to where the desktop has it, and its client is told.
+/// Every window goes back to where the desktop has it.
 fn give_up_resize(shared: &Shared, cx: &mut EventCx<'_>) {
-    shared.live.update(cx, |l, _| {
-        let all: Vec<SurfaceId> = l.desktop().stack().map(Surface::id).collect();
-        for s in all {
-            l.resized(s);
-        }
-    });
     shared.stage.borrow_mut().let_all_go(cx, |_| None);
     shared.drive(cx);
 }

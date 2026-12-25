@@ -1,20 +1,20 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! An app's picture while the desktop moves its window from one size to
-//! another (A105, D116; the owner's report on Eden 0.1.13). Case ids are those
-//! of `docs/test-plan.md`, section N.
+//! An app while the desktop takes its window from one size to another (A107,
+//! D117; the owner's reports on Eden 0.1.13 and 0.1.14): it is asked for each
+//! size on the way, as when it is resized by hand, and its picture is never
+//! scaled. Case ids are those of `docs/test-plan.md`, section N.
 
 use livspeil_desk::Rect;
 
 use super::*;
 
 /// One frame of the host, and what is seen in it: the content of window
-/// "one" below its title bar, and the app's content box in it.
+/// "one" below its title bar, and the app's picture in it.
 #[derive(Debug)]
 struct Seen {
     content: livspeil_ui_layout::Rect,
-    app: livspeil_ui_layout::Rect,
     picture: livspeil_ui_layout::Rect,
 }
 
@@ -22,7 +22,6 @@ fn frame(fx: &mut Fx) -> Seen {
     fx.h.step();
     Seen {
         content: part(fx, "one", &["content"]),
-        app: part(fx, "one", &["content", "wayland"]),
         picture: part(fx, "one", &["content", "wayland", "picture"]),
     }
 }
@@ -39,6 +38,32 @@ fn talk(fx: &mut Fx) {
     }
     std::thread::sleep(Duration::from_millis(1));
     fx.nested.pump(&mut fx.h.app);
+}
+
+/// Whether Live has the picture that app "one" drew for the size it heard of
+/// last.
+fn is_answered(fx: &Fx) -> bool {
+    let client = fx.client(0);
+    let Some(&(Some(w), Some(h), _)) = client.history.last() else {
+        return true;
+    };
+    let (w, h) = (w.max(client.smallest.0), h.max(client.smallest.1));
+    #[allow(clippy::cast_precision_loss)]
+    let heard = (w as f32, h as f32);
+    drawn(fx) == heard
+}
+
+/// App "one" hears what it was asked, draws, and Live has its picture: an app
+/// that answers within a frame, however busy the machine is. The Floor sends
+/// the next size when the last is answered, so this looks twice.
+fn answer(fx: &mut Fx) {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut settled = 0;
+    while settled < 2 {
+        assert!(Instant::now() < deadline, "never: the app's answer");
+        talk(fx);
+        settled = if is_answered(fx) { settled + 1 } else { 0 };
+    }
 }
 
 fn command(fx: &mut Fx, command: Command) {
@@ -63,79 +88,137 @@ fn opened(smallest: (u32, u32)) -> (Fx, usize, SurfaceId) {
     (fx, i, id)
 }
 
-/// The app's content box is where the window's content is, to the pixel.
-fn assert_fills(seen: &Seen, when: &str) {
-    let (a, c) = (seen.app, seen.content);
-    for (a, c) in [
-        (a.x, c.x),
-        (a.y, c.y),
-        (a.width, c.width),
-        (a.height, c.height),
-    ] {
-        assert!(
-            (a - c).abs() < 1.01,
-            "{when}: {:?} in {:?}",
-            seen.app,
-            seen.content
-        );
+/// What the app was told since its `from`th message: each size, and whether
+/// it was said to be on its way.
+fn told(fx: &Fx, i: usize, from: usize) -> Vec<(u32, u32, bool)> {
+    let history = &fx.client(i).history[from..];
+    let sized = history.iter().filter_map(|c| Some((c.0?, c.1?, c.2)));
+    sized.collect()
+}
+
+/// The size of the app's last picture.
+fn drawn(fx: &Fx) -> (f32, f32) {
+    let (w, h) = fx.nested.store().borrow().size(WindowId(1)).expect("drawn");
+    #[allow(clippy::cast_precision_loss)]
+    (w as f32, h as f32)
+}
+
+/// Frames until nothing moves and the app has heard where its window is, each
+/// checked by `check`, with an app that answers within the frame. In every one its picture is seen at its own size:
+/// it is never scaled.
+fn frames(fx: &mut Fx, mut check: impl FnMut(&mut Fx, &Seen, usize)) -> Seen {
+    let mut still = 0;
+    for n in 0..300 {
+        answer(fx);
+        let seen = frame(fx);
+        let (p, own) = (seen.picture, drawn(fx));
+        // A picture is whole in real pixels: at a fractional scale that is up
+        // to one of them from the whole size its app was asked for.
+        let scale = fx.h.app.scale_factor();
+        let grain = if scale.fract() == 0.0 {
+            0.01
+        } else {
+            1.0 / scale
+        };
+        let off = (p.width - own.0).abs().max((p.height - own.1).abs());
+        assert!(off < grain, "frame {n}: scaled, {p:?} of {own:?}");
+        assert_eq!((p.x, p.y), (seen.content.x, seen.content.y), "frame {n}");
+        check(fx, &seen, n);
+        // At rest, and the app has heard so and drawn for it.
+        still = if fx.h.app.needs_frame() { 0 } else { still + 1 };
+        if still >= 2 && n > 20 {
+            return seen;
+        }
     }
+    panic!("it never comes to rest");
+}
+
+/// Whether the picture covers the window's content: a picture is whole
+/// pixels, and its app is asked for the whole size that covers.
+fn covers(seen: &Seen) -> bool {
+    let (p, c) = (seen.picture, seen.content);
+    p.width > c.width - 0.01 && p.height > c.height - 0.01
+}
+
+/// The size of the content of window `id` as the desktop has it, on whatever
+/// workspace it is.
+fn placed(fx: &Fx, id: SurfaceId) -> (u32, u32) {
+    let rect = fx.desktop().surface(id).expect("the window").rect();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    (
+        rect.width.round() as u32,
+        (rect.height - TITLE_BAR).round() as u32,
+    )
 }
 
 #[test]
-fn n238_an_apps_picture_follows_its_window_as_the_desktop_resizes_it() {
+fn n238_an_app_is_asked_for_each_size_on_the_way_and_never_scaled() {
     let (mut fx, i, id) = opened((0, 0));
-    let rest = frame(&mut fx);
-    assert_eq!((rest.picture.width, rest.picture.height), (480.0, 300.0));
-    // It grows. The app has not answered in the first frames: its old picture
-    // grows with the window; then the new one is there, and it goes on.
+    let from = fx.client(i).history.len();
     command(&mut fx, Command::Fill(id));
-    let mut answered = 0;
-    let mut widest = 0.0_f32;
-    for n in 0..200 {
-        let drawn = fx.client(i).frames_drawn;
-        if n >= 3 {
-            talk(&mut fx);
-        }
-        answered += usize::from(fx.client(i).frames_drawn > drawn);
-        let seen = frame(&mut fx);
-        assert!(seen.content.width >= widest, "it only grows");
-        widest = seen.content.width;
-        assert_fills(&seen, &format!("growing, frame {n}"));
-        let (p, c) = (seen.picture, seen.content);
-        assert!(
-            (p.width - c.width).abs() < 1.01,
-            "frame {n}: {p:?} in {c:?}"
-        );
-        // Turned round half way, with its picture of the large size.
-        if n == 9 {
-            break;
-        }
-    }
-    assert!(answered > 0, "the app drew at the new size on the way");
+    let rest = frames(&mut fx, |_, seen, n| {
+        // It is asked ahead: from its second picture on nothing is bare.
+        assert!(n < 3 || covers(seen), "frame {n}: {seen:?}");
+    });
+    let filled = placed(&fx, id);
+    assert_eq!((rest.picture.width, rest.picture.height), drawn(&fx));
+    assert_eq!(drawn(&fx), (filled.0 as f32, filled.1 as f32));
+    let told_growing = told(&fx, i, from);
+    let (last, way) = told_growing.split_last().expect("told");
+    assert_eq!(*last, (filled.0, filled.1, false), "then where it is");
+    assert!(way.len() >= 4, "sizes on the way: {way:?}");
+    assert!(way.iter().all(|c| c.2), "each on its way: {way:?}");
+    assert!(way.is_sorted_by(|a, b| a.0 <= b.0 && a.1 <= b.1), "{way:?}");
+    assert!(way[0].0 > 480 && way[0].0 < filled.0, "the first: {way:?}");
+    assert!(way.windows(2).all(|w| w[0] != w[1]), "none twice: {way:?}");
+
+    // Back: asked for no more than it has, so its picture covers all the way.
+    let from = fx.client(i).history.len();
     command(&mut fx, Command::Restore(id));
-    for n in 0..200 {
-        talk(&mut fx);
-        let seen = frame(&mut fx);
-        assert_fills(&seen, &format!("shrinking, frame {n}"));
-        let (p, c) = (seen.picture, seen.content);
-        assert!(
-            (p.width - c.width).abs() < 1.01,
-            "frame {n}: {p:?} in {c:?}"
-        );
-        if !fx.h.app.needs_frame() && n > 20 {
-            break;
-        }
-    }
-    // At rest it is shown at its own size, to the pixel.
-    let rest = frame(&mut fx);
-    assert_eq!((rest.picture.width, rest.picture.height), (480.0, 300.0));
-    assert_eq!((rest.app.x, rest.app.y), (rest.content.x, rest.content.y));
+    frames(&mut fx, |_, seen, n| {
+        assert!(covers(seen), "frame {n}: {seen:?}")
+    });
+    let told_shrinking = told(&fx, i, from);
+    let (last, way) = told_shrinking.split_last().expect("told");
+    assert_eq!(*last, (480, 300, false));
+    assert!(way.len() >= 4 && way.iter().all(|c| c.2), "{way:?}");
+    assert!(way.is_sorted_by(|a, b| a.0 >= b.0 && a.1 >= b.1), "{way:?}");
+    assert_eq!(drawn(&fx), (480.0, 300.0));
 }
 
-/// An app that draws no smaller than it likes is cut off at the frame, as it
-/// is at rest, and nothing jumps when the window arrives.
+/// Turned round half way, it is asked for sizes back from where it is seen.
 #[test]
-fn n239_an_app_with_a_smallest_size_does_not_jump_at_the_end() {
+fn n239_a_window_turned_round_half_way_is_asked_back_from_there() {
+    let (mut fx, i, id) = opened((0, 0));
+    command(&mut fx, Command::Fill(id));
+    for _ in 0..8 {
+        talk(&mut fx);
+        frame(&mut fx);
+    }
+    // What it was asked for on the way out has reached it.
+    for _ in 0..3 {
+        talk(&mut fx);
+    }
+    let before = told(&fx, i, 0);
+    let from = fx.client(i).history.len();
+    command(&mut fx, Command::Restore(id));
+    frames(&mut fx, |_, seen, n| {
+        assert!(covers(seen), "frame {n}: {seen:?}")
+    });
+    let way = told(&fx, i, from);
+    let out = before.last().expect("asked on the way out");
+    assert!(
+        way[0].0 <= out.0 && way[0].1 <= out.1,
+        "no further: {way:?}"
+    );
+    assert!(way.is_sorted_by(|a, b| a.0 >= b.0 && a.1 >= b.1), "{way:?}");
+    assert_eq!(way.last(), Some(&(480, 300, false)));
+}
+
+/// An app that draws no smaller than it likes is cut off at the frame all the
+/// way, as it is at rest.
+#[test]
+fn n240_an_app_with_a_smallest_size_is_cut_off_and_never_scaled() {
     let (mut fx, _, id) = opened((400, 250));
     let to = Rect::new(100.0, 100.0, 300.0, 200.0 + TITLE_BAR);
     command(
@@ -145,96 +228,58 @@ fn n239_an_app_with_a_smallest_size_does_not_jump_at_the_end() {
             rect: to,
         },
     );
-    let mut last = 480.0;
-    for n in 0..200 {
-        talk(&mut fx);
-        let seen = frame(&mut fx);
-        assert_fills(&seen, &format!("frame {n}"));
-        let width = seen.picture.width;
-        if n > 10 {
-            assert!((width - last).abs() < 12.0, "frame {n}: {last} to {width}");
-        }
-        last = width;
-        if !fx.h.app.needs_frame() && n > 20 {
-            break;
-        }
-    }
-    let rest = frame(&mut fx);
+    let rest = frames(&mut fx, |_, seen, n| assert!(covers(seen), "frame {n}"));
     assert_eq!((rest.picture.width, rest.picture.height), (400.0, 250.0));
     assert_eq!((rest.content.width, rest.content.height), (300.0, 200.0));
 }
 
-/// An app that answers late: its old picture goes on filling the window that
-/// has arrived, also once the app has taken the size, until the new one is
-/// there.
+/// An app that is slow, or never answers, holds nothing up: the window goes
+/// its way with the picture it has, and nothing is drawn once it is there.
 #[test]
-fn n241_an_app_that_answers_late_fills_its_window_until_it_does() {
+fn n241_an_app_that_does_not_answer_holds_nothing_up() {
     let (mut fx, i, id) = opened((0, 0));
     fx.clients[i].client.redraw_on_configure(false);
     command(&mut fx, Command::Fill(id));
-    // It takes the size at once, and has not drawn when the window arrives.
-    for n in 0..45 {
+    let mut drawn_frames = 0;
+    while fx.h.app.needs_frame() {
         talk(&mut fx);
         let seen = frame(&mut fx);
-        assert_fills(&seen, &format!("frame {n}"));
-        assert!((seen.picture.width - seen.content.width).abs() < 1.01);
+        assert_eq!((seen.picture.width, seen.picture.height), (480.0, 300.0));
+        drawn_frames += 1;
+        assert!(drawn_frames < 60, "frames go on for it");
     }
-    let seen = frame(&mut fx);
-    assert!(seen.content.width > 1000.0, "it has arrived: {seen:?}");
-    assert_eq!(fx.client(i).size.0, 1200, "it has taken the size");
+    assert!(
+        part(&fx, "one", &["content"]).width > 1000.0,
+        "it has arrived"
+    );
+    // It hears where its window is now, however late; when it draws for
+    // that, its picture is there at its own size.
+    let filled = placed(&fx, id);
+    fx.until("told where it is", |fx| {
+        told(fx, i, 0).last() == Some(&(filled.0, filled.1, false))
+    });
     let qh = fx.clients[i].queue.handle();
     fx.clients[i].client.draw_now(&qh);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while fx.nested.store().borrow().size(WindowId(1)) == Some((480, 300)) {
-        assert!(Instant::now() < deadline, "never: the new picture");
-        talk(&mut fx);
-    }
-    let (p, c) = {
-        let seen = frame(&mut fx);
-        (seen.picture, seen.content)
-    };
-    assert_eq!((p.width, p.height), (c.width, c.height), "its own size");
+    fx.until("the new picture", |fx| {
+        drawn(fx) == (filled.0 as f32, filled.1 as f32)
+    });
 }
 
-/// One that never does is shown at its own size after a second, and nothing is
-/// drawn for it any more. From there nothing jumps either.
+/// The pointer meets what is seen under it while the window changes size.
 #[test]
-fn n248_an_app_that_never_answers_is_not_waited_for() {
-    let (mut fx, _, id) = opened((0, 0));
-    command(&mut fx, Command::Fill(id));
-    let mut drawn = 0;
-    while fx.h.app.needs_frame() {
-        frame(&mut fx);
-        drawn += 1;
-        assert!(drawn < 200, "it draws for ever");
-    }
-    assert!(drawn > 60, "a second after it arrived: {drawn} frames");
-    let rest = part(&fx, "one", &["content", "wayland", "picture"]);
-    assert_eq!((rest.width, rest.height), (480.0, 300.0));
-    command(&mut fx, Command::Restore(id));
-    while fx.h.app.needs_frame() {
-        let picture = frame(&mut fx).picture;
-        assert_eq!((picture.width, picture.height), (480.0, 300.0));
-    }
-}
-
-/// The pointer meets what is seen under it, also while the picture is
-/// stretched.
-#[test]
-fn n240_the_pointer_meets_what_is_seen_while_the_picture_follows() {
+fn n243_the_pointer_meets_what_is_seen_on_the_way() {
     let (mut fx, i, id) = opened((0, 0));
     command(&mut fx, Command::Fill(id));
     for _ in 0..4 {
-        fx.h.step();
+        talk(&mut fx);
+        frame(&mut fx);
     }
     let seen = frame(&mut fx);
-    assert!(seen.content.width > 500.0, "on its way: {:?}", seen.content);
-    // The middle of the window is the middle of the app's last picture.
-    let middle = seen.content.center();
+    let at = livspeil_ui_layout::Point::new(seen.content.x + 100.0, seen.content.y + 50.0);
     fx.h.app
         .dispatch(InputEvent::Pointer(livspeil_ui_core::PointerEvent {
             kind: livspeil_ui_core::PointerKind::Move,
-            position: middle,
+            position: at,
             modifiers: Modifiers::NONE,
             time: fx.h.now(),
         }));
@@ -245,86 +290,68 @@ fn n240_the_pointer_meets_what_is_seen_while_the_picture_follows() {
     }
     let (x, y) = fx.client(i).pointer_at;
     assert!(
-        (x - 240.0).abs() < 1.5 && (y - 150.0).abs() < 1.5,
+        (x - 100.0).abs() < 1.5 && (y - 50.0).abs() < 1.5,
         "{x}, {y}"
     );
 }
 
-/// Frames until nothing moves, each checked by `check`.
-fn frames(fx: &mut Fx, mut check: impl FnMut(&mut Fx, &Seen, usize)) -> Seen {
-    for n in 0..300 {
-        talk(fx);
-        let seen = frame(fx);
-        check(fx, &seen, n);
-        if !fx.h.app.needs_frame() && n > 20 {
-            return seen;
-        }
-    }
-    panic!("it never comes to rest");
-}
-
-/// An app with a smallest size, cut off at the frame, that draws nothing for a
-/// size it takes: its picture does not move at all while its window gets
-/// smaller, and fills it where that is larger.
+/// By hand nothing changes: each size the pointer gives, then the last, and a
+/// picture at its own size also when the edge is let go before the app drew.
 #[test]
-fn n243_a_picture_cut_off_at_the_frame_stays_as_it_is() {
-    let (mut fx, i, id) = opened((400, 250));
-    let place = |width: f32, height: f32| Command::Place {
-        surface: id,
-        rect: Rect::new(100.0, 100.0, width, height + TITLE_BAR),
-    };
-    command(&mut fx, place(300.0, 200.0));
-    let rest = frames(&mut fx, |_, _, _| {});
-    assert_eq!((rest.picture.width, rest.picture.height), (400.0, 250.0));
-    // From now on it only acknowledges.
+fn n244_a_window_resized_by_hand_is_asked_as_before_and_never_scaled() {
+    let (mut fx, i, _) = opened((0, 0));
     fx.clients[i].client.redraw_on_configure(false);
-    let drawn = fx.client(i).frames_drawn;
-    for (width, height) in [(200.0, 150.0), (380.0, 240.0), (150.0, 120.0)] {
-        command(&mut fx, place(width, height));
-        frames(&mut fx, |_, seen, n| {
-            let size = (seen.picture.width, seen.picture.height);
-            assert_eq!(size, (400.0, 250.0), "to {width}, frame {n}");
-        });
-    }
-    command(&mut fx, place(700.0, 500.0));
-    let mut last = 400.0;
-    frames(&mut fx, |_, seen, n| {
-        let (picture, content) = (seen.picture.width, seen.content.width);
-        if n < 40 {
-            assert!((picture - content.max(400.0)).abs() < 1.01, "{seen:?}");
-            assert!(picture >= last - 0.01, "frame {n}: {last} to {picture}");
-        }
-        last = picture;
-    });
-    assert_eq!(fx.client(i).frames_drawn, drawn, "it drew nothing");
-}
-
-/// By hand a picture stays at its own size, also when the edge is let go
-/// before the app has drawn.
-#[test]
-fn n244_a_window_resized_by_hand_is_never_stretched() {
-    let (mut fx, _, _) = opened((0, 0));
+    let from = fx.client(i).history.len();
     let edge = part(&fx, "one", &["right"]).center();
     fx.h.pointer_down(edge.x, edge.y);
     for k in 1..=6 {
         fx.h.pointer_move(edge.x + 20.0 * k as f32, edge.y);
+        talk(&mut fx);
         let seen = frame(&mut fx);
         assert_eq!((seen.picture.width, seen.picture.height), (480.0, 300.0));
     }
     fx.h.pointer_up(edge.x + 120.0, edge.y);
-    for n in 0..60 {
+    for n in 0..40 {
+        talk(&mut fx);
         let seen = frame(&mut fx);
         assert_eq!(seen.content.width, 600.0, "frame {n}");
-        let picture = (seen.picture.width, seen.picture.height);
-        assert_eq!(picture, (480.0, 300.0), "frame {n} after letting go");
+        assert_eq!((seen.picture.width, seen.picture.height), (480.0, 300.0));
     }
+    // An app that does not answer is told the next size a moment later.
+    // An app that does not answer is told the next size a moment later.
+    fx.until("told where it is", |fx| {
+        told(fx, i, from).last() == Some(&(600, 300, false))
+    });
+    let way = told(&fx, i, from);
+    let widths: Vec<_> = way.iter().map(|c| (c.0, c.2)).collect();
+    assert_eq!(widths.first(), Some(&(500, true)), "{way:?}");
+    assert_eq!(widths.last(), Some(&(600, false)), "{way:?}");
+    assert!(way.iter().rev().skip(1).all(|c| c.2), "{way:?}");
+
+    // Given up with Escape, it goes back, and its app is asked for the sizes
+    // on the way back, then for where it is.
+    fx.clients[i].client.redraw_on_configure(true);
+    let from = fx.client(i).history.len();
+    let edge = part(&fx, "one", &["right"]).center();
+    fx.h.pointer_down(edge.x, edge.y);
+    fx.h.pointer_move(edge.x + 200.0, edge.y);
+    fx.until("drawn for it", |fx| drawn(fx) == (800.0, 300.0));
+    fx.h.key("escape");
+    frames(&mut fx, |_, _, _| {});
+    fx.h.pointer_up(edge.x + 200.0, edge.y);
+    fx.until("told where it is", |fx| {
+        told(fx, i, from).last() == Some(&(600, 300, false))
+    });
+    let way = told(&fx, i, from);
+    assert_eq!(way.first(), Some(&(800, 300, true)), "{way:?}");
+    assert!(way.len() >= 4, "on the way back: {way:?}");
 }
 
-/// A window caught by its title bar on its way to another size keeps that
-/// size, and its picture with it: nothing jumps, then or as it is let go.
+/// A window caught by its title bar on its way stays as large as it is seen:
+/// its app is asked for that size, and for the others once it is let go.
 #[test]
-fn n245_a_window_caught_on_its_way_keeps_its_picture_as_it_is() {
-    let (mut fx, _, id) = opened((0, 0));
+fn n245_a_window_caught_on_its_way_is_asked_for_the_size_it_is_held_at() {
+    let (mut fx, i, id) = opened((0, 0));
     let to = Rect::new(20.0, 60.0, 900.0, 600.0 + TITLE_BAR);
     command(
         &mut fx,
@@ -334,10 +361,10 @@ fn n245_a_window_caught_on_its_way_keeps_its_picture_as_it_is() {
         },
     );
     for _ in 0..5 {
+        talk(&mut fx);
         frame(&mut fx);
     }
-    let window = |fx: &Fx| part(fx, "one", &[]);
-    let bar = window(&fx);
+    let bar = part(&fx, "one", &[]);
     let (x, y) = (bar.x + 60.0, bar.y + 18.0);
     fx.h.pointer_move(x, y);
     fx.h.pointer_down(x, y);
@@ -346,35 +373,39 @@ fn n245_a_window_caught_on_its_way_keeps_its_picture_as_it_is() {
     assert!(caught.content.width < 899.0, "on its way: {caught:?}");
     for k in 1..=8 {
         fx.h.pointer_move(x + 10.0 + 5.0 * k as f32, y);
-        if k == 4 {
-            talk(&mut fx);
-        }
-        let seen = frame(&mut fx);
-        assert_fills(&seen, &format!("held, frame {k}"));
-        assert!(
-            (seen.picture.width - seen.content.width).abs() < 1.01,
-            "{seen:?}"
-        );
-        assert!((seen.content.width - caught.content.width).abs() < 1.01);
+        talk(&mut fx);
+        frame(&mut fx);
     }
-    fx.h.pointer_up(x + 50.0, y);
-    let rest = frames(&mut fx, |_, seen, n| {
-        assert_fills(seen, &format!("let go, frame {n}"));
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let held = (
+        caught.content.width.round() as u32,
+        caught.content.height.round() as u32,
+        false,
+    );
+    assert_eq!(
+        fx.client(i).history.last().map(|c| (c.0, c.1, c.2)),
+        Some((Some(held.0), Some(held.1), false))
+    );
+    fx.until("drawn for it", |fx| {
+        drawn(fx) == (held.0 as f32, held.1 as f32)
     });
+    let seen = frame(&mut fx);
+    assert_eq!(seen.picture.width, seen.content.width.round());
+    fx.h.pointer_up(x + 50.0, y);
+    let rest = frames(&mut fx, |_, _, _| {});
     assert_eq!((rest.picture.width, rest.picture.height), (900.0, 600.0));
 }
 
-/// A window sent to a workspace where it has another size leaves with its
-/// picture filling it.
+/// A window sent to a workspace where it has another size keeps its size and
+/// its picture while it leaves; its app hears of the new size when it is there.
 #[test]
-fn n246_a_window_sent_away_leaves_with_its_picture() {
-    let (mut fx, _, id) = opened((0, 0));
+fn n246_a_window_sent_away_is_asked_for_its_new_size_when_it_is_there() {
+    let (mut fx, i, id) = opened((0, 0));
     command(&mut fx, Command::AddWorkspace);
     command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Dwindle));
     command(&mut fx, Command::ShowWorkspace(0));
-    for _ in 0..60 {
-        frame(&mut fx);
-    }
+    frames(&mut fx, |_, _, _| {});
+    let from = fx.client(i).history.len();
     command(
         &mut fx,
         Command::ToWorkspace {
@@ -382,122 +413,115 @@ fn n246_a_window_sent_away_leaves_with_its_picture() {
             index: 1,
         },
     );
-    let mut seen_leaving = 0;
-    for n in 0..12 {
+    let mut leaving = 0;
+    for n in 0..60 {
         talk(&mut fx);
         fx.h.step();
-        let Some(leaving) = fx.h.app.find("leaving:one") else {
-            continue;
-        };
-        seen_leaving += 1;
-        let at = |path: &[&str]| {
-            let id = path.iter().fold(leaving, |id, key| id.child(key));
-            fx.h.app.visual_bounds(id).expect("laid out")
-        };
-        let (content, picture) = (at(&["content"]), at(&["content", "wayland", "picture"]));
-        assert!(
-            (picture.width - content.width).abs() < 1.01
-                && (picture.height - content.height).abs() < 1.01,
-            "frame {n}: {picture:?} in {content:?}"
-        );
+        if let Some(el) = fx.h.app.find("leaving:one") {
+            leaving += 1;
+            let picture = el.child("content").child("wayland").child("picture");
+            let seen = fx.h.app.visual_bounds(picture).expect("laid out");
+            assert_eq!((seen.width, seen.height), (480.0, 300.0), "frame {n}");
+            let sizes = told(&fx, i, from);
+            assert!(sizes.iter().all(|c| (c.0, c.1) == (480, 300)), "{sizes:?}");
+        }
     }
-    assert!(seen_leaving > 5, "{seen_leaving}");
+    assert!(leaving > 5, "{leaving}");
+    let tile = placed(&fx, id);
+    assert_ne!((tile.0, tile.1), (480, 300));
+    assert_eq!(told(&fx, i, from).last(), Some(&(tile.0, tile.1, false)));
 }
 
-/// A tile held by its title bar while its place gets smaller: its app draws for
-/// that, and the picture fills the window in the hand all the same.
+/// A tile held by its title bar while its place gets smaller keeps its size:
+/// its app hears of the new place when it is let go.
 #[test]
-fn n249_a_held_tile_whose_place_changes_keeps_a_picture_that_fills_it() {
-    let (mut fx, _, _) = opened((0, 0));
+fn n248_a_held_tile_whose_place_changes_is_asked_when_it_is_let_go() {
+    let (mut fx, i, id) = opened((0, 0));
     command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Dwindle));
-    for _ in 0..5 {
-        fx.host_frame();
-    }
+    frames(&mut fx, |_, _, _| {});
+    let whole = placed(&fx, id);
     let bar = part(&fx, "one", &[]);
     let (x, y) = (bar.x + 60.0, bar.y + 18.0);
     fx.h.pointer_move(x, y);
     fx.h.pointer_down(x, y);
     fx.h.pointer_move(x + 10.0, y);
-    let held = frame(&mut fx);
+    frame(&mut fx);
+    let from = fx.client(i).history.len();
     fx.connect("two");
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while fx.nested.store().borrow().size(WindowId(1))
-        == Some((held.content.width as u32, held.content.height as u32))
-    {
-        assert!(
-            Instant::now() < deadline,
-            "never: a picture for its new place"
-        );
-        talk(&mut fx);
-        frame(&mut fx);
-    }
-    for n in 0..10 {
+    fx.until("the other window", |fx| fx.window("two").is_some());
+    for _ in 0..10 {
         talk(&mut fx);
         let seen = frame(&mut fx);
-        assert_eq!(seen.content.width, held.content.width, "as it was taken");
-        assert_fills(&seen, &format!("held, frame {n}"));
-        assert!(
-            (seen.picture.width - seen.content.width).abs() < 1.01,
-            "{seen:?}"
-        );
+        assert_eq!(seen.picture.width, whole.0 as f32, "as it was taken");
     }
+    let sizes = told(&fx, i, from);
+    assert!(sizes.iter().all(|c| (c.0, c.1) == whole), "{sizes:?}");
     fx.h.pointer_up(x + 10.0, y);
+    frames(&mut fx, |_, _, _| {});
+    let half = placed(&fx, id);
+    assert!(half.0 < whole.0);
+    assert_eq!(told(&fx, i, from).last(), Some(&(half.0, half.1, false)));
 }
 
-/// On a screen whose size is no whole number of logical pixels an app draws a
-/// size rounded from its window's: its picture goes with the window all the
-/// same.
+/// On a screen whose size is no whole number of logical pixels an app is asked
+/// for whole ones, and its picture is at its own size all the way.
 #[test]
-fn n250_at_a_fractional_scale_a_picture_goes_with_its_window() {
-    let (mut fx, _, _) = opened((0, 0));
+fn n249_at_a_fractional_scale_an_app_is_asked_for_whole_pixels() {
+    let (mut fx, i, _) = opened((0, 0));
     fx.h.app.set_scale_factor(1.5);
     fx.h.app
         .set_viewport(livspeil_ui_layout::Size::new(2560.0 / 1.5, 1440.0 / 1.5));
     command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Dwindle));
     frames(&mut fx, |_, _, _| {});
     let tile = fx.window("one").expect("the window").rect();
-    assert!(tile.width.fract() > 0.5, "told a size rounded up: {tile:?}");
+    assert!(tile.width.fract() > 0.5, "no whole number: {tile:?}");
+    let from = fx.client(i).history.len();
     command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Floating));
-    for n in 0..12 {
-        // The app answers in the sixth frame.
-        if n > 5 {
-            talk(&mut fx);
-        }
-        let seen = frame(&mut fx);
-        assert_fills(&seen, &format!("frame {n}"));
-        let (p, c) = (seen.picture, seen.content);
-        assert!(
-            (p.width - c.width).abs() < 1.5 && (p.height - c.height).abs() < 1.5,
-            "frame {n}: {p:?} in {c:?}"
-        );
-    }
+    frames(&mut fx, |_, seen, n| {
+        assert!(covers(seen), "frame {n}: {seen:?}")
+    });
+    assert!(told(&fx, i, from).len() >= 4);
 }
 
-/// An app of a fixed size draws its picture again as its window comes back to
-/// that size: it was right all the way and stays as it is.
+/// A99 with D117: a press in a window that is on its way to another size. Its
+/// app has the keyboard before it hears the press, and both from the press
+/// itself: no frame is drawn in between.
 #[test]
-fn n251_a_picture_that_is_right_at_both_ends_is_not_scaled_between() {
-    let (mut fx, i, id) = opened((0, 0));
-    fx.clients[i].client.set_max_size((480, 300));
-    fx.clients[i].client.redraw_on_configure(false);
-    let qh = fx.clients[i].queue.handle();
-    let draw = |fx: &mut Fx| {
-        fx.clients[i].client.size = (480, 300);
-        fx.clients[i].client.draw_now(&qh);
-    };
-    command(&mut fx, Command::Fill(id));
-    let rest = frames(&mut fx, |fx, _, n| {
-        if n == 2 {
-            draw(fx);
-        }
-    });
-    assert_eq!((rest.picture.width, rest.picture.height), (480.0, 300.0));
-    command(&mut fx, Command::Restore(id));
-    frames(&mut fx, |fx, seen, n| {
-        if n == 2 {
-            draw(fx);
-        }
-        let size = (seen.picture.width, seen.picture.height);
-        assert_eq!(size, (480.0, 300.0), "frame {n}");
-    });
+fn n250_a_window_pressed_on_its_way_has_the_keyboard_before_the_press() {
+    let (mut fx, i, _) = opened((0, 0));
+    command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Dwindle));
+    frames(&mut fx, |_, _, _| {});
+    let whole = part(&fx, "one", &["content"]).width;
+    // Another window opens beside it and takes the keyboard: it shrinks.
+    fx.connect("two");
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while fx.window("two").is_none() || fx.client(i).keyboard_focus {
+        assert!(Instant::now() < deadline, "never: the other window");
+        talk(&mut fx);
+    }
+    for _ in 0..3 {
+        talk(&mut fx);
+        frame(&mut fx);
+    }
+    let at = part(&fx, "one", &["content", "wayland"]);
+    assert!(at.width < whole - 20.0, "it shrinks: {at:?}");
+    assert!(fx.h.app.needs_frame(), "and is on its way");
+    fx.clients[i].client.heard.clear();
+    fx.h.click(at.x + 20.0, at.y + 20.0);
+    let pressed = |h: &Heard| matches!(h, Heard::Button { pressed: true, .. });
+    while !(fx.client(i).heard.iter().any(pressed) && fx.client(i).keyboard_focus) {
+        assert!(
+            Instant::now() < deadline,
+            "never: the press and the keyboard"
+        );
+        talk(&mut fx);
+    }
+    let heard = &fx.client(i).heard;
+    let keyboard = heard
+        .iter()
+        .position(|h| matches!(h, Heard::KeyboardEnter { .. }));
+    assert!(
+        keyboard.is_some() && keyboard < heard.iter().position(pressed),
+        "{heard:?}"
+    );
 }

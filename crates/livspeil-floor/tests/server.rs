@@ -3657,7 +3657,7 @@ fn place(fx: &Fx, window: WindowId, size: (u32, u32)) {
 
 /// Each frame says which size its content was drawn for: the one acknowledged
 /// as that was committed, not the one sent last, nor one acknowledged since
-/// (A105, D116).
+/// (A105, D117).
 #[test]
 fn n242_a_frame_says_which_size_it_was_drawn_for() {
     let mut fx = fx();

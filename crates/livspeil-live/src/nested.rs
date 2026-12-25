@@ -55,7 +55,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_theme::Theme;
 
-use crate::client::{AppPicture, Client, ClientEvent, Configure, Outbox};
+use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer, Popup, PopupOver};
@@ -1353,9 +1353,11 @@ impl Client for Wayland {
         content(window, size, &self.pointer, &self.floor)
     }
 
-    fn picture(&self, surface: SurfaceId) -> Option<AppPicture> {
+    fn drawn_for(&self, surface: SurfaceId) -> Option<Size> {
         let window = self.surfaces.get(&surface)?;
-        self.store.borrow().app_picture(*window)
+        let (width, height) = self.store.borrow().drawn_for(*window)?;
+        #[allow(clippy::cast_precision_loss)]
+        Some(Size::new(width as f32, height as f32))
     }
 
     fn overlay(&mut self, key: u64, _theme: &Theme) -> Element {
@@ -1458,11 +1460,11 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
 }
 
 /// The window's content: its picture, taking the pointer. The picture is
-/// at its own size (`size`, logical pixels) from the top left: while the
-/// window is resized by hand faster than the app draws, its last picture stays
-/// sharp and the rest of the content is empty, or the picture is cut off at the
-/// frame. While the desktop itself moves the window from one size to another,
-/// the stage scales all of this to the window (D116).
+/// shown at its own size (`size`, logical pixels) from the top left, never
+/// stretched: while the window changes size faster than the app draws, its
+/// last picture stays sharp and the rest of the content is empty, or the
+/// picture is cut off at the frame. The app is asked for each size on the way
+/// (D117).
 fn content(
     window: WindowId,
     size: Option<(u32, u32)>,

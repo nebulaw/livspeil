@@ -829,7 +829,7 @@ The `CLA` workflow stayed on, but does nothing until then. The sign-off check
 
 1. When is the Intel iGPU laptop measured? F3.1, the UI kit's P3 and P5 and the iGPU budget wait for it.
 2. When is the screen-reader pass (Orca, VoiceOver)? Accessibility is built and has never been heard (F11.1).
-3. Answered (owner, December 26): during size animations an app's picture is stretched to the window (D116, F6.1).
+3. Answered (owner, December 26): during size animations an app is resized for real, asked for each size on the way, and its picture is never stretched (D117, which replaces D116; F6.1).
 
 Round 15's first question (what the Floor must do before it can replace Hyprland, D68) is answered by Track F.
 

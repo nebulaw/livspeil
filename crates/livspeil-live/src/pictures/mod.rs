@@ -186,7 +186,7 @@ pub struct Store {
     /// The logical size of each window's latest picture.
     sizes: HashMap<WindowId, (u32, u32)>,
     /// The size each window's latest picture was drawn for
-    /// ([`Store::app_picture`]).
+    /// ([`Store::drawn_for`]).
     drawn_for: HashMap<WindowId, (u32, u32)>,
     /// The desktop's surface of each window.
     surfaces: HashMap<WindowId, SurfaceId>,

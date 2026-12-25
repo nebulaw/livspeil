@@ -44,8 +44,9 @@ pub struct Configure {
     pub filled: bool,
     /// It is a tile of a tiling layout.
     pub tiled: bool,
-    /// It is being resized by hand: `size` is where the pointer has it
-    /// now, and more sizes follow until one without this.
+    /// It is being resized, by hand or by the desktop: `size` is what it is
+    /// seen at now or in a moment, and more sizes follow until one without
+    /// this.
     pub resizing: bool,
     /// It covers the whole output without a frame.
     pub fullscreen: bool,
@@ -77,11 +78,11 @@ pub trait Client {
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
 
-    /// The picture that [`Client::content`] of `surface` is, if it is one: while
-    /// the desktop moves the window from one size to another, it is shown scaled
-    /// to the window. `None` for content that is laid out at any size, which
-    /// needs no scaling.
-    fn picture(&self, _surface: SurfaceId) -> Option<AppPicture> {
+    /// The size of content that [`Client::content`] of `surface` was drawn for,
+    /// if it is a picture drawn for one size: the stage learns from it how long
+    /// the client takes to draw, to ask it that much ahead while its window
+    /// changes size (D117). `None` for content that is laid out at any size.
+    fn drawn_for(&self, _surface: SurfaceId) -> Option<Size> {
         None
     }
 
@@ -134,16 +135,6 @@ pub trait Client {
     /// `surface` locked or confined it): raw motion, or the end of the
     /// hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent) {}
-}
-
-/// A picture an app has drawn ([`Client::picture`]), in logical pixels.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AppPicture {
-    /// The size it has.
-    pub size: Size,
-    /// The size of the content it was drawn for. An app may draw no smaller
-    /// than it likes, or no larger, or in whole rows and columns.
-    pub drawn_for: Size,
 }
 
 /// A client with one empty window, which closes when asked.

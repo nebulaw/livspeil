@@ -3,10 +3,7 @@
 
 //! What the Floor's messages fill.
 
-use livspeil_desk::Size;
-
 use super::*;
-use crate::client::AppPicture;
 
 impl Store {
     pub(crate) fn with_xwayland(floor: FloorSender, xwayland: bool) -> Self {
@@ -352,16 +349,12 @@ impl Store {
         self.sizes.get(&window).copied()
     }
 
-    /// The latest picture of `window`, if it has had one. One drawn for no size
-    /// it was asked for is right at the size it has.
+    /// The size of content the latest picture of `window` was drawn for, in
+    /// logical pixels: the one its app was asked for, or without that the size
+    /// it has.
     #[must_use]
-    pub(crate) fn app_picture(&self, window: WindowId) -> Option<AppPicture> {
-        #[allow(clippy::cast_precision_loss)]
-        let size = |(width, height): (u32, u32)| Size::new(width as f32, height as f32);
-        Some(AppPicture {
-            size: size(self.size(window)?),
-            drawn_for: size(*self.drawn_for.get(&window)?),
-        })
+    pub(crate) fn drawn_for(&self, window: WindowId) -> Option<(u32, u32)> {
+        self.drawn_for.get(&window).copied()
     }
 
     /// Record what this composition holds (where each part was placed

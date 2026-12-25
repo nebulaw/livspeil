@@ -8,6 +8,10 @@
 //! alone knows where everything is seen. A window or a workspace moves in no
 //! other way.
 //!
+//! The stage also says what size each window is seen at, a little ahead while
+//! the desktop takes it to another, and its app draws for that
+//! ([`Show::telling`], D117): a picture is never scaled.
+//!
 //! ```text
 //! root
 //! └── strip                    slides to the workspace that is shown
@@ -17,7 +21,7 @@
 //! ```
 
 mod changes;
-mod fit;
+mod pace;
 mod show;
 mod strip;
 #[cfg(test)]
@@ -25,7 +29,7 @@ mod tests;
 
 use std::time::Duration;
 
-use livspeil_desk::{Rect, SurfaceId, WorkspaceId};
+use livspeil_desk::{Rect, Size, SurfaceId, WorkspaceId};
 use livspeil_ui_compositor::{
     Change, How, MAX_CHANGES, NodeFlags, NodeId, Prop, PropKind, Tree, Velocity,
 };
@@ -34,19 +38,57 @@ use livspeil_ui_theme::MotionConfig;
 
 pub(crate) use changes::Desk;
 use changes::{Book, Moves};
-pub(crate) use fit::ContentBox;
-pub(crate) use show::{SharedShow, drive};
+pub(crate) use show::{SharedShow, Show, drive};
+
+/// What an app is asked to draw for (D117).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Ask {
+    /// The size of its whole window.
+    size: Size,
+    /// Whether the window is on its way to another size.
+    moving: bool,
+    /// Whether the desktop takes it there: `size` is one it will have.
+    ahead: bool,
+}
+
+impl Ask {
+    fn by_hand(size: Size) -> Self {
+        Ask {
+            size,
+            moving: true,
+            ahead: false,
+        }
+    }
+
+    fn at_rest(size: Size) -> Self {
+        Ask {
+            size,
+            moving: false,
+            ahead: false,
+        }
+    }
+
+    fn on_the_way(size: Size) -> Self {
+        Ask {
+            size,
+            moving: true,
+            ahead: true,
+        }
+    }
+}
 
 /// How a window is seen now, in its workspace.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     frame: Rect,
+    /// The size it is to have.
+    to: Size,
     /// About the centre.
     scale: Vec2,
     opacity: f32,
     /// The pointer goes through it.
     inert: bool,
-    /// The desktop is taking it to another size.
+    /// It is on its way to another size, however little is left of the way.
     resizing: bool,
 }
 
@@ -189,10 +231,11 @@ impl Stage {
         ) else {
             return None;
         };
-        let far = |now: f32, then: f32| (now - then).abs() >= 1.0;
+        let far = |now: f32, then: f32| (now - then).abs() > pace::SAME;
         Some(Seen {
             frame,
             scale,
+            to: Size::new(to.width, to.height),
             opacity: opacity * (1.0 - dim),
             resizing: far(frame.width, to.width) || far(frame.height, to.height),
             inert: self.tree.flags(node)?.contains(NodeFlags::INERT),
@@ -203,6 +246,41 @@ impl Stage {
     /// change places.
     fn keep_spaces_still(&mut self) {
         self.moves.spaces = false;
+    }
+
+    /// What the app of window `id`, seen as `seen`, is asked to draw for now.
+    /// `lead` is how long it takes to draw, `said` the size it was asked for
+    /// last.
+    ///
+    /// By hand, and where the window is not on its way to another size, that
+    /// is the size it has; one that leaves or closes keeps the size it had
+    /// then. While the desktop takes it to another it is one that
+    /// covers the window when the app has drawn ([`pace::length`]): a picture
+    /// larger than its window is cut off at the frame, and a smaller one would
+    /// leave part of the window bare.
+    fn ask(&self, id: SurfaceId, seen: &Seen, lead: Duration, said: Option<Size>) -> Ask {
+        let now = Size::new(seen.frame.width, seen.frame.height);
+        if self.is_sized(id) {
+            return Ask::by_hand(now);
+        }
+        // One that leaves keeps the size it had, while its speed runs out.
+        if !seen.resizing || seen.inert {
+            return Ask::at_rest(seen.to);
+        }
+        let (to, ahead) = (seen.to, self.size_in(id, lead).unwrap_or(seen.to));
+        Ask::on_the_way(Size::new(
+            pace::length(now.width, ahead.width, to.width, said.map(|s| s.width)),
+            pace::length(now.height, ahead.height, to.height, said.map(|s| s.height)),
+        ))
+    }
+
+    /// How large window `id` will be seen `ahead` from now, if nothing changes
+    /// until then.
+    fn size_in(&self, id: SurfaceId, ahead: Duration) -> Option<Size> {
+        match self.tree.shown_in(self.node(id)?, PropKind::Frame, ahead)? {
+            Prop::Frame(frame) => Some(Size::new(frame.width, frame.height)),
+            _ => None,
+        }
     }
 
     /// The nodes seen differently since the last call.

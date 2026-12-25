@@ -11,7 +11,7 @@
 //! where each is seen is the stage's to say ([`crate::stage`]).
 
 use crate::drawing::{self, Drawing};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -30,7 +30,7 @@ use crate::keys::{self, Act};
 use crate::launcher::Launcher;
 use crate::live::{Live, Notice, Overlay, Topic, notice_for};
 use crate::motion::{Bump, Switch, fade};
-use crate::stage::{ContentBox, Desk, SharedShow, drive};
+use crate::stage::{Desk, SharedShow, Show, drive};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +120,9 @@ impl DesktopView {
             drawing,
             inset,
             hover: Rc::default(),
-            stage: Rc::default(),
+            stage: Rc::new(RefCell::new(Show::telling(move |app, id, size, moving| {
+                live.update(app, |l, _| l.seen(id, size, moving))
+            }))),
             windows: BTreeMap::new(),
             closing: BTreeMap::new(),
             shown: None,
@@ -227,7 +229,6 @@ impl Render for WindowView {
         let theme = cx.theme().clone();
         let layers = Layers {
             frame: cx.layer(FRAME),
-            content: cx.layer(CONTENT),
             drop: cx.layer(DROP),
             marker: cx.layer(MARKER),
         };
@@ -242,20 +243,14 @@ impl Render for WindowView {
         let id = self.surface.id();
         let rect = self.surface.rect();
         // An app's window that has closed has no content any more.
-        let (content, picture) = self
+        let (content, drawn_for) = self
             .shared
             .live
-            .update(cx, |l, _| (l.content(id, &theme), l.picture(id)));
-        let content = content.layer(layers.content);
+            .update(cx, |l, _| (l.content(id, &theme), l.drawn_for(id)));
+        if let Some(drawn_for) = drawn_for {
+            self.shared.stage.borrow_mut().drew(id, drawn_for);
+        }
         let drawing = *self.shared.drawing.read(cx);
-        // The Debug mode's other drawings do not follow the frame's size.
-        let picture = picture.filter(|_| drawing.windows == drawing::Windows::Full);
-        let content_box = picture.map(|picture| ContentBox {
-            layer: layers.content,
-            picture,
-            title_bar: frame::title_bar(&self.surface),
-        });
-        self.shared.stage.borrow_mut().fit(cx, id, content_box);
         let (surface, focused, interactive) = (&self.surface, self.focused, !self.leaving);
         drawing::window(drawing, surface, rect, layers, content, &theme, |content| {
             frame::window(
@@ -274,8 +269,6 @@ impl Render for WindowView {
 
 /// The key of a window view's layer.
 const FRAME: &str = "frame";
-/// The key of the layer of what its app shows.
-const CONTENT: &str = "content";
 
 /// What a desktop key needs besides the desktop: the stage to bump a
 /// window on, and whether the key is a repeat.
@@ -671,6 +664,8 @@ impl DesktopView {
                 App::notify(cx, win.view.id());
             }
         }
+        // The stage has said how each window that moves is seen.
+        live.update(cx, |l, _| l.settle_sizes());
         self.switch(cx, &workspaces, shown_id, viewport.width);
         self.shown = Some(shown_id);
         self.shown_at = Some(shown);
