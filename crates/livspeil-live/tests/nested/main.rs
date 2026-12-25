@@ -1067,6 +1067,9 @@ fn n36_on_the_gpu_a_dmabuf_is_shown_without_a_copy_and_given_back_when_replaced(
         let part = part.map(|p| (p.x, p.y, p.width, p.height));
         assert!(part.is_none_or(|part| part == (10, 10, 460, 280)));
     }
+    let part = rig.frame(&mut fx).expect("the part is drawn").part;
+    let part = part.expect("cut").x;
+    assert_eq!(part, 10);
     assert!(store.borrow().shows_gpu(window).is_some(), "not a copy");
     assert_eq!(store.borrow().size(window), Some((460, 280)));
     assert!(!fx.client(i).released.contains(&third), "held while shown");

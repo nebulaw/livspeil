@@ -715,7 +715,9 @@ converted first, whole). What a window is drawn from is one record (`Drawn`,
 `pictures/drawn.rs`): the source, the part of it that is the window's and the
 layout it answers. The UI renderer draws that part (`SurfaceTexture::part`) and
 samples nothing beside it, so a shadow outside the geometry costs no copy, no
-second texture and no pass, and another crop is a change of the record (A97).
+second texture and no pass, and another crop is a change of the record (A97). An app that commits one buffer again
+and again has each earlier commit given back as the next one shows, for the Floor
+lets Live hold 16 of a buffer (N236).
 Only a buffer shown whole can go to the screen as it is. The app pays for its whole
 buffer, however little of it shows, on each surface that shows it.
 
@@ -768,7 +770,7 @@ Source read at tag `v0.57.2` (the version installed here).
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
 | Frame callbacks | Sent after a monitor's frame, to visible windows (`render/Renderer.cpp:2799`) | Sent when a frame showed the window; hidden windows get none |
-| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window copied on the GPU; session scanout targets and sampled client buffers use explicit foreign-family acquire/release barriers, with transfer and fragment-read paths kept at a stable shader-read layout between frames |
+| GPU apps | DMA-BUF imported with no copy (`protocols/LinuxDMABUF.cpp`), explicit sync (`protocols/DRMSyncobj.cpp`) | DMA-BUF imported with no copy into the UI's Vulkan device (D91), a cut window too (A97); session scanout targets and sampled client buffers use explicit foreign-family acquire/release barriers, with transfer and fragment-read paths kept at a stable shader-read layout between frames |
 | Scale | `wp_fractional_scale_v1` (`protocols/FractionalScale.cpp:80`), `preferred_buffer_scale` rounded up (`desktop/view/WLSurface.cpp:218`), viewporter | The same, without `preferred_buffer_scale` (A67) |
 | Closing windows | Animated from a snapshot of the last frame | Wayland windows animate out empty |
 | Screen | Output damage tracking, direct scanout, VRR, tearing control | Not relevant nested; they belong to `--session` |
@@ -968,7 +970,7 @@ so apps cannot stack notices.
 Every texture and upload for a window's content goes through one path,
 `Pictures::client_gpu` (`pictures/memory.rs`): the window's own
 texture, a surface part's texture and uploads, a GPU
-buffer's snapshot, the copy of its cropped part, and its import with its
+buffer's snapshot, its conversion (video), and its import with its
 views. The path runs the work inside wgpu error scopes (out of memory,
 validation, internal), so the GPU's refusal becomes a typed `Refused`
 instead of reaching wgpu's default handler, which panics on the UI thread.
@@ -1497,9 +1499,11 @@ As built at `d2d7d98`:
    decision lets `Pictures::scanout` take the window's newest buffer and
    return its frame to the Floor at once, before the flip. A buffer shown again
    stays on the screen; one the screen cannot take is composed.
-5. **Composition** (`draw_damage`): the frame goes back once Live's GPU
-   work is done. In both routes the callbacks are answered by the refresh that
-   shows the window (`ToFloor::Refreshed`; section 6.3, as built).
+5. **Composition** (`draw_damage`): a composed frame with GPU buffers goes back
+   once Live's GPU work is done, any other at once. In both routes the callbacks
+   are answered by the refresh that shows the window: `ToFloor::Presented` at the
+   vblank, or `ToFloor::Refreshed` after a draw that flipped nothing (section
+   6.3, as built).
 6. **The Floor flips.** `Shown` ends the exact frame's flight; `Free` lets the replaced client
    buffer go back to its app (`pictures/mod.rs:694`) without releasing the
    presenter's in-flight state. A current-screen `Refused` is the other

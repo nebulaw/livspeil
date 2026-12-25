@@ -902,6 +902,8 @@ pub struct Store { /* private fields */ }
 impl Store {
     /// The number of the GPU buffer waiting for `window`, if one is.
     pub fn gpu_waiting(&self, window: WindowId) -> Option<u64>;
+    /// The GPU buffer `window` is drawn from and its commit, both held.
+    pub fn showing_commit(&self, window: WindowId) -> Option<(u64, u64)>;
     /// The GPU buffer `window` shows as it is, if it does (not a copy).
     pub fn shows_gpu(&self, window: WindowId) -> Option<u64>;
     /// How many pictures and GPU buffers went through so far.

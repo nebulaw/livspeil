@@ -212,6 +212,8 @@ pub struct Renderer {
     surface_opaque_pipeline: wgpu::RenderPipeline,
     /// The textures of the surfaces, by id.
     surfaces: HashMap<u64, GpuSurface>,
+    /// The part of every surface and image shown whole.
+    whole: PartUniform,
     /// The images of the last frame, uploaded, by id.
     images: HashMap<u64, wgpu::BindGroup>,
     down_pipeline: wgpu::RenderPipeline,
@@ -244,8 +246,37 @@ pub struct Renderer {
 struct GpuSurface {
     view: wgpu::TextureView,
     opaque: bool,
-    part: Option<TexturePart>,
+    part: PartUniform,
     bind_group: wgpu::BindGroup,
+}
+
+/// Where in a texture a surface is, on the GPU (`SurfacePart` in the shader).
+#[derive(Clone, Debug)]
+struct PartUniform {
+    values: [f32; 8],
+    buffer: wgpu::Buffer,
+}
+
+impl PartUniform {
+    /// A failure to make it (the device is lost) leaves it invalid, which ends
+    /// the frame that uses it, never the program: `create_buffer_init` would
+    /// panic.
+    fn new(device: &wgpu::Device, values: [f32; 8]) -> Self {
+        let bytes: &[u8] = bytemuck::cast_slice(&values);
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("surface part"),
+            size: bytes.len() as u64,
+            usage: wgpu::BufferUsages::UNIFORM,
+            mapped_at_creation: true,
+        });
+        let filled = buffer
+            .get_mapped_range_mut(..)
+            .map(|mut range| range.slice(..).copy_from_slice(bytes));
+        if filled.is_ok() {
+            buffer.unmap();
+        }
+        Self { values, buffer }
+    }
 }
 
 /// A rectangle of a texture, in its pixels.
@@ -262,6 +293,9 @@ pub struct TexturePart {
 }
 
 impl TexturePart {
+    /// All of a texture.
+    const WHOLE: [f32; 8] = [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0];
+
     /// What the surface shader reads (`SurfacePart`) for `part` of a texture of
     /// `size`: all of it when the part is empty or not within.
     fn uniform(part: Option<Self>, size: (u32, u32)) -> [f32; 8] {
@@ -270,7 +304,7 @@ impl TexturePart {
         };
         let part = part.filter(|p| within(p.x, p.width, size.0) && within(p.y, p.height, size.1));
         let Some(part) = part else {
-            return [0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 1.0, 1.0];
+            return Self::WHOLE;
         };
         #[allow(clippy::cast_precision_loss)]
         let axis = |at: u32, length: u32, side: u32| {
@@ -819,6 +853,7 @@ impl Renderer {
             surface_pipeline,
             surface_opaque_pipeline,
             surfaces: HashMap::new(),
+            whole: PartUniform::new(device, TexturePart::WHOLE),
             images: HashMap::new(),
             down_pipeline,
             up_pipeline,
@@ -911,17 +946,26 @@ impl Renderer {
         let mut before = std::mem::take(&mut self.surfaces);
         for (id, texture) in views {
             let SurfaceTexture { view, opaque, part } = texture.into();
-            // The same picture as last frame keeps its binding.
-            let kept = before
-                .remove(&id)
-                .filter(|s| s.view == view && s.part == part);
-            let surface = kept.unwrap_or_else(|| GpuSurface {
-                bind_group: self.surface_bind_group(device, "surface", &view, part),
-                view,
-                opaque,
-                part,
-            });
-            let surface = GpuSurface { opaque, ..surface };
+            let size = view.texture().size();
+            let values = TexturePart::uniform(part, (size.width, size.height));
+            let surface = match before.remove(&id).filter(|s| s.part.values == values) {
+                // The same picture as last frame keeps its binding.
+                Some(kept) if kept.view == view => GpuSurface { opaque, ..kept },
+                // An app's next buffer, shown as its last one, keeps the part.
+                kept => {
+                    let part = match kept {
+                        Some(kept) => kept.part,
+                        None if values == TexturePart::WHOLE => self.whole.clone(),
+                        None => PartUniform::new(device, values),
+                    };
+                    GpuSurface {
+                        bind_group: self.surface_bind_group(device, "surface", &view, &part),
+                        view,
+                        opaque,
+                        part,
+                    }
+                }
+            };
             self.surfaces.insert(id, surface);
         }
     }
@@ -970,7 +1014,7 @@ impl Renderer {
             size,
         );
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.surface_bind_group(device, "image", &view, None)
+        self.surface_bind_group(device, "image", &view, &self.whole)
     }
 
     /// Applies several atlas updates in order.
@@ -1237,16 +1281,8 @@ impl Renderer {
         device: &wgpu::Device,
         label: &str,
         view: &wgpu::TextureView,
-        part: Option<TexturePart>,
+        part: &PartUniform,
     ) -> wgpu::BindGroup {
-        use wgpu::util::DeviceExt as _;
-        let size = view.texture().size();
-        let uniform = TexturePart::uniform(part, (size.width, size.height));
-        let uniform = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-            label: Some(label),
-            contents: bytemuck::cast_slice(&uniform),
-            usage: wgpu::BufferUsages::UNIFORM,
-        });
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some(label),
             layout: &self.surface_layout,
@@ -1261,7 +1297,7 @@ impl Renderer {
                 },
                 wgpu::BindGroupEntry {
                     binding: 2,
-                    resource: uniform.as_entire_binding(),
+                    resource: part.buffer.as_entire_binding(),
                 },
             ],
         })

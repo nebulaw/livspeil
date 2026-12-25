@@ -215,7 +215,11 @@ impl Pictures {
         }
         let mut taken = Ok(());
         for part in &frame.parts {
-            taken = taken.and(self.take_part(window, part));
+            let took = self.take_part(window, part);
+            if part.id == frame.root && took.is_ok() {
+                self.follow_part(window, part);
+            }
+            taken = taken.and(took);
         }
         taken?;
         let root = self.parts.get(&(window, frame.root));
@@ -232,12 +236,7 @@ impl Pictures {
                 layout,
             }
         } else {
-            Drawn {
-                size: root.texture.size,
-                crop: root.shown.crop,
-                source: Source::Part(root.texture),
-                layout,
-            }
+            root.drawn(layout)
         };
         self.drawn.insert(window, drawn);
         self.parts.retain(|(kept_window, id), _| {
@@ -245,6 +244,17 @@ impl Pictures {
         });
         self.prune_forgotten_imports();
         Ok(composed)
+    }
+
+    /// A window drawn from its `root`'s texture has the root's new content now,
+    /// so it is cut as that is, also when the rest of the frame fails.
+    fn follow_part(&mut self, window: WindowId, root: &SurfacePart) {
+        if let Some(drawn) = self.drawn.get_mut(&window)
+            && matches!(drawn.source, Source::Part(_))
+            && let Some(kept) = self.parts.get(&(window, root.id))
+        {
+            *drawn = kept.clone().drawn(root.layout);
+        }
     }
 
     /// Draw `frame`'s parts over each other into `window`'s own texture, at the

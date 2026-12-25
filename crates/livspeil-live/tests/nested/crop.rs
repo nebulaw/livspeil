@@ -371,3 +371,97 @@ fn n218_what_came_with_a_part_that_failed_is_not_lost() {
     let changed = pixel_at(&mut fx, &mut rig, gpu, WHOLE, (310, 210));
     assert_eq!(changed, grey(60), "the change was lost");
 }
+
+/// N236 (A97): an app that commits one GPU buffer again and again, without
+/// waiting for it back, goes on being shown, its window cut or whole: Live gives
+/// each commit back when the next one shows. The buffer itself stays held.
+#[test]
+fn n236_one_gpu_buffer_committed_many_times_does_not_stop_its_window() {
+    /// More than the Floor lets Live hold of one buffer.
+    const COMMITS: u32 = 40;
+    let Some((instance, adapter, device, queue, dev)) = gpu() else {
+        return;
+    };
+    let Some(Ok(gbm)) = render_node(dev).map(gbm::Device::new) else {
+        eprintln!("SKIPPING: no GBM");
+        return;
+    };
+    for cut in [true, false] {
+        let mut fx = fx();
+        let mut rig = Rig::new(&fx, (&instance, &adapter, &device, &queue), WHOLE);
+        let i = fx.open("one buffer");
+        settle(&mut fx, &mut rig);
+        let (_bo, buffer) = gpu_buffer(&gbm, &mut fx.clients[i], WHOLE, 255, |_| 90);
+        if cut {
+            fx.clients[i].client.set_geometry(20, 12, 440, 276);
+        }
+        let shown = |fx: &Fx| fx.nested.store().borrow().showing_commit(WindowId(1));
+        let mut last = None;
+        for n in 0..COMMITS {
+            fx.clients[i].client.attach(&buffer, 480, 300);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while shown(&fx) == last {
+                assert!(
+                    Instant::now() < deadline,
+                    "cut {cut}: stopped at commit {n}"
+                );
+                rig.frame(&mut fx);
+            }
+            last = shown(&fx);
+        }
+        let id = wayland_client::Proxy::id(&buffer);
+        assert!(!fx.client(i).released.contains(&id), "held while shown");
+    }
+}
+
+/// N237 (A97): a cut shared-memory window draws anew with another geometry of
+/// the same size, in one commit with a child whose GPU buffer cannot be
+/// imported. The window never shows its new pixels cut as the old ones were.
+#[test]
+fn n237_a_frame_with_a_broken_child_never_mixes_a_picture_and_a_cut() {
+    use std::os::fd::AsFd;
+    const HALF: (u32, u32) = (240, 300);
+    let Some((instance, adapter, device, queue, _)) = gpu() else {
+        return;
+    };
+    let mut fx = fx();
+    let mut rig = Rig::new(&fx, (&instance, &adapter, &device, &queue), WHOLE);
+    let gpu = (&device, &queue);
+    let i = fx.open("broken child");
+    settle(&mut fx, &mut rig);
+    let qh = fx.clients[i].queue.handle();
+    let client = &mut fx.clients[i].client;
+    client.set_geometry(0, 0, HALF.0, HALF.1);
+    client.paint(&qh, (0, 0, 480, 300), halves);
+    while pixel_at(&mut fx, &mut rig, gpu, HALF, (8, 8)) != grey(LEFT) {}
+
+    // No GPU memory behind it: the import is refused.
+    let path = std::env::temp_dir().join(format!("livspeil-n237-{}", std::process::id()));
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    let file = file.expect("a file");
+    std::fs::remove_file(&path).expect("unlinked");
+    file.set_len(64 * 64 * 4).expect("its length");
+    let client = &mut fx.clients[i].client;
+    let broken = client.dmabuf_buffer(&qh, file.as_fd(), 64, 64, 64 * 4, XRGB, 0);
+    let broken = broken.expect("dmabuf buffer");
+    let child = client.create_subsurface(&qh, (24, 100)).expect("child");
+    client.attach_to(&child, &broken, 64, 64);
+    client.set_geometry(240, 0, HALF.0, HALF.1);
+    client.paint(&qh, (0, 0, 480, 300), |x, _| if x < 240 { 90 } else { 130 });
+
+    let failures = |fx: &Fx| fx.nested.store().borrow().counts().composition_failures;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        assert!(Instant::now() < deadline, "the new picture never came");
+        let pixel = pixel_at(&mut fx, &mut rig, gpu, HALF, (8, 8));
+        assert_ne!(pixel, grey(90), "the new picture, cut as the old one");
+        if pixel == grey(130) {
+            break;
+        }
+    }
+    assert!(failures(&fx) > 0, "the child was not refused");
+}

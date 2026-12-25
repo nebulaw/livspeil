@@ -98,6 +98,12 @@ impl Store {
         self.pending_root_buffer(window).map(|b| b.id)
     }
 
+    /// The GPU buffer `window` is drawn from and its commit, both held.
+    #[must_use]
+    pub fn showing_commit(&self, window: WindowId) -> Option<(u64, u64)> {
+        self.showing.get(&window).copied()
+    }
+
     /// The GPU buffer `window` shows as it is, if it does (not a copy).
     #[must_use]
     pub fn shows_gpu(&self, window: WindowId) -> Option<u64> {

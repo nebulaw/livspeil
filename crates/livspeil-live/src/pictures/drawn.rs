@@ -67,11 +67,12 @@ impl Drawn {
     }
 
     /// Show the same content as `layout` says: whether it could. A composed
-    /// picture holds only what was shown of its parts, and a layout that shows
-    /// nothing of the content changes nothing.
+    /// picture holds only what was shown of its parts; a part's texture is shown
+    /// with its part, and one Live no longer keeps may be older than `layout`; a
+    /// layout that shows nothing of the content changes nothing.
     pub(super) fn show_as(&mut self, layout: SurfaceLayout) -> bool {
-        let holds_whole = !matches!(self.source, Source::Composed(_));
-        let can = holds_whole && crop_is_within(layout.crop, self.size);
+        let is_content = matches!(self.source, Source::Buffer(_) | Source::Converted(_));
+        let can = is_content && crop_is_within(layout.crop, self.size);
         if can {
             (self.crop, self.layout) = (layout.crop, layout);
         }
@@ -101,5 +102,17 @@ impl Drawn {
             width,
             height,
         })
+    }
+}
+
+impl KeptPart {
+    /// A window that is this part alone, as `layout` says.
+    pub(super) fn drawn(self, layout: SurfaceLayout) -> Drawn {
+        Drawn {
+            size: self.texture.size,
+            crop: self.shown.crop,
+            source: Source::Part(self.texture),
+            layout,
+        }
     }
 }

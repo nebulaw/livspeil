@@ -258,36 +258,34 @@ impl Pictures {
         if self.ensure_imported(window, buffer).is_none() {
             return false;
         }
-        let before = self.store.borrow_mut().showing.remove(&window);
         let is_rgb = |imported: &Imported| imported.format == ImportedFormat::Rgb;
         let source = if self.imported.get(&id).is_some_and(is_rgb) {
-            // The same buffer shown before is held by this newer commit too
-            // (a release up to it gives back both).
-            self.store.borrow_mut().showing.insert(window, (id, commit));
+            self.hold(window, (id, commit));
             Source::Buffer(id)
         } else {
             match self.convert(window, id) {
                 Ok(Some(texture)) => {
+                    self.retire_standalone(window);
                     self.release_after_gpu(id, commit);
                     Source::Converted(texture)
                 }
                 not_made => {
                     // No texture for it (D109), or no access to it: the window
-                    // keeps what it showed, and this buffer goes back.
+                    // keeps what it showed, and this buffer goes back, unless
+                    // that is what it shows.
                     if let Err(error) = not_made {
                         self.sync_blocked.insert(id);
                         tracing::error!(id, %error, "cannot synchronize converted DMA-BUF");
                     }
-                    self.keep_showing(window, before, (id, commit));
+                    if self.store.borrow().shows_gpu(window) == Some(id) {
+                        self.hold(window, (id, commit));
+                    } else {
+                        self.release_after_gpu(id, commit);
+                    }
                     return false;
                 }
             }
         };
-        if let Some((old, old_commit)) = before
-            && old != id
-        {
-            self.release_after_gpu(old, old_commit);
-        }
         self.memory.settled(window);
         let layout = SurfaceLayout {
             crop: buffer.crop,
@@ -299,18 +297,16 @@ impl Pictures {
         true
     }
 
-    /// `window` shows `before` still, not `new`, which goes back unless it
-    /// is a later commit of the same buffer (it holds the buffer then).
-    fn keep_showing(&mut self, window: WindowId, before: Option<(u64, u64)>, new: (u64, u64)) {
+    /// `window` is drawn from `new`, a commit of a GPU buffer, held from now on;
+    /// the one it was drawn from goes back. An earlier commit of the same buffer
+    /// goes back at once, also from the screen: the buffer stays held by the new
+    /// one, and the Floor lets Live hold only so many commits of it.
+    fn hold(&mut self, window: WindowId, new: (u64, u64)) {
+        let before = self.store.borrow_mut().showing.insert(window, new);
         match before {
-            Some((old, _)) if old == new.0 => {
-                self.store.borrow_mut().showing.insert(window, new);
-            }
-            Some(before) => {
-                self.store.borrow_mut().showing.insert(window, before);
-                self.release_after_gpu(new.0, new.1);
-            }
-            None => self.release_after_gpu(new.0, new.1),
+            Some((id, commit)) if id != new.0 => self.release_after_gpu(id, commit),
+            Some((id, commit)) if commit < new.1 => self.release_now(id, commit),
+            _ => {}
         }
     }
 

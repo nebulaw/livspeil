@@ -1054,3 +1054,31 @@ fn n233_a_surface_shows_only_its_part_of_the_texture() {
         assert_eq!(image.pixel(width - 1, height - 1), Some([0, 0, 255, 255]));
     }
 }
+
+/// N235 (A97, D107): surfaces with new pictures, whole and in part, are set on
+/// a device that is lost, as when it goes while a frame's pictures are made. The
+/// frame is lost, not the program: the host ends the session in order.
+#[test]
+fn n235_surfaces_are_set_on_a_lost_device_without_a_panic() {
+    let Some((_gpu, ctx, mut renderer)) = gpu() else {
+        return;
+    };
+    let views = [
+        painted_bgra(&ctx, [1, 2, 3, 255]),
+        painted_bgra(&ctx, [4; 4]),
+    ];
+    ctx.device.destroy();
+    let part = TexturePart {
+        x: 0,
+        y: 0,
+        width: 1,
+        height: 1,
+    };
+    let [whole, cut] = views;
+    let cut = SurfaceTexture {
+        view: cut,
+        opaque: false,
+        part: Some(part),
+    };
+    renderer.set_surfaces(&ctx.device, [(7, whole.into()), (8, cut)]);
+}
