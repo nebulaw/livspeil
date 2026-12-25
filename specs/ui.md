@@ -89,6 +89,9 @@ interrupt = "continue"      # continue | finish, for every kind of change
 [changes.workspace]
 interrupt = "finish"         # open close send move resize workspace fade
 
+[changes.move]
+speed = 1.0                  # on top of the global speed; close is 1.18
+
 # Built-in profiles resolve to bounded curves. Existing spring syntax remains
 # valid for an explicit custom style; for example:
 # profile = "springy"

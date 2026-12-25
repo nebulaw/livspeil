@@ -203,6 +203,8 @@ pub struct MotionConfig {
     pub interrupt: Option<Interrupt>,
     /// The person's `interrupt` for single kinds (`[changes.<kind>]`).
     pub change_interrupt: BTreeMap<ChangeKind, Interrupt>,
+    /// The person's `speed` for single kinds (`[changes.<kind>]`).
+    pub change_speed: BTreeMap<ChangeKind, f32>,
 }
 impl MotionConfig {
     /// The active profile (falls back to Snappy if the name is unknown, which parsing never allows).
@@ -232,6 +234,12 @@ impl MotionConfig {
         duration: Duration,
         easing: Easing,
         kind: PropertyKind,
+    ) -> MotionSpec;
+    /// How a property of a window or a workspace moves in a change of `kind`: the style of the kind's class in its scope ([`Self::resolve`]), as many times faster as the kind's own `speed` says.
+    pub fn resolve_change(
+        &self,
+        kind: ChangeKind,
+        property: PropertyKind,
     ) -> MotionSpec;
     /// What a new change of `kind` does to a running motion (D106).
     pub fn resolve_interrupt(&self, kind: ChangeKind) -> Interrupt;
@@ -413,6 +421,10 @@ impl ChangeKind {
     ];
     /// The motion class whose style this kind uses.
     pub fn class(self) -> MotionClass;
+    /// The motion scope whose `[overrides.<scope>]` this kind follows.
+    pub fn scope(self) -> &'static str;
+    /// How fast this kind moves next to the others of its class when no person's setting says otherwise: closing takes 0.85 of the time opening does (`specs/desk.md`, "How motion behaves").
+    pub fn builtin_speed(self) -> f32;
     /// The name used in `motion.toml` (`[changes.<name>]`).
     pub fn name(self) -> &'static str;
     /// The kind called `name` in `motion.toml`, if any.

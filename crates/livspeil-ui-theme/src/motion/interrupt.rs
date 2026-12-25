@@ -1,8 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! The kinds of change that move, and what a new change does to a running
-//! motion of the same property (`interrupt`, decision D106).
+//! The kinds of change that move, the settings each follows, and what a new
+//! change does to a running motion of the same property (`interrupt`,
+//! decision D106).
 
 use super::config::MotionClass;
 
@@ -45,6 +46,26 @@ impl ChangeKind {
             Self::Open | Self::Close | Self::Fade => MotionClass::Micro,
             Self::Send | Self::Move | Self::Resize => MotionClass::Standard,
             Self::Workspace => MotionClass::Large,
+        }
+    }
+
+    /// The motion scope whose `[overrides.<scope>]` this kind follows.
+    #[must_use]
+    pub fn scope(self) -> &'static str {
+        match self {
+            Self::Workspace => "workspaces",
+            _ => "windows",
+        }
+    }
+
+    /// How fast this kind moves next to the others of its class when no
+    /// person's setting says otherwise: closing takes 0.85 of the time
+    /// opening does (`specs/desk.md`, "How motion behaves").
+    #[must_use]
+    pub fn builtin_speed(self) -> f32 {
+        match self {
+            Self::Close => 1.0 / 0.85,
+            _ => 1.0,
         }
     }
 

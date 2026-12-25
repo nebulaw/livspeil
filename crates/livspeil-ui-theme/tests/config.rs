@@ -562,3 +562,69 @@ fn interrupt_hot_reloads() {
     clock.advance(500);
     assert_eq!(rule(w.poll(), ChangeKind::Move), Interrupt::Continue);
 }
+
+// ---- one kind of change (A58, S4) -------------------------------------
+
+fn change_seconds(src: &str, kind: ChangeKind) -> f32 {
+    let config = MotionConfig::parse(src).unwrap();
+    match config.resolve_change(kind, PropertyKind::Appearance) {
+        MotionSpec::Run(Style::Curve { duration, .. }) => duration,
+        MotionSpec::Instant => 0.0,
+        other => panic!("not a curve: {other:?}"),
+    }
+}
+
+#[test]
+fn closing_is_a_little_faster_than_opening_unless_a_person_says_otherwise() {
+    let open = change_seconds("", ChangeKind::Open);
+    let close = change_seconds("", ChangeKind::Close);
+    assert!((close - 0.85 * open).abs() < 1e-5, "{close} of {open}");
+    let same = "[changes.close]\nspeed = 1.0\n";
+    assert!((change_seconds(same, ChangeKind::Close) - open).abs() < 1e-6);
+    // One kind only, on top of the global speed; 0 is instant.
+    let src = "speed = 2.0\n[changes.move]\nspeed = 0.5\n[changes.open]\nspeed = 0\n";
+    assert!(
+        (change_seconds(src, ChangeKind::Move) - change_seconds("", ChangeKind::Move)).abs() < 1e-6
+    );
+    assert!(
+        (change_seconds(src, ChangeKind::Send) * 2.0 - change_seconds("", ChangeKind::Send)).abs()
+            < 1e-6
+    );
+    assert_eq!(change_seconds(src, ChangeKind::Open), 0.0);
+}
+
+#[test]
+fn a_kind_of_change_follows_the_overrides_of_its_scope() {
+    let src = "[overrides.workspaces]\nspeed = 0\n";
+    assert_eq!(change_seconds(src, ChangeKind::Workspace), 0.0);
+    assert!(change_seconds(src, ChangeKind::Move) > 0.0);
+    let src = "[overrides.windows]\nspeed = 0\n";
+    assert!(change_seconds(src, ChangeKind::Workspace) > 0.0);
+    for kind in ChangeKind::ALL {
+        if kind != ChangeKind::Workspace {
+            assert_eq!(change_seconds(src, kind), 0.0, "{kind:?}");
+        }
+    }
+    let reduced = MotionConfig::parse("[overrides.windows]\nreduce_motion = true\n").unwrap();
+    assert_eq!(
+        reduced.resolve_change(ChangeKind::Close, PropertyKind::Movement),
+        MotionSpec::Instant
+    );
+    assert_ne!(
+        reduced.resolve_change(ChangeKind::Close, PropertyKind::Appearance),
+        MotionSpec::Instant
+    );
+}
+
+#[test]
+fn a_bad_speed_of_one_kind_has_a_location() {
+    for src in [
+        "[changes.close]\nspeed = -1\n",
+        "[changes.close]\nspeed = 101\n",
+        "[changes.close]\nspeed = nan\n",
+        "[changes.close]\nspeed = \"fast\"\n",
+    ] {
+        let err = MotionConfig::parse(src).unwrap_err();
+        assert_eq!(err.line, 2, "{src}: {err}");
+    }
+}

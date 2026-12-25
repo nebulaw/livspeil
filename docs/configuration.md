@@ -140,6 +140,9 @@ interrupt = "continue"      # continue | finish, for every kind of change
 [changes.workspace]
 interrupt = "finish"         # one kind: open close send move resize workspace fade
 
+[changes.move]
+speed = 1.0                  # on top of the global speed; close is 1.18
+
 # Built-in profiles use bounded curves. To opt into a spring, use a custom
 # profile, for example:
 # profile = "springy"
@@ -158,7 +161,7 @@ speed = 1.2
 | `speed`               | number, 0 to 100           | `1.0`               | The active style's time is divided by `speed`. `0` makes every change instant.                                                                                                              |
 | `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots.                                                                         |
 | `interrupt`           | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own.                                                             |
-| `[changes.<kind>]`    | table                      | none                | `interrupt` for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. An unknown kind is an error with its line.                                            |
+| `[changes.<kind>]`    | table                      | none                | `interrupt` and `speed` (0 to 100, times the global speed) for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. `close` has the speed 1.18 unless you set it, so closing takes 0.85 of the time opening does. `workspace` also follows `[overrides.workspaces]`, the others `[overrides.windows]`. An unknown kind is an error with its line.                                            |
 | `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
 | `[overrides.<scope>]` | table                      | none                | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope.                                                         |
 
@@ -172,7 +175,7 @@ all (`continue`). A finger or pointer grabbing something in motion always
 continues, whatever is set. A node that takes no input while it leaves never
 jumps. Live Mode does not apply `interrupt` yet: it still finishes a
 workspace switch by its own path until windows and workspaces move onto the
-scene (board A58, S6).
+scene (board A58, S6), and `speed` for one kind waits for the same.
 
 Spring parameters:
 

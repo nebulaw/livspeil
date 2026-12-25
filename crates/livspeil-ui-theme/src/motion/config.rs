@@ -163,6 +163,8 @@ pub struct MotionConfig {
     pub interrupt: Option<Interrupt>,
     /// The person's `interrupt` for single kinds (`[changes.<kind>]`).
     pub change_interrupt: BTreeMap<ChangeKind, Interrupt>,
+    /// The person's `speed` for single kinds (`[changes.<kind>]`).
+    pub change_speed: BTreeMap<ChangeKind, f32>,
 }
 
 impl Default for MotionConfig {
@@ -179,6 +181,7 @@ impl Default for MotionConfig {
             overrides: BTreeMap::new(),
             interrupt: None,
             change_interrupt: BTreeMap::new(),
+            change_speed: BTreeMap::new(),
         }
     }
 }
@@ -291,6 +294,24 @@ impl MotionConfig {
         }
     }
 
+    /// How a property of a window or a workspace moves in a change of `kind`:
+    /// the style of the kind's class in its scope ([`Self::resolve`]), as
+    /// many times faster as the kind's own `speed` says. This keeps a
+    /// spring's damping; what no pointer let go is settled with
+    /// [`MotionSpec::without_overshoot`].
+    #[must_use]
+    pub fn resolve_change(&self, kind: ChangeKind, property: PropertyKind) -> MotionSpec {
+        let speed = self
+            .change_speed
+            .get(&kind)
+            .copied()
+            .unwrap_or_else(|| kind.builtin_speed());
+        match self.resolve(Some(kind.scope()), kind.class(), property) {
+            MotionSpec::Run(style) if speed > 0.0 => MotionSpec::Run(style.at_speed(speed)),
+            _ => MotionSpec::Instant,
+        }
+    }
+
     /// What a new change of `kind` does to a running motion (D106). The
     /// person's setting for the kind wins over their setting for all kinds,
     /// which wins over the built-in default for the kind, which wins over
@@ -368,7 +389,13 @@ impl MotionConfig {
             let Some(kind) = ChangeKind::from_name(&name) else {
                 return Err(err(span, unknown_change(&name)));
             };
-            if let Some(value) = raw_change.into_inner().interrupt {
+            let raw_change = raw_change.into_inner();
+            if let Some(speed) = raw_change.speed {
+                config
+                    .change_speed
+                    .insert(kind, speed_from_raw(speed, &err)?);
+            }
+            if let Some(value) = raw_change.interrupt {
                 config
                     .change_interrupt
                     .insert(kind, interrupt_from_raw(value, &err)?);
@@ -495,5 +522,6 @@ struct RawOverride {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawChange {
+    speed: Option<Spanned<f64>>,
     interrupt: Option<Spanned<String>>,
 }
