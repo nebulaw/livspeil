@@ -7,12 +7,12 @@
 //! others are hidden (no opacity, no pointer, no semantics), so a switch
 //! only moves layers. Each window is a view of its own, drawn again only
 //! when its place, state, title, marks or focus change. A window that
-//! closes or is sent away leaves as a still copy, a view too, drawn on top
-//! of its group until it has faded.
+//! closes or is sent away stays on top of its group until it has faded;
+//! where each is seen is the stage's to say ([`crate::stage`]).
 
 use crate::drawing::{self, Drawing};
-use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::cell::Cell;
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
@@ -29,7 +29,8 @@ use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
 use crate::launcher::Launcher;
 use crate::live::{Live, Notice, Overlay, Topic, notice_for};
-use crate::motion::{Bump, Exit, Origin, Stage, Switch, fade};
+use crate::motion::{Bump, Switch, fade};
+use crate::stage::{Desk, SharedShow, drive};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,11 +60,12 @@ impl Look {
 struct Win {
     view: View<WindowView>,
     look: Look,
+    /// Drawn as one on its way to another workspace.
+    leaving: bool,
 }
 
-/// A still copy of a window on its way out.
-struct Leaving {
-    n: u64,
+/// A closed window on its way out, drawn on the workspace it was on.
+struct Closing {
     workspace: WorkspaceId,
     view: View<WindowView>,
 }
@@ -77,16 +79,16 @@ pub(crate) struct DesktopView {
     /// Space kept free at the top for the host window's own buttons.
     inset: f32,
     hover: Rc<Cell<Hover>>,
-    stage: Rc<RefCell<Stage>>,
-    windows: HashMap<SurfaceId, Win>,
-    leaving: Vec<Leaving>,
-    copies: u64,
+    stage: SharedShow,
+    windows: BTreeMap<SurfaceId, Win>,
+    /// Closed windows that are still seen.
+    closing: BTreeMap<SurfaceId, Closing>,
     /// The shown workspace (and where it was in the list) and the focused
     /// window as last drawn.
     shown: Option<WorkspaceId>,
     shown_at: Option<usize>,
     /// Windows that came from a removed shown workspace, carried across
-    /// with the workspace that slides in; they are not put at rest.
+    /// with the workspace that slides in.
     carried: Vec<SurfaceId>,
     focus: Option<SurfaceId>,
     started: bool,
@@ -117,9 +119,8 @@ impl DesktopView {
             inset,
             hover: Rc::default(),
             stage: Rc::default(),
-            windows: HashMap::new(),
-            leaving: Vec::new(),
-            copies: 0,
+            windows: BTreeMap::new(),
+            closing: BTreeMap::new(),
             shown: None,
             shown_at: None,
             carried: Vec::new(),
@@ -208,13 +209,13 @@ pub(crate) fn window_view(
     desktop.read(app).windows.get(&id).map(|w| w.view.id())
 }
 
-/// One window, or a still copy of one leaving.
+/// One window, or one on its way out.
 pub(crate) struct WindowView {
     shared: Shared,
     surface: Surface,
     focused: bool,
-    /// A copy is laid out here and does nothing.
-    copy: Option<Rect>,
+    /// It closed, or goes to another workspace: it only looks like a window.
+    leaving: bool,
     /// Whether its attention marker was drawn last time.
     marked: bool,
 }
@@ -229,22 +230,18 @@ impl Render for WindowView {
         };
         // The attention marker fades in when it appears; it goes at once.
         let marked = self.surface.wants_attention() && !self.focused;
-        if marked && !self.marked && self.copy.is_none() {
+        if marked && !self.marked && !self.leaving {
             let owner = cx.view().id();
             layers.marker.set_opacity(cx, 0.0);
             fade(cx, owner, MARKER, layers.marker, 1.0, MotionClass::Standard);
         }
         self.marked = marked;
         let id = self.surface.id();
-        let (rect, content) = match self.copy {
-            Some(rect) => (rect, div()),
-            None => {
-                let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
-                (self.surface.rect(), content)
-            }
-        };
+        let rect = self.surface.rect();
+        // An app's window that has closed has no content any more.
+        let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
         let drawing = *self.shared.drawing.read(cx);
-        let (surface, focused, interactive) = (&self.surface, self.focused, self.copy.is_none());
+        let (surface, focused, interactive) = (&self.surface, self.focused, !self.leaving);
         drawing::window(drawing, surface, rect, layers, content, &theme, |content| {
             frame::window(
                 surface,
@@ -269,7 +266,7 @@ const FRAME: &str = "frame";
 struct Keys {
     live: Model<Live>,
     view: View<DesktopView>,
-    stage: Rc<RefCell<Stage>>,
+    stage: SharedShow,
     repeat: Rc<Cell<bool>>,
 }
 
@@ -340,205 +337,151 @@ fn launch(live: Model<Live>, app: &mut App, count: &Cell<u32>) {
     });
 }
 
-/// Drive the stage until nothing on it moves; draw the desktop again when
-/// a copy has left.
-pub(crate) fn drive(app: &mut App, view: View<DesktopView>, stage: &Rc<RefCell<Stage>>) {
-    if app.is_animating(view.id(), "motion") {
-        return;
-    }
-    let stage = stage.clone();
-    app.animate(view.id(), "motion", move |app, dt| {
-        let (moving, left) = {
-            let mut s = stage.borrow_mut();
-            let moving = s.step(app, dt);
-            (moving, s.motion.has_left())
-        };
-        if left {
-            view.update(app, |_, cx| cx.notify());
-        }
-        moving
-    });
-}
-
 /// The workspaces as the desktop has them: id, layout and windows from
 /// back to front.
 type Workspaces = Vec<(WorkspaceId, Layout, Vec<SurfaceId>)>;
 
 impl DesktopView {
-    /// Bring the window views up to date with the desktop, starting the
-    /// motion each change needs.
-    #[allow(clippy::too_many_lines)]
+    /// Bring the window views and the stage up to date with the desktop.
     fn update_windows(
         &mut self,
         cx: &mut ViewContext<'_, Self>,
-        workspaces: &Workspaces,
-        shown: usize,
         focus: Option<SurfaceId>,
         everything: bool,
         changed: HashSet<SurfaceId>,
     ) {
         let live = self.live;
-        let shown_id = workspaces[shown].0;
-        let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
-        let before = self.shown;
-        let switched = before.is_some_and(|b| b != shown_id);
-        // A switch from a workspace that still exists slides; the windows
-        // of both are placed at rest and move only with their groups.
-        let sliding = switched && before.and_then(index_of).is_some();
-        let animate = |w: WorkspaceId| w == shown_id && !sliding;
-        // The shown workspace was removed: the one shown now slides in from
-        // its side, and the removed one's windows go with it from where
-        // they are seen (they start a width the other way inside it).
-        let carry = (switched && !sliding)
-            .then(|| self.shown_at.map(|a| removed_side(a, shown)))
-            .flatten()
-            .zip(before);
         let (viewport, scale) = (cx.viewport(), cx.scale_factor());
         let width = live.read(cx).screen(viewport, scale).0.width;
-        self.carried.clear();
+        let desk = Desk::of(live.read(cx).desktop(), width);
+        self.stage.borrow_mut().follow(cx, &desk);
+        // The windows of a shown workspace that was removed stay where they
+        // are seen while the one they moved to comes in.
+        let gone = self
+            .shown
+            .filter(|s| desk.spaces.iter().all(|d| d.id != *s));
+        let carried = self
+            .windows
+            .iter()
+            .filter(|(_, w)| Some(w.look.workspace) == gone);
+        self.carried = carried.map(|(id, _)| *id).collect();
 
         let mut candidates = changed;
         candidates.extend(self.focus);
         candidates.extend(focus);
         if everything {
             candidates.extend(self.windows.keys().copied());
-            candidates.extend(workspaces.iter().flat_map(|w| w.2.iter().copied()));
+            let windows = desk.spaces.iter().flat_map(|s| &s.windows);
+            candidates.extend(windows.map(|(id, _)| *id));
         }
-        let shared = Shared {
-            live,
-            view: cx.view(),
-            env: self.env.clone(),
-            hover: self.hover.clone(),
-            target: self.target.clone(),
-            stage: self.stage.clone(),
-            drawing: self.drawing,
-        };
-        // In a fixed order, so copies are stacked the same way every time.
+        // In a fixed order, so layers are made the same way every time.
         let mut candidates: Vec<SurfaceId> = candidates.into_iter().collect();
         candidates.sort_unstable();
         for id in candidates {
             let surface = cx.untracked(|app| live.read(app).desktop().surface(id).cloned());
-            let Some(surface) = surface else {
-                // Closed: on the shown workspace it shrinks and fades out.
-                if let Some(win) = self.windows.remove(&id) {
-                    let here = win.look.workspace == shown_id && !switched;
-                    let exit = here
-                        .then(|| self.stage.borrow_mut().motion.leave(cx, id, Exit::Close))
-                        .flatten();
-                    self.stage.borrow_mut().motion.forget(id);
-                    if let Some(plan) = exit {
-                        let s = win.view.read(cx).surface.clone();
-                        self.start_copy(cx, &shared, s, win.look.workspace, plan);
-                    }
-                    cx.release(win.view.id());
-                }
-                continue;
-            };
-            let look = Look::of(&surface, focus);
-            let Some(win) = self.windows.get_mut(&id) else {
+            match surface {
+                Some(surface) => self.update_window(cx, surface, focus),
+                None => self.close_window(cx, id),
+            }
+        }
+        self.focus = focus;
+        self.started = true;
+    }
+
+    /// The view of `surface` shows it as it is now, where the stage has it.
+    fn update_window(
+        &mut self,
+        cx: &mut ViewContext<'_, Self>,
+        surface: Surface,
+        focus: Option<SurfaceId>,
+    ) {
+        let id = surface.id();
+        let look = Look::of(&surface, focus);
+        let rect = look.rect;
+        let view = match self.windows.get_mut(&id) {
+            Some(win) if win.look == look => return,
+            Some(win) => {
+                let view = win.view;
+                view.update(cx, |w, vcx| {
+                    w.surface = surface;
+                    w.focused = look.focused;
+                    vcx.notify();
+                });
+                win.look = look;
+                view
+            }
+            None => {
+                let shared = Shared {
+                    live: self.live,
+                    view: cx.view(),
+                    env: self.env.clone(),
+                    hover: self.hover.clone(),
+                    target: self.target.clone(),
+                    stage: self.stage.clone(),
+                    drawing: self.drawing,
+                };
                 let view = cx.new_view(WindowView {
-                    shared: shared.clone(),
+                    shared,
                     surface,
                     focused: look.focused,
-                    copy: None,
+                    leaving: false,
                     marked: false,
                 });
                 cx.own(view.id());
                 // The drop target overlay shows only while a tile is
                 // dragged over this one.
                 App::layer(cx, view.id(), DROP).set_opacity(cx, 0.0);
-                let layer = App::layer(cx, view.id(), FRAME);
-                let open = animate(look.workspace) && self.started;
-                let first = !self.started && look.workspace == shown_id;
-                self.stage
-                    .borrow_mut()
-                    .motion
-                    .open(cx, id, layer, look.rect, open || first);
-                self.windows.insert(id, Win { view, look });
-                continue;
-            };
-            if win.look == look {
-                continue;
+                let leaving = false;
+                self.windows.insert(
+                    id,
+                    Win {
+                        view,
+                        look,
+                        leaving,
+                    },
+                );
+                view
             }
-            let old = std::mem::replace(&mut win.look, look.clone());
-            let view = win.view;
-            let moved = old.workspace != look.workspace && !switched;
-            if moved && look.workspace == shown_id {
-                // It came to the shown workspace: it appears as a window
-                // that opens.
-                let layer = App::layer(cx, view.id(), FRAME);
-                self.stage
-                    .borrow_mut()
-                    .motion
-                    .open(cx, id, layer, look.rect, true);
-            } else if moved && old.workspace == shown_id {
-                // Sent away: a copy slides a little toward its new
-                // workspace and fades, and the window is placed there.
-                let side = match (index_of(old.workspace), index_of(look.workspace)) {
-                    (Some(a), Some(b)) if b < a => -1.0,
-                    _ => 1.0,
-                };
-                let exit = self
-                    .stage
-                    .borrow_mut()
-                    .motion
-                    .leave(cx, id, Exit::Send(side));
-                if let Some(plan) = exit {
-                    let s = view.read(cx).surface.clone();
-                    self.start_copy(cx, &shared, s, old.workspace, plan);
-                }
-                let layer = App::layer(cx, view.id(), FRAME);
-                self.stage
-                    .borrow_mut()
-                    .motion
-                    .open(cx, id, layer, look.rect, false);
-            } else {
-                let mut stage = self.stage.borrow_mut();
-                stage
-                    .motion
-                    .lay(cx, id, look.rect, animate(look.workspace), Origin::Command);
-                if let Some((side, gone)) = carry
-                    && old.workspace == gone
-                {
-                    stage.motion.carry(cx, id, side * width);
-                    self.carried.push(id);
-                }
-            }
-            view.update(cx, |w, vcx| {
-                w.surface = surface;
-                w.focused = look.focused;
-                vcx.notify();
-            });
-        }
-        self.focus = focus;
-        self.started = true;
+        };
+        let layer = App::layer(cx, view.id(), FRAME);
+        self.stage.borrow_mut().lay(cx, id, layer, rect);
     }
 
-    /// Draw `surface` leaving `workspace` as `plan` says.
-    fn start_copy(
-        &mut self,
-        cx: &mut ViewContext<'_, Self>,
-        shared: &Shared,
-        surface: Surface,
-        workspace: WorkspaceId,
-        plan: crate::motion::Leaving,
-    ) {
-        self.copies += 1;
-        let n = self.copies;
-        let view = cx.new_view(WindowView {
-            shared: shared.clone(),
-            surface,
-            focused: false,
-            copy: Some(plan.rect),
-            marked: false,
-        });
-        cx.own(view.id());
-        let layer = App::layer(cx, view.id(), FRAME);
-        self.stage
-            .borrow_mut()
-            .motion
-            .start_copy(cx, n, layer, plan);
-        self.leaving.push(Leaving { n, workspace, view });
+    /// Window `id` has closed: its view goes, once the stage no longer shows
+    /// it.
+    fn close_window(&mut self, cx: &mut ViewContext<'_, Self>, id: SurfaceId) {
+        let Some(Win { view, look, .. }) = self.windows.remove(&id) else {
+            return;
+        };
+        if self.stage.borrow().is_closing(id) {
+            let workspace = look.workspace;
+            view.update(cx, |w, vcx| {
+                (w.leaving, w.focused) = (true, false);
+                vcx.notify();
+            });
+            self.closing.insert(id, Closing { workspace, view });
+        } else {
+            cx.release(view.id());
+        }
+    }
+
+    /// Windows sent away look like windows again once they have arrived, and
+    /// those that have closed and are gone lose their views.
+    fn settle_windows(&mut self, cx: &mut ViewContext<'_, Self>) {
+        for id in self.stage.borrow_mut().take_gone() {
+            if let Some(c) = self.closing.remove(&id) {
+                cx.release(c.view.id());
+            }
+        }
+        for (id, win) in &mut self.windows {
+            let leaving = self.stage.borrow().is_leaving(*id);
+            if std::mem::replace(&mut win.leaving, leaving) != leaving {
+                win.view.update(cx, |w, vcx| {
+                    w.leaving = leaving;
+                    vcx.notify();
+                });
+            }
+        }
     }
 
     /// Show the workspace `to` (its group on `to_layer`), from the one
@@ -577,13 +520,6 @@ impl DesktopView {
         if let Some(b) = self.stage.borrow_mut().bump.take() {
             b.finish(cx);
         }
-        // The arriving windows are where they belong when they come in,
-        // except those carried from a removed workspace.
-        for &id in &workspaces[b].2 {
-            if !self.carried.contains(&id) {
-                self.stage.borrow_mut().motion.rest(cx, id);
-            }
-        }
         let (from, to) = (group_layer(cx, from), group_layer(cx, to));
         match Switch::new(cx, from, to, side) {
             Some(s) => {
@@ -595,6 +531,7 @@ impl DesktopView {
                 to.set_opacity(cx, 1.0);
             }
         }
+        self.stage.borrow_mut().carry(cx, &self.carried);
     }
 }
 
@@ -622,7 +559,7 @@ impl Render for DesktopView {
         let viewport = live.read(cx).screen(real, scale).0;
         let (workspaces, shown) = self.sync(cx, viewport);
         let shown_id = workspaces[shown].0;
-        self.drop_finished_copies(cx, &workspaces);
+        self.settle_windows(cx);
         let stage = self.stage_element(cx, &workspaces, shown_id, viewport, &theme);
         let dots = workspace_dots(live.read(cx).desktop(), &workspaces, shown);
         let mut root = self
@@ -639,10 +576,7 @@ impl Render for DesktopView {
                 root = root.child(unframed(cx, live, popup, "popup", &theme));
             }
         }
-        let moving = {
-            let s = self.stage.borrow();
-            s.motion.is_moving() || s.switch.is_some()
-        };
+        let moving = self.stage.borrow().is_moving();
         if moving {
             let view = cx.view();
             drive(cx, view, &self.stage);
@@ -710,7 +644,7 @@ impl DesktopView {
         };
         let shown_id = workspaces[shown].0;
         let everything = !self.started || changes.workspaces;
-        self.update_windows(cx, &workspaces, shown, focus, everything, changes.surfaces);
+        self.update_windows(cx, focus, everything, changes.surfaces);
         for id in changes.redraw {
             if let Some(win) = self.windows.get(&id) {
                 App::notify(cx, win.view.id());
@@ -722,23 +656,8 @@ impl DesktopView {
         (workspaces, shown)
     }
 
-    /// Copies of closed windows whose exit is done, or whose workspace is
-    /// gone, go.
-    fn drop_finished_copies(&mut self, cx: &mut ViewContext<'_, Self>, workspaces: &Workspaces) {
-        let left = self.stage.borrow_mut().motion.take_left();
-        let exists = |w: WorkspaceId| workspaces.iter().any(|x| x.0 == w);
-        let (keep, gone): (Vec<Leaving>, Vec<Leaving>) = std::mem::take(&mut self.leaving)
-            .into_iter()
-            .partition(|c| !left.contains(&c.n) && exists(c.workspace));
-        self.leaving = keep;
-        for c in gone {
-            self.stage.borrow_mut().motion.drop_copy(c.n);
-            cx.release(c.view.id());
-        }
-    }
-
     /// The stage: a group per workspace, in its own layer, with its
-    /// windows and the copies leaving it. At rest the shown group is in
+    /// windows and those leaving it. At rest the shown group is in
     /// place and the others are hidden; a switch or bump moves them.
     fn stage_element(
         &self,
@@ -779,14 +698,23 @@ impl DesktopView {
                 .layer(layer)
                 .absolute(full)
                 .semantics(move |s: Semantics| s.hidden(!here));
-            for id in stack {
+            // Its windows, but for those still on their way here; then what
+            // leaves it, on top.
+            let show = self.stage.borrow();
+            let staying = stack.iter().filter(|id| show.space(**id) == Some(*ws));
+            let sent = self
+                .windows
+                .keys()
+                .filter(|id| show.space(**id) == Some(*ws) && !stack.contains(id));
+            for id in staying.chain(sent) {
                 if let Some(win) = self.windows.get(id) {
                     group = group.child(Element::view(&win.view).key(format!("w-{id}")));
                 }
             }
-            for c in self.leaving.iter().filter(|c| c.workspace == *ws) {
-                group = group.child(Element::view(&c.view).key(format!("leaving-{}", c.n)));
+            for (id, c) in self.closing.iter().filter(|(_, c)| c.workspace == *ws) {
+                group = group.child(Element::view(&c.view).key(format!("w-{id}")));
             }
+            drop(show);
             // The popups of its windows, above them all and past their edges.
             let popups = live.read(cx).popups_over(stack);
             for popup in popups {

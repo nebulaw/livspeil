@@ -154,7 +154,7 @@ impl Fixture {
         let groups = self.desktop.workspaces().len();
         assert_eq!(tree.len(), 2 + groups + windows.len(), "nothing is left");
         for (i, id) in windows {
-            if self.stage.book.is_held(id) {
+            if self.stage.is_held(id) {
                 continue;
             }
             let (at, opacity) = self.seen(id);
@@ -331,7 +331,7 @@ fn a_held_window_follows_the_pointer_and_settles_with_its_speed() {
     assert_eq!(f.seen(w).0, at);
     // Let go moving away from home: it goes on a little, then settles, and
     // does not pass its place.
-    f.stage.let_go(w, home, Vec2::new(1500.0, 0.0));
+    f.stage.let_go(w, Some(home), Vec2::new(1500.0, 0.0));
     f.step();
     assert!(x_of(&f, w) > at.x, "it keeps the speed of the hand");
     let mut least = f32::MAX;
@@ -582,7 +582,7 @@ fn hostile_orders_end_as_the_desktop_has_it() {
                 }
                 (4 | 5, Some(w)) => {
                     let at = f.placed(w);
-                    f.stage.let_go(w, at, Vec2::new(-900.0, 400.0));
+                    f.stage.let_go(w, Some(at), Vec2::new(-900.0, 400.0));
                     None
                 }
                 (6, _) => {
@@ -614,7 +614,7 @@ fn hostile_orders_end_as_the_desktop_has_it() {
         for i in 0..f.desktop.workspaces().len() {
             let on: Vec<_> = f.desktop.stack_on(i).map(|s| (s.id(), s.rect())).collect();
             for (w, at) in on {
-                f.stage.let_go(w, at, Vec2::ZERO);
+                f.stage.let_go(w, Some(at), Vec2::ZERO);
             }
         }
         for _ in 0..200 {

@@ -203,11 +203,14 @@ behind one trait; adding one does not touch the core.
 - **Grid** (authored, later slice): named cells an author defines; windows
   snap to cells, and rules assign them. Grids are data, not code.
 
-Changing layout or state animates every affected window with the `large`
-spring of the `windows` motion scope (`[overrides.windows]` in
-`motion.toml`). Windows move through their layers (frame pipeline 4.1): a
-window whose place or size changes is laid out at each step at the size it
-has then (its own subtree only, through the layer's frame), so its title
+Changing layout or state animates every affected window with the style of
+that kind of change (`open`, `close`, `send`, `move`, `resize`) in the
+`windows` motion scope (`[changes.<kind>]` and `[overrides.windows]` in
+`motion.toml`). Where a window should be and where it is seen are one
+record on the retained scene (`livspeil-live/src/stage`, board A58), and
+only the stage writes the windows' layers (frame pipeline 4.1): a window
+that only moves is moved by whole device pixels, and one whose size changes
+is laid out at each step at the size it has then (its own subtree only, through the layer's frame), so its title
 bar and buttons keep their size; opening and closing zoom it evenly. No
 view renders and no client is asked to draw while windows move. (First
 built with a stretched picture; the owner saw title bars squash and
@@ -223,13 +226,18 @@ How motion behaves (owner's decisions, 2026-12-03):
   a program starts (fill, restore, arrange, nudge, tiling changes, the
   workspace slide, single presses and held repeats alike) settles without
   overshoot. A window let go after a pointer drag (a tile dropped on
-  another, or going back to its place) keeps the profile's damping and
-  carries the pointer's speed.
-- **Closing is a little faster** than opening: its spring's response is
-  0.85 of the opening one.
+  another, or going back to its place) carries the pointer's speed and
+  settles; it bounces only where the person set a spring (owner,
+  2026-12-25).
+- **Closing is a little faster** than opening: it takes 0.85 of the time
+  (`[changes.close] speed`).
 - **Sent windows leave sideways**: a window sent to another workspace (key,
   menu or rule) slides about 48 px toward that workspace's side (the side
-  the workspace slide would bring it from) and fades, without scaling.
+  the workspace slide would bring it from) and fades, without scaling. It is
+  the window itself, with its content; sent back before it is gone, it turns
+  round.
+- **What leaves takes no input.** The pointer goes through a window that is
+  closing or sent away and meets what is under it.
 - **Reduce Motion keeps fades**: windows are placed at once, but opening,
   closing and sending fade; a workspace switch is a crossfade.
 - **Workspaces are groups**, one per workspace, always mounted and placed

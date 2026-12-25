@@ -730,8 +730,8 @@ fn j23_a_change_draws_only_the_windows_it_changes() {
     assert_eq!(few, counts(12));
     // Fill: the desktop and the window. Focus: the desktop and the two
     // windows. Open: the desktop, the new window and the one that lost
-    // the focus. Close: the desktop, the copy, the window that takes the
-    // focus, and the desktop once more when the copy is gone.
+    // the focus. Close: the desktop, the window that leaves, the one that
+    // takes the focus, and the desktop once more when it is gone.
     assert_eq!(few, (2, 3, 3, 4));
 }
 
@@ -933,8 +933,9 @@ fn j28_a_change_mid_motion_carries_opacity_and_a_window_leaves_from_where_it_is_
 
 /// Where `Window 1` is seen just after a tile drag onto `Window 2`, dropped
 /// at once or after resting `pause`.
-fn thrown(pause: Option<Duration>) -> (f32, Vec<f32>) {
+fn thrown(motion: &str, pause: Option<Duration>) -> (f32, Vec<f32>) {
     let mut f = fx();
+    f.h.app.set_motion(MotionConfig::parse(motion).unwrap());
     f.key("enter");
     f.key("l");
     let from = f.title_bar("Window 1");
@@ -964,14 +965,14 @@ fn thrown(pause: Option<Duration>) -> (f32, Vec<f32>) {
 
 #[test]
 fn j29_a_tile_let_go_carries_the_pointer_speed() {
-    let (fast, _) = thrown(None);
-    let (rested, _) = thrown(Some(Duration::from_millis(300)));
+    let (fast, _) = thrown("", None);
+    let (rested, _) = thrown("", Some(Duration::from_millis(300)));
     // Thrown to the right, it goes on that way a little before it turns.
     assert!(fast > rested + 1.0, "thrown {fast}, rested {rested}");
 }
 
 #[test]
-fn j30_only_a_window_let_go_by_the_pointer_overshoots() {
+fn j30_nothing_overshoots_but_a_persons_spring_let_go_by_the_pointer() {
     // Keys: fill and restore stay within their target.
     let mut f = fx();
     f.key("enter");
@@ -1002,9 +1003,18 @@ fn j30_only_a_window_let_go_by_the_pointer_overshoots() {
         let x = f.seen(f.el("workspace:1")).x;
         assert!(x <= 0.5, "{x}");
     }
-    // A tile let go after a drag keeps the profile's bounce.
-    let (_, xs) = thrown(Some(Duration::from_millis(300)));
+    // Nor does a tile let go after a drag, as Livspeil comes (A58, the owner).
+    let pause = Some(Duration::from_millis(300));
     let target = 604.0;
+    let (_, xs) = thrown("", pause);
+    assert!(xs.iter().all(|&x| x >= target - 0.5), "{xs:?}");
+    // A spring of the person's own bounces there.
+    let spring = "{ response = 0.3, damping = 0.5 }";
+    let springy = format!(
+        "profile = \"springy\"\n[profiles.springy]\n\
+         micro = {spring}\nstandard = {spring}\nlarge = {spring}\n"
+    );
+    let (_, xs) = thrown(&springy, pause);
     assert!(
         xs.iter().any(|&x| x < target - 0.5),
         "it passes its place: {xs:?}"
@@ -1055,20 +1065,23 @@ fn j32_windows_of_a_workspace_that_retiled_while_hidden_arrive_in_place() {
 
 #[test]
 fn j33_a_window_closes_faster_than_it_opens() {
+    // Slowly, so that the frames tell them apart.
     let mut f = fx();
-    f.h.key(&format!("{MOD}-enter"));
-    let mut open = 0;
-    while f.h.app.needs_frame() {
-        f.h.step();
-        open += 1;
-    }
-    f.h.key(&format!("{MOD}-q"));
-    let mut close = 0;
-    while f.h.app.needs_frame() {
-        f.h.step();
-        close += 1;
-    }
-    assert!(close < open, "close {close} frames, open {open}");
+    f.h.app
+        .set_motion(MotionConfig::parse("speed = 0.1").unwrap());
+    let mut frames = |key: &str| {
+        f.h.key(&format!("{MOD}-{key}"));
+        (0..1000)
+            .take_while(|_| {
+                f.h.step();
+                f.h.app.needs_frame()
+            })
+            .count()
+    };
+    let (open, close) = (frames("enter"), frames("q"));
+    #[allow(clippy::cast_precision_loss)]
+    let ratio = close as f32 / open as f32;
+    assert!((ratio - 0.85).abs() < 0.05, "close {close}, open {open}");
 }
 
 #[test]
@@ -2705,4 +2718,99 @@ fn j70_live_keys_still_work_after_dragging_a_gap() {
         f.h.app.find("debug-side").is_none(),
         "after a press on the strip"
     );
+}
+
+/// A window on its way out is only seen: the pointer meets what is under it
+/// (A58, S5).
+#[test]
+fn j71_a_press_during_a_close_fade_reaches_the_window_under_it() {
+    let mut f = Fx::with_windows(3);
+    let [one, two, three] = ["Window 1", "Window 2", "Window 3"].map(|t| f.id(t));
+    // From back to front: Window 1 fills the workspace, Window 2 is out of
+    // the way, Window 3 is where the press goes.
+    f.command(Command::Fill(one));
+    f.command(Command::Move {
+        surface: two,
+        to: livspeil_desk::Point::new(0.0, 60.0),
+    });
+    f.command(Command::Move {
+        surface: three,
+        to: livspeil_desk::Point::new(700.0, 400.0),
+    });
+    f.command(Command::Focus(two));
+    f.command(Command::Focus(three));
+    let at = f.title_bar("Window 3");
+    f.h.key(&format!("{MOD}-q"));
+    f.h.step();
+    f.h.step();
+    assert!(f.opacity("leaving:Window 3") > 0.05, "still seen");
+    assert_eq!(
+        f.focused().as_deref(),
+        Some("Window 2"),
+        "the next in front"
+    );
+    f.h.click(at.x, at.y);
+    assert_eq!(
+        f.focused().as_deref(),
+        Some("Window 1"),
+        "the press went on"
+    );
+}
+
+/// A window sent to another workspace leaves as itself, not as a copy, and
+/// turns round when it is sent back at once (A58, S5).
+#[test]
+fn j72_a_window_sent_away_leaves_as_itself_and_can_turn_round() {
+    let mut f = fx();
+    f.key("n");
+    f.key("1");
+    let home = f.rect("Window 1");
+    let view = f.el("window:Window 1");
+    let one = f.id("Window 1");
+    let send = |f: &mut Fx, index| {
+        let live = f.m.live;
+        live.update(&mut f.h.app, |l, cx| {
+            cx.notify();
+            l.command(Command::ToWorkspace {
+                surface: one,
+                index,
+            })
+            .unwrap();
+        });
+        f.h.step();
+    };
+    send(&mut f, 1);
+    f.h.step();
+    let leaving = f.el("leaving:Window 1");
+    assert_eq!(leaving, view, "the window itself");
+    let (at, opacity) = (f.seen(leaving), f.opacity("leaving:Window 1"));
+    assert!(at.x > home.x && opacity < 1.0);
+    send(&mut f, 0);
+    // It keeps its speed for a moment, and turns: nothing jumps.
+    let turning = f.seen(f.el("window:Window 1")).x;
+    assert!((turning - at.x).abs() < 20.0, "{turning} from {}", at.x);
+    f.settle();
+    assert_eq!(f.seen(f.el("window:Window 1")), as_view(home));
+    assert_eq!(f.opacity("window:Window 1"), 1.0);
+}
+
+/// A motion takes the time `motion.toml` gives its kind (A58, S5).
+#[test]
+fn j73_windows_move_for_as_long_as_the_settings_say() {
+    let frames = |motion: &str| {
+        let mut f = fx();
+        f.h.app.set_motion(MotionConfig::parse(motion).unwrap());
+        f.h.key(&format!("{MOD}-f"));
+        let mut n = 0;
+        while f.seen(f.el("window:Window 1")).width < W - 0.5 {
+            f.h.step();
+            n += 1;
+        }
+        n
+    };
+    // 0.16 s at 60 frames a second, and half as fast.
+    let usual = frames("");
+    assert!((8..=11).contains(&usual), "{usual}");
+    let slow = frames("[changes.resize]\nspeed = 0.5\n");
+    assert!(slow > usual * 3 / 2, "{slow} of {usual}");
 }

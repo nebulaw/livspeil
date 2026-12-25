@@ -230,7 +230,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J02 | Drag the title bar                                         | It moves by exactly the drag, drawn where the desktop has it        |
 | J03 | Drag far off the screen                                    | Reachable                                                           |
 | J04 | Press arrange twice                                        | Fills, then restores                                                |
-| J05 | Press close                                                | The app is asked, it closes, its fading copy goes                   |
+| J05 | Press close                                                | The app is asked, it closes, fades and is gone                       |
 | J06 | Rest on arrange 0.6 s, drift 1 px, then 0.15 s more        | The default is 0.7 s; no menu, then the menu, under the button with trailing edges aligned |
 | J07 | Choose "Left half"                                         | The left half                                                       |
 | J08 | The menu on a tiled workspace with two workspaces          | Offers Float and Move to workspace                                  |
@@ -239,8 +239,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J11 | Drag the right edge out 100 px, then far in                | 100 px wider; then the smallest width                               |
 | J12 | Drop a tile on another                                     | They trade places                                                   |
 | J13 | Drag a tile's edge without releasing                       | The neighbour follows; release changes nothing                      |
-| J14 | Fill                                                       | It moves on a spring and ends exactly in place                      |
-| J15 | Open, then close                                           | It grows in; its copy fades and goes                                |
+| J14 | Fill                                                       | It moves there and ends exactly in place                            |
+| J15 | Open, then close                                           | It grows in; it fades out and goes                                  |
 | J16 | mod+N, then mod+[                                          | Workspace 1 slides in from the left and ends in place               |
 | J17 | Reduce Motion: fill, open, close, switch, send; then motion off | Placed at once; opening and closing fade in place; a switch crossfades; a sent window fades where it is; with motion off nothing fades |
 | J18 | Press a window behind another                              | It comes forward and takes the focus                                |
@@ -251,15 +251,15 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J23 | Fill, focus, open, close with 3 windows and with 12 | The same views are drawn either way: the desktop and only the windows whose look changed |
 | J24 | mod+N, then mod+1 | The windows stay mounted: hidden group (no opacity, no pointer, hidden from semantics); a switch draws only the desktop and the windows whose focus changed |
 | J25 | Drag a tile's edge, then release | No view is drawn while it moves; the neighbour and the resize handles follow; one command at the end |
-| J26 | Drag a tile's edge, then Escape | It springs back, nothing changed |
+| J26 | Drag a tile's edge, then Escape | It moves back, nothing changed |
 | J27 | Catch a window moving, by its title bar or an edge | The drag or resize starts where it is seen: no jump |
-| J28 | Move a window still fading in; close one opening or moving | It keeps its opacity; the copy leaves from where it was seen, at its opacity |
+| J28 | Move a window still fading in; close one opening or moving | It keeps its opacity; it leaves from where it was seen, at its opacity |
 | J29 | Drop a tile on another fast, and after resting | The fast one carries the pointer's speed |
-| J30 | Fill by key, trade tiles by key, switch workspace; drop a dragged tile | Only the dropped tile overshoots |
+| J30 | Fill by key, trade tiles by key, switch workspace; drop a dragged tile, also with a spring of one's own | Only the dropped tile with the person's spring overshoots |
 | J31 | Resize a window while it opens | It ends whole: in place, fully opaque, unscaled |
 | J32 | Retile a hidden workspace, then show it | Its windows arrive in place and move only with the slide |
-| J33 | Open, then close | Closing takes fewer frames |
-| J34 | Send a window to a workspace after, then before | Its copy slides toward that side and fades, without scaling |
+| J33 | Open, then close, slowly | Closing takes 0.85 of the frames |
+| J34 | Send a window to a workspace after, then before | It slides toward that side and fades, without scaling |
 | J35 | `[overrides.workspaces] speed = 0`, then `[overrides.windows] speed = 0` | The slide is off and windows move; then windows are instant and the slide runs |
 | J36 | mod+] twice quickly, with three workspaces | The second slide starts from the start: the first's arriving group is hidden at once |
 | J37 | A title of about 250 bytes; then the window at 200 by 120 | The title is cut inside the title bar; both buttons are 24 by 24 and inside the window; hovering the cut title shows it whole in a tooltip, a title that fits has none |
@@ -279,8 +279,11 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J51 | Drag a floating window by its title bar and let go; then drag its right edge and let go | On every frame after letting go it is exactly where it was let go: it does not dip back toward where it was before |
 | J53 | mod+Shift+F on a floating window, mod+F, mod+Shift+F again | It covers the whole window, strip included, in front, with no title bar or frame, growing there without passing the edges (no overshoot); mod+F is refused; it returns where it was, framed |
 | J52 | Two workspaces, the second shown with a window; remove it (mod+Shift+N) | The first slides back in from the left; the removed one's window stays where it was seen and then glides to its place in the first |
+| J71 | Close a window and press where it still fades, over another | The window under it has the press (A58) |
+| J72 | Send a window to another workspace, and back at once | It leaves as itself and turns round, nothing jumps (A58) |
+| J73 | Fill, with the built-in settings and with `[changes.resize] speed = 0.5` | It takes the time the settings say (A58) |
 
-A window's still copy on its way out is named `leaving:<title>`, so tests
+A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
 rewritten with the owner's change to Reduce Motion (2026-12-03): before, it
 expected no fading at all.

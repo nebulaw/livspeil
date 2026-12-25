@@ -124,6 +124,7 @@ pub(crate) struct Book {
     windows: BTreeMap<SurfaceId, Placed>,
     strip: Strip,
     names: Names,
+    arrived: bool,
 }
 
 /// The ids and tags given out. Neither is used twice.
@@ -215,10 +216,28 @@ impl Book {
         self.windows.get(&id).map(|p| p.node)
     }
 
-    /// Whether the pointer has window `id`.
-    #[cfg(test)]
-    pub(super) fn is_held(&self, id: SurfaceId) -> bool {
-        self.windows.get(&id).is_some_and(|p| p.held)
+    /// The workspace window `id` is seen in: until it is gone from there,
+    /// the one it was sent from.
+    pub(super) fn space(&self, id: SurfaceId) -> Option<WorkspaceId> {
+        let p = self.windows.get(&id)?;
+        Some(p.away.map_or(p.space, |away| away.from))
+    }
+
+    pub(super) fn is_leaving(&self, id: SurfaceId) -> bool {
+        self.windows.get(&id).is_some_and(|p| p.away.is_some())
+    }
+
+    /// The windows the pointer has.
+    pub(super) fn held(&self) -> impl Iterator<Item = SurfaceId> {
+        self.windows
+            .iter()
+            .filter(|(_, p)| p.held)
+            .map(|(id, _)| *id)
+    }
+
+    /// Whether a window sent away arrived since the last call.
+    pub(super) fn take_arrived(&mut self) -> bool {
+        std::mem::take(&mut self.arrived)
     }
 
     /// The changes that bring the scene from what it was last told to `desk`.
@@ -404,6 +423,7 @@ impl Book {
                 && let Some(group) = self.strip.group(p.space)
             {
                 p.away = None;
+                self.arrived = true;
                 land(p.node, group, p.rect, out);
             }
         }
@@ -435,11 +455,18 @@ impl Book {
         vec![now(p.node, frame(rect))]
     }
 
-    /// The pointer lets window `id` go; the desktop has it at `rect`.
-    pub(super) fn let_go(&mut self, id: SurfaceId, rect: Rect, velocity: Velocity) -> Vec<Change> {
+    /// The pointer lets window `id` go; the desktop has it at `rect`, or
+    /// where it was.
+    pub(super) fn let_go(
+        &mut self,
+        id: SurfaceId,
+        rect: Option<Rect>,
+        velocity: Velocity,
+    ) -> Vec<Change> {
         let Some(p) = self.windows.get_mut(&id).filter(|p| p.held) else {
             return Vec::new();
         };
+        let rect = rect.unwrap_or(p.rect);
         let kind = change_of_place(p.rect, rect);
         p.held = false;
         p.rect = rect;

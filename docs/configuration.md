@@ -173,9 +173,9 @@ kind of the new change decides. The first rule that has a value wins: your
 default for the kind (`finish` for `workspace`), the built-in default for
 all (`continue`). A finger or pointer grabbing something in motion always
 continues, whatever is set. A node that takes no input while it leaves never
-jumps. Live Mode does not apply `interrupt` yet: it still finishes a
-workspace switch by its own path until windows and workspaces move onto the
-scene (board A58, S6), and `speed` for one kind waits for the same.
+jumps. Live Mode applies this to windows; a workspace switch still always
+finishes, and ignores `speed` for its kind, until workspaces move onto the
+scene too (board A58, S6).
 
 Spring parameters:
 
@@ -206,11 +206,11 @@ Scopes in use:
 | `picker`     | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change.                              |
 
 A scope without an override uses the global values; `[overrides.windows]`
-does not change the workspace switch. Live Mode uses the `large` class in
-both. Changes made by a key, a button or a menu settle without overshoot
+does not change the workspace switch. Opening, closing
+and fading use the `micro` style, sending, moving and resizing `standard`,
+and a workspace switch `large`. Changes made by a key, a button or a menu settle without overshoot
 whatever the damping; only a window let go after a pointer drag keeps the
-profile's damping. A window closes on a motion 0.85 times the duration or
-response of the one it opens on. Under Reduce Motion windows are placed at once, and
+profile's damping. Under Reduce Motion windows are placed at once, and
 opening, closing and sending a window fade.
 
 Styles are evaluated as pure functions of time, so frame rate does not change

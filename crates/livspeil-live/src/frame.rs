@@ -5,7 +5,7 @@
 //! spec, section 9): a title bar with the title at the leading edge, two
 //! buttons on the right (arrange and close), and edges that resize.
 
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::rc::Rc;
 
 use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Surface, SurfaceId};
@@ -21,8 +21,9 @@ use livspeil_ui_widgets::{
 
 use crate::keys;
 use crate::live::Live;
-use crate::motion::{Origin, Stage, fade};
-use crate::view::{DesktopView, drive, window_view};
+use crate::motion::fade;
+use crate::stage::{SharedShow, drive};
+use crate::view::{DesktopView, window_view};
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
@@ -92,7 +93,7 @@ pub(crate) struct Shared {
     pub(crate) env: Env,
     pub(crate) hover: Rc<Cell<Hover>>,
     pub(crate) target: Rc<Cell<Option<SurfaceId>>>,
-    pub(crate) stage: Rc<RefCell<Stage>>,
+    pub(crate) stage: SharedShow,
     /// How windows are drawn.
     pub(crate) drawing: Model<crate::drawing::Drawing>,
 }
@@ -535,11 +536,11 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         if !movable(live, cx, id) {
             return;
         }
-        shared.stage.borrow_mut().motion.grab(cx, id, tiled);
+        shared.stage.borrow_mut().hold(cx, id, tiled);
         // A window still fading in goes on fading.
         shared.drive(cx);
     }
-    let Some(from) = shared.stage.borrow().motion.taken_at(id) else {
+    let Some(from) = shared.stage.borrow().taken_at(id) else {
         return;
     };
     let wanted = Point::new(from.x + drag.total.x, from.y + drag.total.y);
@@ -560,8 +561,8 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
     let other = other.flatten();
     match ev.phase {
         DragPhase::Start | DragPhase::Move => {
-            let offset = Vec2::new(to.x - from.x, to.y - from.y);
-            shared.stage.borrow_mut().motion.drag(cx, id, offset);
+            let at = Rect::new(to.x, to.y, from.width, from.height);
+            shared.stage.borrow_mut().drag(cx, id, at);
             if tiled {
                 shared.set_target(cx, other);
             }
@@ -574,17 +575,10 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
                 let _ = command(live, cx, Command::Swap(id, other));
             }
             let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
-            {
-                let mut stage = shared.stage.borrow_mut();
-                match placed {
-                    Some(rect) => {
-                        stage
-                            .motion
-                            .settle(cx, id, rect, drag.velocity, Origin::Pointer);
-                    }
-                    None => stage.motion.release(cx, id, drag.velocity, Origin::Pointer),
-                }
-            }
+            shared
+                .stage
+                .borrow_mut()
+                .let_go(cx, id, placed, drag.velocity);
             shared.drive(cx);
         }
         DragPhase::End => {
@@ -592,12 +586,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             // made first, so nothing springs towards where it was before.
             let _ = command(live, cx, Command::Move { surface: id, to });
             let placed = live.read(cx).desktop().surface(id).map(Surface::rect);
-            if let Some(rect) = placed {
-                let mut stage = shared.stage.borrow_mut();
-                stage
-                    .motion
-                    .settle(cx, id, rect, Vec2::ZERO, Origin::Command);
-            }
+            shared.stage.borrow_mut().let_go(cx, id, placed, Vec2::ZERO);
             shared.drive(cx);
         }
         DragPhase::Cancel => {
@@ -605,8 +594,7 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             shared
                 .stage
                 .borrow_mut()
-                .motion
-                .release(cx, id, drag.velocity, Origin::Pointer);
+                .let_go(cx, id, None, drag.velocity);
             shared.drive(cx);
         }
     }
@@ -720,10 +708,10 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         if !movable(live, cx, id) {
             return;
         }
-        shared.stage.borrow_mut().motion.grab(cx, id, false);
+        shared.stage.borrow_mut().hold(cx, id, false);
         shared.drive(cx);
     }
-    let Some(base) = shared.stage.borrow().motion.taken_at(id) else {
+    let Some(base) = shared.stage.borrow().taken_at(id) else {
         return;
     };
     let d = DesktopDrag::of(ev, cx).total;
@@ -743,7 +731,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
             {
                 let mut stage = shared.stage.borrow_mut();
                 for &(tile, at) in &tiles {
-                    stage.motion.place(cx, tile, at);
+                    stage.drag(cx, tile, at);
                 }
             }
             live.update(cx, |l, _| {
@@ -764,7 +752,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
                     l.resized(s);
                 }
             });
-            shared.stage.borrow_mut().motion.settle_all(cx, |s| {
+            shared.stage.borrow_mut().let_all_go(cx, |s| {
                 placed.iter().find(|(p, _)| *p == s).map(|(_, r)| *r)
             });
             shared.drive(cx);
@@ -776,7 +764,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
                     l.resized(s);
                 }
             });
-            shared.stage.borrow_mut().motion.release_all(cx);
+            shared.stage.borrow_mut().let_all_go(cx, |_| None);
             shared.drive(cx);
         }
     }

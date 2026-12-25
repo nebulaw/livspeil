@@ -17,18 +17,32 @@
 //! ```
 
 mod changes;
+mod show;
 mod strip;
 #[cfg(test)]
 mod tests;
 
 use std::time::Duration;
 
-use livspeil_desk::{Rect, SurfaceId};
-use livspeil_ui_compositor::{Change, How, NodeId, Tree, Velocity};
+use livspeil_desk::{Rect, SurfaceId, WorkspaceId};
+use livspeil_ui_compositor::{Change, How, NodeFlags, NodeId, Prop, PropKind, Tree, Velocity};
 use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::MotionConfig;
 
-use changes::{Book, Desk, Moves};
+pub(crate) use changes::Desk;
+use changes::{Book, Moves};
+pub(crate) use show::{SharedShow, drive};
+
+/// How a window is seen now, in its workspace.
+#[derive(Clone, Copy, Debug)]
+struct Seen {
+    frame: Rect,
+    /// About the centre.
+    scale: Vec2,
+    opacity: f32,
+    /// The pointer goes through it.
+    inert: bool,
+}
 
 /// The scene of the desktop and the rules that write it.
 #[derive(Debug, Default)]
@@ -36,11 +50,17 @@ pub(crate) struct Stage {
     tree: Tree,
     book: Book,
     moves: Moves,
+    /// The settings `tree` and `moves` follow.
+    config: MotionConfig,
 }
 
 impl Stage {
     /// Follow `config` in every change from now on.
     pub(crate) fn set_motion(&mut self, config: &MotionConfig) {
+        if self.config == *config {
+            return;
+        }
+        self.config = config.clone();
         self.moves = Moves::of(config);
         self.tree.set_motion(config.clone());
     }
@@ -70,8 +90,9 @@ impl Stage {
     }
 
     /// The pointer lets window `id` go at `velocity` (pixels per second):
-    /// it moves to `rect`, where the desktop has it.
-    pub(crate) fn let_go(&mut self, id: SurfaceId, rect: Rect, velocity: Vec2) {
+    /// it moves to `rect`, where the desktop has it, or without one to where
+    /// the desktop had it before.
+    pub(crate) fn let_go(&mut self, id: SurfaceId, rect: Option<Rect>, velocity: Vec2) {
         let velocity = Velocity([velocity.x, velocity.y, 0.0, 0.0]);
         let changes = self.book.let_go(id, rect, velocity);
         self.apply(changes);
@@ -79,6 +100,7 @@ impl Stage {
 
     /// Something the person asked for cannot be done: the workspace that is
     /// shown goes a little `toward` (a unit vector) and comes back.
+    #[cfg_attr(not(test), expect(dead_code, reason = "the keys use it in S6"))]
     pub(crate) fn nudge(&mut self, toward: Vec2) {
         let changes = self.book.nudge(toward, self.moves);
         self.apply(changes);
@@ -92,8 +114,63 @@ impl Stage {
         self.tree.is_animating()
     }
 
+    /// Whether anything moves.
+    pub(crate) fn is_moving(&self) -> bool {
+        self.tree.is_animating()
+    }
+
+    fn node(&self, id: SurfaceId) -> Option<NodeId> {
+        self.book.node(id)
+    }
+
+    /// The workspace window `id` is seen in.
+    fn space(&self, id: SurfaceId) -> Option<WorkspaceId> {
+        self.book.space(id)
+    }
+
+    /// Whether window `id` is on its way to another workspace.
+    fn is_leaving(&self, id: SurfaceId) -> bool {
+        self.book.is_leaving(id)
+    }
+
+    /// Whether the pointer has window `id`.
+    fn is_held(&self, id: SurfaceId) -> bool {
+        self.book.held().any(|held| held == id)
+    }
+
+    fn held(&self) -> Vec<SurfaceId> {
+        self.book.held().collect()
+    }
+
+    /// Whether a window arrived in another workspace since the last call.
+    fn take_arrived(&mut self) -> bool {
+        self.book.take_arrived()
+    }
+
+    /// How `node` is seen now; `None` once it is gone.
+    fn seen(&self, node: NodeId) -> Option<Seen> {
+        let frame = changes::seen(&self.tree, node)?;
+        let (Prop::Scale(scale), Prop::Opacity(opacity)) = (
+            self.tree.shown(node, PropKind::Scale)?,
+            self.tree.shown(node, PropKind::Opacity)?,
+        ) else {
+            return None;
+        };
+        Some(Seen {
+            frame,
+            scale,
+            opacity,
+            inert: self.tree.flags(node)?.contains(NodeFlags::INERT),
+        })
+    }
+
+    /// Workspaces still move by themselves (S6 ends that): here they only
+    /// change places.
+    fn keep_spaces_still(&mut self) {
+        self.moves.spaces = false;
+    }
+
     /// The nodes seen differently since the last call.
-    #[cfg_attr(test, expect(dead_code, reason = "S5 shows them"))]
     pub(crate) fn take_moved(&mut self) -> Vec<NodeId> {
         self.tree.take_moved()
     }

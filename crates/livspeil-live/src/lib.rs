@@ -25,7 +25,7 @@
 //!   with the frame drawn by Live (title bar of [`TITLE_BAR`], arrange and
 //!   close, eight resize edges), one group per workspace, the strip of
 //!   workspace dots, notices (toasts), the keys of [`MOD`], and the motion
-//!   (springs from the `windows` and `workspaces` motion scopes). Window
+//!   (styles from the `windows` and `workspaces` motion scopes). Window
 //!   rules come from [`rules_path`] and are reloaded while it runs.
 //! - [`launcher`]: the app launcher mod+Space opens, over the apps of
 //!   [`apps`] (their desktop entries); it starts them through a hook that
@@ -44,7 +44,7 @@
 //!   and Reduce Motion keeps the fades (`DESIGN.md`).
 //! - What the model says is what is shown: every move ends exactly on the
 //!   model's rect, and a window the model has closed (or sent away) is
-//!   only drawn as a copy while it leaves.
+//!   only seen while it leaves, and takes no input.
 
 #![forbid(unsafe_code)]
 
@@ -82,9 +82,6 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
-// The rules are ready and tested; windows (S5) and workspaces (S6) use them
-// next (board A58).
-#[cfg_attr(not(test), expect(dead_code, reason = "wired by S5 and S6"))]
 mod stage;
 mod state_file;
 #[cfg(target_os = "linux")]

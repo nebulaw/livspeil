@@ -79,10 +79,8 @@ components.
   at once and starts the new one from there. Motion continues by default;
   switching workspaces finishes. A finger or pointer grabbing something in
   motion always continues from what is seen.
-  Status (2026-12-17): built in the theme (`interrupt`, `[changes.<kind>]`)
-  and the scene tree (`How::Grab`); Live does not use the tree yet, so a
-  workspace switch still finishes through Live's own legacy path and window
-  motion continues (board A58).
+  Status (2026-12-25): Live's windows follow it, on the scene; a workspace
+  switch still finishes through Live's own path (board A58, S6).
   Why: fast input is a power-user tool; animations must adapt to the keys,
   not hold them up.
   <!-- 2026-12-03: "the animations should jump back or adapt based on the key inputs, so they won't wait for the ongoing animation that is the power user tool for me" -->
@@ -91,8 +89,8 @@ components.
 - **Livspeil's own motion does not use springs. Springs stay available as a
   style people can choose. Interrupted motion still continues from its
   current position and speed.**
-  Status (2026-12-17): true of the theme and core defaults; Live's windows
-  still go through a spring adapter until the scene replaces it (A58).
+  Status (2026-12-25): true of the theme, the core and Live's windows; the
+  workspace slide still goes through a spring adapter (A58, S6).
   Why: the owner dislikes spring motion in the desktop's own UI (D103).
   Built-in profiles resolve to bounded timed curves; an explicit spring in
   `motion.toml` remains available for release-style motion.
