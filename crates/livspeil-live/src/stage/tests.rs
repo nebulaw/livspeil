@@ -1,0 +1,627 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The rules of the stage, on the real desktop model and the real scene,
+//! with no interface.
+
+use livspeil_desk::{
+    Actor, ClientId, Command, Desktop, Launch, Layout, Reply, Request, Size, Surface,
+};
+use livspeil_ui_compositor::{NodeFlags, Prop, PropKind};
+use livspeil_ui_layout::Vec2;
+
+use super::*;
+
+const W: f32 = 1200.0;
+const STEP: Duration = Duration::from_millis(8);
+
+struct Fixture {
+    desktop: Desktop,
+    client: ClientId,
+    stage: Stage,
+    now: Duration,
+}
+
+fn fixture(motion: &str) -> Fixture {
+    let mut desktop = Desktop::new(Rect::new(0.0, 0.0, W, 800.0));
+    let client = desktop.connect(Launch::User).unwrap();
+    let mut stage = Stage::default();
+    stage.set_motion(&MotionConfig::parse(motion).unwrap());
+    let mut f = Fixture {
+        desktop,
+        client,
+        stage,
+        now: Duration::ZERO,
+    };
+    f.follow();
+    f
+}
+
+impl Fixture {
+    fn follow(&mut self) {
+        self.stage.follow(&Desk::of(&self.desktop, W));
+        self.check();
+    }
+
+    fn open(&mut self) -> SurfaceId {
+        let request = Request::OpenWindow {
+            title: "w".into(),
+            app_id: "test.w".into(),
+            size: Size::new(600.0, 400.0),
+        };
+        let Ok(Reply::Opened(id)) = self.desktop.request(self.client, request) else {
+            panic!("no window");
+        };
+        self.follow();
+        id
+    }
+
+    fn user(&mut self, command: Command) {
+        self.desktop.command(Actor::User, command).unwrap();
+        self.follow();
+    }
+
+    fn close(&mut self, id: SurfaceId) {
+        self.desktop
+            .request(self.client, Request::Destroy(id))
+            .unwrap();
+        self.follow();
+    }
+
+    /// Two workspaces, the first shown.
+    fn two_spaces(&mut self) {
+        self.user(Command::AddWorkspace);
+        self.user(Command::ShowWorkspace(0));
+        self.settle();
+    }
+
+    fn step(&mut self) -> bool {
+        self.now += STEP;
+        let moving = self.stage.tick(self.now);
+        self.check();
+        moving
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..1000 {
+            if !self.step() {
+                return;
+            }
+        }
+        panic!("it never comes to rest");
+    }
+
+    /// How many steps until rest.
+    fn steps(&mut self) -> usize {
+        (1..1000).find(|_| !self.step()).expect("rest")
+    }
+
+    fn node(&self, id: SurfaceId) -> NodeId {
+        self.stage.book.node(id).expect("a node")
+    }
+
+    /// Where `node` is seen on the screen, and how opaque.
+    fn on_screen(&self, node: NodeId) -> (Rect, f32) {
+        let tree = &self.stage.tree;
+        let mut at = changes::seen(tree, node).expect("seen");
+        let mut opacity = 1.0;
+        let flat = tree.flatten();
+        let mut next = Some(node);
+        while let Some(id) = next {
+            let n = flat.iter().find(|n| n.node == id).expect("in the scene");
+            let Prop::Opacity(o) = n.shown.get(PropKind::Opacity) else {
+                panic!()
+            };
+            opacity *= o;
+            if id != node
+                && let Prop::Translate(by) = n.shown.get(PropKind::Translate)
+            {
+                at.x += by.x;
+                at.y += by.y;
+            }
+            next = n.parent;
+        }
+        (at, opacity)
+    }
+
+    fn seen(&self, id: SurfaceId) -> (Rect, f32) {
+        self.on_screen(self.node(id))
+    }
+
+    fn placed(&self, id: SurfaceId) -> Rect {
+        self.desktop.surface(id).unwrap().rect()
+    }
+
+    fn inert(&self, node: NodeId) -> bool {
+        let flags = self.stage.tree.flags(node).unwrap();
+        flags.contains(NodeFlags::INERT)
+    }
+
+    /// What always holds: every window of the desktop has a node, and once
+    /// nothing moves each that the pointer does not hold is seen exactly where
+    /// the desktop has it, those of the shown workspace and no others.
+    fn check(&self) {
+        let tree = &self.stage.tree;
+        let windows: Vec<(usize, SurfaceId)> = (0..self.desktop.workspaces().len())
+            .flat_map(|i| self.desktop.stack_on(i).map(move |s| (i, s.id())))
+            .collect();
+        for &(_, id) in &windows {
+            assert!(tree.shown(self.node(id), PropKind::Frame).is_some());
+        }
+        if tree.is_animating() {
+            return;
+        }
+        let groups = self.desktop.workspaces().len();
+        assert_eq!(tree.len(), 2 + groups + windows.len(), "nothing is left");
+        for (i, id) in windows {
+            if self.stage.book.is_held(id) {
+                continue;
+            }
+            let (at, opacity) = self.seen(id);
+            let here = i == self.desktop.shown_workspace();
+            assert_eq!(opacity, if here { 1.0 } else { 0.0 }, "{id}");
+            assert_eq!(at, self.placed(id), "{id}");
+            assert!(!self.inert(self.node(id)), "{id}");
+        }
+    }
+}
+
+fn x_of(f: &Fixture, id: SurfaceId) -> f32 {
+    f.seen(id).0.x
+}
+
+#[test]
+fn a_window_sent_away_leaves_toward_its_workspace_and_waits_there() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 1,
+    });
+    f.step();
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert!(
+        at.x > home.x && at.x < home.x + 48.5,
+        "to the right: {at:?}"
+    );
+    assert_eq!((at.y, at.width), (home.y, home.width), "it does not scale");
+    assert!(opacity > 0.0 && opacity < 1.0, "it fades where it was");
+    assert!(f.inert(f.node(w)), "and takes no input");
+    f.settle();
+    // There, it is as any other window: showing its workspace shows it.
+    f.user(Command::ShowWorkspace(1));
+    f.settle();
+    assert_eq!(f.seen(w), (f.placed(w), 1.0));
+    // Back, it goes to the left.
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 0,
+    });
+    f.step();
+    assert!(x_of(&f, w) < home.x);
+    f.settle();
+}
+
+#[test]
+fn a_window_sent_back_before_it_is_gone_turns_round() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    let send = |index| Command::ToWorkspace { surface: w, index };
+    f.user(send(1));
+    f.step();
+    f.step();
+    let (at, opacity) = f.seen(w);
+    f.user(send(0));
+    assert_eq!(f.seen(w), (at, opacity), "nothing jumps");
+    assert!(!f.inert(f.node(w)));
+    f.settle();
+    assert_eq!(f.seen(w), (home, 1.0));
+}
+
+#[test]
+fn the_workspace_a_window_goes_to_has_it_when_it_is_shown_at_once() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 1,
+    });
+    f.step();
+    f.user(Command::ShowWorkspace(1));
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert_eq!(opacity, 1.0);
+    assert!(at.x > f.placed(w).x, "it slides in with it");
+    f.settle();
+}
+
+#[test]
+fn a_closing_window_takes_no_input_and_leaves_from_where_it_is_seen() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.step();
+    f.step();
+    let node = f.node(w);
+    let before = f.on_screen(node);
+    f.close(w);
+    assert_eq!(f.on_screen(node), before, "nothing jumps");
+    assert!(f.inert(node));
+    f.step();
+    assert!(f.on_screen(node).1 < 1.0);
+    f.settle();
+    assert!(f.stage.tree.flags(node).is_none(), "it is gone");
+}
+
+#[test]
+fn closing_is_a_little_faster_than_opening() {
+    let mut f = fixture("profile = \"calm\"");
+    let w = f.open();
+    let open = f.steps();
+    f.close(w);
+    let close = f.steps();
+    assert!(close < open, "{close} steps, {open} to open");
+}
+
+#[test]
+fn more_windows_than_may_be_leaving_close_at_once() {
+    let mut f = fixture("");
+    let mut clients = vec![f.client];
+    clients.push(f.desktop.connect(Launch::User).unwrap());
+    for &c in &clients {
+        f.client = c;
+        for _ in 0..40 {
+            f.open();
+        }
+    }
+    f.settle();
+    for c in clients {
+        f.desktop.disconnect(c);
+    }
+    f.follow();
+    f.settle();
+    // And the stage still works.
+    f.client = f.desktop.connect(Launch::User).unwrap();
+    let w = f.open();
+    f.settle();
+    assert_eq!(f.seen(w).0, f.placed(w));
+}
+
+#[test]
+fn a_window_moves_from_where_it_is_seen_and_only_on_the_shown_workspace() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    let from = f.placed(w).x;
+    f.user(Command::Fill(w));
+    f.step();
+    let x = x_of(&f, w);
+    assert!(x < from && x > 0.0, "{x}");
+    f.user(Command::Restore(w));
+    assert_eq!(x_of(&f, w), x, "nothing jumps");
+    f.settle();
+    // On a workspace that is not shown it is placed.
+    f.user(Command::ShowWorkspace(1));
+    f.settle();
+    f.user(Command::Fill(w));
+    assert!(!f.stage.tree.is_animating());
+}
+
+#[test]
+fn a_held_window_follows_the_pointer_and_settles_with_its_speed() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    assert_eq!(f.stage.hold(w, true), Some(home));
+    let at = Rect::new(home.x + 200.0, home.y, home.width, home.height);
+    f.stage.drag(w, at);
+    assert_eq!(f.seen(w).0, at);
+    // The desktop may change meanwhile; the pointer has it.
+    f.follow();
+    assert_eq!(f.seen(w).0, at);
+    // Let go moving away from home: it goes on a little, then settles, and
+    // does not pass its place.
+    f.stage.let_go(w, home, Vec2::new(1500.0, 0.0));
+    f.step();
+    assert!(x_of(&f, w) > at.x, "it keeps the speed of the hand");
+    let mut least = f32::MAX;
+    while f.step() {
+        least = least.min(x_of(&f, w));
+    }
+    assert!(least >= home.x - 0.01, "no bounce: {least}");
+    assert_eq!(f.seen(w), (home, 1.0));
+}
+
+#[test]
+fn a_switch_slides_two_workspaces_side_by_side() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let a = f.open();
+    f.user(Command::ShowWorkspace(1));
+    let b = f.open();
+    f.settle();
+    f.user(Command::ShowWorkspace(0));
+    f.step();
+    let (xa, xb) = (x_of(&f, a), x_of(&f, b));
+    assert!(xa < f.placed(a).x && xb > f.placed(b).x, "{xa} {xb}");
+    assert!((xb - xa - W).abs() < 0.1 + (f.placed(b).x - f.placed(a).x).abs());
+    f.settle();
+}
+
+fn mid_slide(motion: &str) -> (Fixture, SurfaceId, f32) {
+    let mut f = fixture(motion);
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    f.user(Command::ShowWorkspace(1));
+    f.step();
+    f.step();
+    let x = x_of(&f, w);
+    assert!(
+        x < f.placed(w).x - 1.0 && x > f.placed(w).x - W + 1.0,
+        "{x}"
+    );
+    f.user(Command::ShowWorkspace(0));
+    (f, w, x)
+}
+
+#[test]
+fn a_switch_reversed_mid_slide_follows_interrupt() {
+    // Built in: the running slide lands, and the new one starts from there.
+    let (mut f, w, _) = mid_slide("");
+    assert_eq!(x_of(&f, w), f.placed(w).x - W);
+    f.settle();
+    // `continue` turns round where it is seen.
+    let (mut f, w, x) = mid_slide("[changes.workspace]\ninterrupt = \"continue\"\n");
+    assert_eq!(x_of(&f, w), x);
+    f.settle();
+}
+
+#[test]
+fn a_third_workspace_mid_slide_comes_in_beside_the_second() {
+    for motion in ["", "interrupt = \"continue\""] {
+        let mut f = fixture(motion);
+        f.user(Command::AddWorkspace);
+        let b = f.open();
+        f.user(Command::AddWorkspace);
+        let c = f.open();
+        f.user(Command::ShowWorkspace(0));
+        let a = f.open();
+        f.settle();
+        f.user(Command::ShowWorkspace(1));
+        f.step();
+        f.step();
+        f.user(Command::ShowWorkspace(2));
+        let apart = x_of(&f, c) - f.placed(c).x - (x_of(&f, b) - f.placed(b).x);
+        assert!((apart - W).abs() < 0.1, "{motion}: {apart}");
+        let first = f.seen(a).1;
+        assert_eq!(first, if motion.is_empty() { 0.0 } else { 1.0 });
+        f.settle();
+    }
+}
+
+#[test]
+fn a_removed_workspace_leaves_its_windows_where_they_are_seen() {
+    let mut f = fixture("");
+    let a = f.open();
+    f.user(Command::AddWorkspace);
+    let b = f.open();
+    f.settle();
+    let home = f.placed(b);
+    f.user(Command::RemoveWorkspace);
+    assert!(x_of(&f, a) < f.placed(a).x - W / 2.0, "from the left");
+    let mut moving = true;
+    while moving {
+        assert!((x_of(&f, b) - home.x).abs() < 0.5, "{}", x_of(&f, b));
+        moving = f.step();
+    }
+    assert_eq!(f.desktop.workspaces().len(), 1);
+}
+
+#[test]
+fn a_workspace_removed_while_a_window_leaves_it_loses_nothing() {
+    let mut f = fixture("");
+    f.user(Command::AddWorkspace);
+    let w = f.open();
+    let x = f.open();
+    f.settle();
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 0,
+    });
+    f.step();
+    f.close(x);
+    f.user(Command::RemoveWorkspace);
+    f.settle();
+    assert_eq!(f.seen(w), (f.placed(w), 1.0));
+}
+
+#[test]
+fn a_window_held_while_its_workspace_is_removed_goes_to_its_place() {
+    let mut f = fixture("");
+    f.user(Command::AddWorkspace);
+    let w = f.open();
+    f.settle();
+    f.stage.hold(w, true);
+    f.stage.drag(w, Rect::new(10.0, 20.0, 600.0, 400.0));
+    f.user(Command::RemoveWorkspace);
+    f.settle();
+    assert_eq!(f.seen(w), (f.placed(w), 1.0));
+}
+
+#[test]
+fn a_nudge_goes_out_about_eight_pixels_and_comes_back() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.settle();
+    let home = x_of(&f, w);
+    f.stage.nudge(Vec2::new(-1.0, 0.0));
+    let (mut lo, mut hi) = (f32::MAX, f32::MIN);
+    while f.step() {
+        lo = lo.min(x_of(&f, w) - home);
+        hi = hi.max(x_of(&f, w) - home);
+    }
+    assert!((-8.01..-7.0).contains(&lo) && hi < 0.01, "{lo} {hi}");
+    assert_eq!(x_of(&f, w), home);
+    // A switch in the middle of it still ends where it should.
+    f.two_spaces();
+    f.stage.nudge(Vec2::new(0.0, 1.0));
+    f.step();
+    f.user(Command::ShowWorkspace(1));
+    f.stage.nudge(Vec2::new(0.0, 1.0));
+    f.settle();
+}
+
+#[test]
+fn reduce_motion_keeps_the_fades_and_moves_nothing() {
+    let mut f = fixture("reduce_motion = true");
+    f.two_spaces();
+    let w = f.open();
+    let still = |f: &Fixture, node| {
+        assert_eq!(f.on_screen(node).0.x, f.on_screen(node).0.x.round());
+        let scale = f.stage.tree.shown(node, PropKind::Scale);
+        assert_eq!(scale, Some(Prop::Scale(Vec2::new(1.0, 1.0))));
+    };
+    let node = f.node(w);
+    f.step();
+    still(&f, node);
+    assert!(f.seen(w).1 < 1.0);
+    f.settle();
+    // Sent away, and a switch: both fade in place.
+    let home = f.placed(w);
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 1,
+    });
+    f.step();
+    assert_eq!(f.seen(w).0, home);
+    f.settle();
+    f.user(Command::ShowWorkspace(1));
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert_eq!(at, home);
+    assert!(opacity > 0.0 && opacity < 1.0, "a crossfade: {opacity}");
+    f.stage.nudge(Vec2::new(1.0, 0.0));
+    f.settle();
+    f.close(w);
+    f.step();
+    still(&f, node);
+    f.settle();
+}
+
+#[test]
+fn with_motion_off_everything_is_done_at_once() {
+    let mut f = fixture("speed = 0");
+    let w = f.open();
+    let rest = |f: &Fixture| assert!(!f.stage.tree.is_animating());
+    rest(&f);
+    f.user(Command::AddWorkspace);
+    rest(&f);
+    f.user(Command::ShowWorkspace(0));
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 1,
+    });
+    rest(&f);
+    f.user(Command::ShowWorkspace(1));
+    f.user(Command::SetLayout(Layout::Dwindle));
+    f.user(Command::RemoveWorkspace);
+    f.close(w);
+    rest(&f);
+}
+
+/// Any order of what a person and an app can do, stopped at any moment, ends
+/// with the scene as the desktop has it (`check`), whatever the settings.
+#[test]
+fn hostile_orders_end_as_the_desktop_has_it() {
+    let settings = [
+        "",
+        "interrupt = \"continue\"",
+        "interrupt = \"finish\"",
+        "reduce_motion = true",
+        "speed = 0",
+    ];
+    for seed in 0..200_u64 {
+        let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+        let mut next = |n: u64| {
+            random ^= random << 13;
+            random ^= random >> 7;
+            random ^= random << 17;
+            random % n
+        };
+        let mut f = fixture(settings[(seed % 5) as usize]);
+        for _ in 0..60 {
+            let ids: Vec<SurfaceId> = (0..f.desktop.workspaces().len())
+                .flat_map(|i| f.desktop.stack_on(i).map(Surface::id))
+                .collect();
+            let some = (!ids.is_empty()).then(|| ids[next(ids.len() as u64) as usize]);
+            let index = next(f.desktop.workspaces().len() as u64) as usize;
+            let command = match (next(14), some) {
+                (0 | 1, _) => {
+                    f.open();
+                    None
+                }
+                (2, Some(w)) => {
+                    f.close(w);
+                    None
+                }
+                (3, Some(w)) => {
+                    f.stage.hold(w, next(2) == 0);
+                    f.stage.drag(w, Rect::new(10.0, 20.0, 300.0, 200.0));
+                    None
+                }
+                (4 | 5, Some(w)) => {
+                    let at = f.placed(w);
+                    f.stage.let_go(w, at, Vec2::new(-900.0, 400.0));
+                    None
+                }
+                (6, _) => {
+                    f.stage.nudge(Vec2::new(1.0, 0.0));
+                    None
+                }
+                (7, _) => {
+                    let config = settings[next(5) as usize];
+                    f.stage.set_motion(&MotionConfig::parse(config).unwrap());
+                    None
+                }
+                (8, _) => Some(Command::AddWorkspace),
+                (9, _) => Some(Command::RemoveWorkspace),
+                (10 | 11, _) => Some(Command::ShowWorkspace(index)),
+                (12, Some(w)) => Some(Command::Fill(w)),
+                (_, Some(w)) => Some(Command::ToWorkspace { surface: w, index }),
+                _ => None,
+            };
+            if let Some(command) = command {
+                // The desktop may refuse; then nothing has changed.
+                let _ = f.desktop.command(Actor::User, command);
+                f.stage.follow(&Desk::of(&f.desktop, W));
+            }
+            for _ in 0..next(6) {
+                f.now += STEP;
+                f.stage.tick(f.now);
+            }
+        }
+        for i in 0..f.desktop.workspaces().len() {
+            let on: Vec<_> = f.desktop.stack_on(i).map(|s| (s.id(), s.rect())).collect();
+            for (w, at) in on {
+                f.stage.let_go(w, at, Vec2::ZERO);
+            }
+        }
+        for _ in 0..200 {
+            f.now += STEP;
+            f.stage.tick(f.now);
+        }
+        assert!(!f.stage.tree.is_animating(), "seed {seed}");
+        f.check();
+    }
+}

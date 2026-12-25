@@ -1,0 +1,537 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! What the desktop does, as changes to the scene: the rules of
+//! `specs/desk.md`, "How motion behaves". Nothing here reads the scene, a
+//! clock or the interface; the same calls always give the same changes.
+//!
+//! A [`Book`] remembers what it has told the scene: the node of each window
+//! and workspace, and what is to happen when a motion ends. Places are the
+//! desktop's; where something is seen is the scene's to know.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::time::Duration;
+
+use livspeil_desk::{Desktop, Rect, Surface, SurfaceId, WorkspaceId};
+use livspeil_ui_compositor::{
+    Change, Content, ContentId, Event, How, NodeFlags, NodeId, Prop, PropKind, Tag, Tree, Velocity,
+};
+use livspeil_ui_layout::Vec2;
+use livspeil_ui_theme::{ChangeKind, Interrupt, MotionConfig, MotionSpec, PropertyKind};
+
+use super::strip::Strip;
+
+/// How small a window is when it starts to open or ends closing.
+const SHRUNK: f32 = 0.92;
+/// How far a window sent to another workspace slides toward it.
+const SENT: f32 = 48.0;
+/// The opacity of a tile while the pointer holds it.
+const HELD_TILE: f32 = 0.9;
+
+/// What the desktop shows: its workspaces in order, with their windows.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Desk {
+    pub(crate) spaces: Vec<Space>,
+    /// Which of them is shown.
+    pub(crate) shown: usize,
+    /// How wide a workspace is.
+    pub(crate) width: f32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Space {
+    pub(crate) id: WorkspaceId,
+    pub(crate) windows: Vec<(SurfaceId, Rect)>,
+}
+
+impl Desk {
+    pub(crate) fn of(desktop: &Desktop, width: f32) -> Self {
+        let windows = |i| {
+            let stack = desktop.stack_on(i);
+            stack.map(|s: &Surface| (s.id(), s.rect())).collect()
+        };
+        let spaces = desktop.workspaces().iter().enumerate();
+        Desk {
+            spaces: spaces
+                .map(|(i, w)| Space {
+                    id: w.id(),
+                    windows: windows(i),
+                })
+                .collect(),
+            shown: desktop.shown_workspace(),
+            width,
+        }
+    }
+}
+
+/// What moves, as the person's settings have it. A change that cannot move
+/// (Reduce Motion, motion off) must not go where it would only pass through:
+/// a closing window would jump to its small size and fade there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Moves {
+    pub(super) open: bool,
+    pub(super) close: bool,
+    pub(super) send: bool,
+    pub(super) spaces: bool,
+    /// A switch lands the one still running first (D106).
+    pub(super) lands: bool,
+}
+
+impl Default for Moves {
+    fn default() -> Self {
+        Self::of(&MotionConfig::default())
+    }
+}
+
+impl Moves {
+    pub(crate) fn of(config: &MotionConfig) -> Self {
+        let moves =
+            |kind| config.resolve_change(kind, PropertyKind::Movement) != MotionSpec::Instant;
+        Moves {
+            open: moves(ChangeKind::Open),
+            close: moves(ChangeKind::Close),
+            send: moves(ChangeKind::Send),
+            spaces: moves(ChangeKind::Workspace),
+            lands: config.resolve_interrupt(ChangeKind::Workspace) == Interrupt::Finish,
+        }
+    }
+}
+
+/// A window's node and where the desktop has the window.
+#[derive(Clone, Copy, Debug)]
+struct Placed {
+    node: NodeId,
+    space: WorkspaceId,
+    rect: Rect,
+    /// The pointer has it: the desktop's place waits until it is let go.
+    held: bool,
+    /// On its way out of the workspace it was sent from.
+    away: Option<Away>,
+}
+
+/// A window sent to another workspace is seen where it was until it is gone
+/// from there; then it waits in its new place.
+#[derive(Clone, Copy, Debug)]
+struct Away {
+    from: WorkspaceId,
+    /// Of the motion whose end is its arrival.
+    tag: Tag,
+}
+
+/// What the scene has been told (see the module docs).
+#[derive(Debug, Default)]
+pub(crate) struct Book {
+    windows: BTreeMap<SurfaceId, Placed>,
+    strip: Strip,
+    names: Names,
+}
+
+/// The ids and tags given out. Neither is used twice.
+#[derive(Debug, Default)]
+pub(super) struct Names {
+    node: u64,
+    tag: u64,
+}
+
+impl Names {
+    pub(super) fn node(&mut self) -> NodeId {
+        self.node += 1;
+        NodeId(self.node)
+    }
+
+    pub(super) fn tag(&mut self) -> Tag {
+        self.tag += 1;
+        Tag(self.tag)
+    }
+}
+
+pub(super) fn now(node: NodeId, prop: Prop) -> Change {
+    Change::Set {
+        node,
+        prop,
+        how: How::Now,
+    }
+}
+
+pub(super) fn animate(node: NodeId, prop: Prop, kind: ChangeKind) -> Change {
+    tagged(node, prop, kind, Tag::default())
+}
+
+pub(super) fn tagged(node: NodeId, prop: Prop, kind: ChangeKind, tag: Tag) -> Change {
+    Change::Set {
+        node,
+        prop,
+        how: How::Animate {
+            kind,
+            velocity: None,
+            delay: Duration::ZERO,
+            tag,
+        },
+    }
+}
+
+fn frame(r: Rect) -> Prop {
+    Prop::Frame(livspeil_ui_layout::Rect::new(r.x, r.y, r.width, r.height))
+}
+
+fn flags(node: NodeId, flags: NodeFlags) -> Change {
+    Change::Flags { node, flags }
+}
+
+/// Whether going from one place to the other is a move or a resize.
+fn change_of_place(from: Rect, to: Rect) -> ChangeKind {
+    if from.width == to.width && from.height == to.height {
+        ChangeKind::Move
+    } else {
+        ChangeKind::Resize
+    }
+}
+
+/// Where the scene has window `node` now, in its workspace.
+pub(super) fn seen(tree: &Tree, node: NodeId) -> Option<Rect> {
+    let (Some(Prop::Frame(r)), Some(Prop::Translate(by))) = (
+        tree.shown(node, PropKind::Frame),
+        tree.shown(node, PropKind::Translate),
+    ) else {
+        return None;
+    };
+    Some(Rect::new(r.x + by.x, r.y + by.y, r.width, r.height))
+}
+
+/// The switch that a change of the desktop brings with it, if any.
+#[derive(Clone, Copy)]
+struct Turn {
+    shown: WorkspaceId,
+    /// Another workspace was shown before.
+    switched: bool,
+    /// It was shown before and is gone now; its windows moved to the one
+    /// that is shown, this far from where they are seen.
+    carried: Option<(WorkspaceId, f32)>,
+}
+
+impl Book {
+    /// The node of window `id`.
+    pub(super) fn node(&self, id: SurfaceId) -> Option<NodeId> {
+        self.windows.get(&id).map(|p| p.node)
+    }
+
+    /// Whether the pointer has window `id`.
+    #[cfg(test)]
+    pub(super) fn is_held(&self, id: SurfaceId) -> bool {
+        self.windows.get(&id).is_some_and(|p| p.held)
+    }
+
+    /// The changes that bring the scene from what it was last told to `desk`.
+    pub(super) fn follow(&mut self, desk: &Desk, moves: Moves) -> Vec<Change> {
+        let mut out = Vec::new();
+        let Some(shown) = desk.spaces.get(desk.shown).map(|s| s.id) else {
+            return out;
+        };
+        let order: Vec<WorkspaceId> = desk.spaces.iter().map(|s| s.id).collect();
+        let before = self.strip.shown();
+        let shift = self.strip.follow(
+            &order,
+            desk.shown,
+            desk.width,
+            moves,
+            &mut self.names,
+            &mut out,
+        );
+        let turn = Turn {
+            shown,
+            switched: before.is_some_and(|b| b != shown),
+            carried: before
+                .filter(|b| !order.contains(b))
+                .map(|b| (b, if moves.spaces { shift } else { 0.0 })),
+        };
+        let mut there = BTreeSet::new();
+        for space in &desk.spaces {
+            for &(id, rect) in &space.windows {
+                there.insert(id);
+                self.window(id, rect, space.id, turn, &order, moves, &mut out);
+            }
+        }
+        let closed: Vec<SurfaceId> = self
+            .windows
+            .keys()
+            .copied()
+            .filter(|id| !there.contains(id))
+            .collect();
+        for id in closed {
+            if let Some(p) = self.windows.remove(&id) {
+                close(p, turn, moves, &mut out);
+            }
+        }
+        // Last: nothing that stays is in a group that goes.
+        self.leave_groups(&order, &mut out);
+        self.strip.remove_gone(&order, &mut out);
+        out
+    }
+
+    /// Window `id` is on `space` at `rect`.
+    #[allow(clippy::too_many_arguments)] // one fact each, used together once
+    fn window(
+        &mut self,
+        id: SurfaceId,
+        rect: Rect,
+        space: WorkspaceId,
+        turn: Turn,
+        order: &[WorkspaceId],
+        moves: Moves,
+        out: &mut Vec<Change>,
+    ) {
+        let Some(group) = self.strip.group(space) else {
+            return;
+        };
+        let here = space == turn.shown && !turn.switched;
+        let Some(p) = self.windows.get_mut(&id) else {
+            let node = self.names.node();
+            out.push(Change::Create {
+                node,
+                parent: group,
+                content: Content::Surface(ContentId(node.0)),
+            });
+            out.push(now(node, frame(rect)));
+            if here {
+                open(node, moves, out);
+            }
+            let placed = Placed {
+                node,
+                space,
+                rect,
+                held: false,
+                away: None,
+            };
+            self.windows.insert(id, placed);
+            return;
+        };
+        let was = std::mem::replace(
+            p,
+            Placed {
+                space,
+                rect,
+                held: p.held && p.space == space,
+                ..*p
+            },
+        );
+        let node = p.node;
+        let reparent = Change::Reparent {
+            node,
+            parent: group,
+        };
+        match was.away {
+            // Sent back before it was gone: it turns round.
+            Some(away) if away.from == space && here => {
+                p.away = None;
+                out.extend([
+                    flags(node, NodeFlags::NONE),
+                    animate(node, Prop::Translate(Vec2::ZERO), ChangeKind::Send),
+                    animate(node, Prop::Opacity(1.0), ChangeKind::Send),
+                    animate(node, frame(rect), change_of_place(was.rect, rect)),
+                ]);
+            }
+            // The workspace it goes to is shown: it is there.
+            Some(_) if space == turn.shown => {
+                p.away = None;
+                land(node, group, rect, out);
+                if here {
+                    open(node, moves, out);
+                }
+            }
+            // It goes on, to wherever it now belongs.
+            Some(_) => {}
+            None if was.space == space => {
+                if was.rect != rect && !was.held {
+                    out.push(if here {
+                        animate(node, frame(rect), change_of_place(was.rect, rect))
+                    } else {
+                        now(node, frame(rect))
+                    });
+                }
+            }
+            // Sent away: it goes toward its workspace and fades.
+            None if was.space == turn.shown && !turn.switched => {
+                let tag = self.names.tag();
+                p.away = Some(Away {
+                    from: was.space,
+                    tag,
+                });
+                if moves.send {
+                    let at = |w| order.iter().position(|o| *o == w);
+                    let side = if at(space) < at(was.space) { -1.0 } else { 1.0 };
+                    let by = Prop::Translate(Vec2::new(side * SENT, 0.0));
+                    out.push(animate(node, by, ChangeKind::Send));
+                }
+                out.push(tagged(node, Prop::Opacity(0.0), ChangeKind::Send, tag));
+                out.push(flags(node, NodeFlags::INERT));
+            }
+            None => match turn.carried {
+                // Its workspace was removed: it stays where it is seen while
+                // the other one slides in under it.
+                Some((from, shift)) if from == was.space && space == turn.shown => {
+                    let by = Prop::Translate(Vec2::new(shift, 0.0));
+                    out.extend([
+                        reparent,
+                        now(node, by),
+                        animate(node, Prop::Translate(Vec2::ZERO), ChangeKind::Workspace),
+                    ]);
+                    if was.held {
+                        // The pointer loses it: it goes to its place.
+                        out.push(animate(node, Prop::Opacity(1.0), ChangeKind::Fade));
+                    }
+                    if was.held || was.rect != rect {
+                        out.push(animate(node, frame(rect), change_of_place(was.rect, rect)));
+                    }
+                }
+                _ => {
+                    land(node, group, rect, out);
+                    if here {
+                        open(node, moves, out);
+                    }
+                }
+            },
+        }
+    }
+
+    /// Windows still on their way out of a workspace that is gone arrive.
+    fn leave_groups(&mut self, order: &[WorkspaceId], out: &mut Vec<Change>) {
+        self.arrive(|away| !order.contains(&away.from), out);
+    }
+
+    fn arrive(&mut self, which: impl Fn(Away) -> bool, out: &mut Vec<Change>) {
+        for p in self.windows.values_mut() {
+            if p.away.is_some_and(&which)
+                && let Some(group) = self.strip.group(p.space)
+            {
+                p.away = None;
+                land(p.node, group, p.rect, out);
+            }
+        }
+    }
+
+    /// The pointer takes window `id`, which is seen at `seen`.
+    pub(super) fn hold(&mut self, id: SurfaceId, seen: Rect, dim: bool) -> Vec<Change> {
+        let Some(p) = self.windows.get_mut(&id).filter(|p| p.away.is_none()) else {
+            return Vec::new();
+        };
+        p.held = true;
+        let mut out = vec![
+            now(p.node, frame(seen)),
+            now(p.node, Prop::Translate(Vec2::ZERO)),
+        ];
+        if dim {
+            out.push(animate(p.node, Prop::Opacity(HELD_TILE), ChangeKind::Fade));
+        }
+        out
+    }
+
+    /// The pointer has window `id` at `rect`: the window it took, or a tile
+    /// that makes room for it.
+    pub(super) fn drag(&mut self, id: SurfaceId, rect: Rect) -> Vec<Change> {
+        let Some(p) = self.windows.get_mut(&id).filter(|p| p.away.is_none()) else {
+            return Vec::new();
+        };
+        p.held = true;
+        vec![now(p.node, frame(rect))]
+    }
+
+    /// The pointer lets window `id` go; the desktop has it at `rect`.
+    pub(super) fn let_go(&mut self, id: SurfaceId, rect: Rect, velocity: Velocity) -> Vec<Change> {
+        let Some(p) = self.windows.get_mut(&id).filter(|p| p.held) else {
+            return Vec::new();
+        };
+        let kind = change_of_place(p.rect, rect);
+        p.held = false;
+        p.rect = rect;
+        vec![
+            Change::Set {
+                node: p.node,
+                prop: frame(rect),
+                how: How::Grab {
+                    kind,
+                    velocity: Some(velocity),
+                    delay: Duration::ZERO,
+                    tag: Tag::default(),
+                },
+            },
+            animate(p.node, Prop::Opacity(1.0), ChangeKind::Fade),
+        ]
+    }
+
+    /// See [`Strip::nudge`].
+    pub(super) fn nudge(&mut self, toward: Vec2, moves: Moves) -> Vec<Change> {
+        let mut out = Vec::new();
+        self.strip.nudge(toward, moves, &mut self.names, &mut out);
+        out
+    }
+
+    /// What waited for the motions that `events` say have ended.
+    pub(super) fn settled(&mut self, events: &[Event]) -> Vec<Change> {
+        let mut out = Vec::new();
+        for event in events {
+            if let Event::Finished { tag, .. } = *event
+                && tag != Tag::default()
+            {
+                self.strip.settled(tag, &mut out);
+                self.arrive(|away| away.tag == tag, &mut out);
+            }
+        }
+        out
+    }
+
+    /// Everything that waits for the end of a motion happens now: the scene
+    /// did not move, or could not say what has ended.
+    pub(super) fn settle_all(&mut self) -> Vec<Change> {
+        let mut out = Vec::new();
+        self.strip.settle(&mut out);
+        self.arrive(|_| true, &mut out);
+        out
+    }
+}
+
+/// A window appears: it grows in and fades in.
+fn open(node: NodeId, moves: Moves, out: &mut Vec<Change>) {
+    if moves.open {
+        out.push(now(node, Prop::Scale(Vec2::new(SHRUNK, SHRUNK))));
+        out.push(animate(
+            node,
+            Prop::Scale(Vec2::new(1.0, 1.0)),
+            ChangeKind::Open,
+        ));
+    }
+    out.push(now(node, Prop::Opacity(0.0)));
+    out.push(animate(node, Prop::Opacity(1.0), ChangeKind::Open));
+}
+
+/// Window `p` has closed: it shrinks and fades from how it is seen, and takes
+/// no input from now on. One that is not on show just goes.
+fn close(p: Placed, turn: Turn, moves: Moves, out: &mut Vec<Change>) {
+    let node = p.node;
+    if p.away.is_none() {
+        if p.space != turn.shown || turn.switched {
+            out.push(Change::Remove { node });
+            return;
+        }
+        if moves.close {
+            let small = Prop::Scale(Vec2::new(SHRUNK, SHRUNK));
+            out.push(animate(node, small, ChangeKind::Close));
+        }
+        out.push(animate(node, Prop::Opacity(0.0), ChangeKind::Close));
+    }
+    out.push(Change::Retire { node });
+}
+
+/// The window is in `group` at `rect`, at rest.
+fn land(node: NodeId, group: NodeId, rect: Rect, out: &mut Vec<Change>) {
+    out.extend([
+        Change::Reparent {
+            node,
+            parent: group,
+        },
+        flags(node, NodeFlags::NONE),
+        now(node, frame(rect)),
+        now(node, Prop::Translate(Vec2::ZERO)),
+        now(node, Prop::Scale(Vec2::new(1.0, 1.0))),
+        now(node, Prop::Opacity(1.0)),
+    ]);
+}

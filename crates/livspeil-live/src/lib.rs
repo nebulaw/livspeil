@@ -82,6 +82,10 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
+// The rules are ready and tested; windows (S5) and workspaces (S6) use them
+// next (board A58).
+#[cfg_attr(not(test), expect(dead_code, reason = "wired by S5 and S6"))]
+mod stage;
 mod state_file;
 #[cfg(target_os = "linux")]
 pub mod stop;
