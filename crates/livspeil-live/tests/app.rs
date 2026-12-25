@@ -2846,6 +2846,21 @@ fn j74_a_drag_that_loses_its_window_lets_every_window_go() {
     f.h.pointer_up(at.x + 80.0, at.y + 40.0);
     f.settle();
     assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
+
+    // A tile dragged over another goes: the other is marked no more.
+    let mut f = fx();
+    f.key("enter");
+    f.key("l");
+    let one = f.id("Window 1");
+    let (at, to) = (f.title_bar("Window 1"), f.title_bar("Window 2"));
+    f.h.pointer_down(at.x, at.y);
+    f.h.pointer_move(to.x, to.y + 60.0);
+    f.settle();
+    let mark = f.part("Window 2", &["drop"]);
+    assert_eq!(f.h.app.opacity_of(mark), Some(1.0));
+    f.command(Command::ForceClose(one));
+    f.settle();
+    assert_eq!(f.h.app.opacity_of(mark), Some(0.0));
 }
 
 /// A window that closes while it leaves goes on fading where it is seen

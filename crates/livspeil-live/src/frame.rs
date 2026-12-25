@@ -540,6 +540,10 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         // A window still fading in goes on fading.
         shared.drive(cx);
     }
+    if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
+        // Whatever became of the window.
+        shared.set_target(cx, None);
+    }
     let Some(from) = shared.stage.borrow().taken_at(id) else {
         return;
     };
@@ -570,7 +574,6 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         DragPhase::End if tiled => {
             // Dropped on another tile, it trades places; elsewhere it goes
             // back. Either way it carries the pointer's speed.
-            shared.set_target(cx, None);
             if let Some(other) = other {
                 let _ = command(live, cx, Command::Swap(id, other));
             }
@@ -590,7 +593,6 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
             shared.drive(cx);
         }
         DragPhase::Cancel => {
-            shared.set_target(cx, None);
             shared
                 .stage
                 .borrow_mut()
