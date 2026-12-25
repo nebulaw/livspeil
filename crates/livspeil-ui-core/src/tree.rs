@@ -657,7 +657,7 @@ fn hit(
     let Some(node) = tree.nodes.get(&id) else {
         return false;
     };
-    if node.opacity(layers) <= 0.001 {
+    if node.opacity(layers) <= 0.001 || layers.props(node.layer).inert {
         return false;
     }
     let transform = node.transform(layers);

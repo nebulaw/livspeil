@@ -652,3 +652,20 @@ fn releasing_an_owner_releases_what_it_owns() {
     app.own(a.id(), e.id());
     assert_eq!(count(&app), empty);
 }
+
+/// What is on its way out is painted as before, and the pointer goes through
+/// it (A58).
+#[test]
+fn an_inert_layer_is_painted_and_never_hit() {
+    let mut f = board(two_cards());
+    let world = f.layer("world");
+    let painted = f.painted();
+    assert!(world.set_inert(&mut f.h.app, true));
+    f.h.run_until_idle(20);
+    assert_eq!(f.painted(), painted);
+    // Neither the subtree nor the element itself: what is under it is.
+    assert_eq!(f.hit(20.0, 15.0).as_deref(), Some("viewport"));
+    assert_eq!(f.hit(100.0, 100.0).as_deref(), Some("viewport"));
+    assert!(world.set_inert(&mut f.h.app, false));
+    assert_eq!(f.hit(20.0, 15.0).as_deref(), Some("row-1-0"));
+}

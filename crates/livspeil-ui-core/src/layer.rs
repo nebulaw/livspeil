@@ -40,6 +40,8 @@ pub(crate) struct Props {
     pub(crate) transform: Transform2D,
     pub(crate) opacity: f32,
     pub(crate) frame: Option<Rect>,
+    /// The subtree is seen and takes no pointer input.
+    pub(crate) inert: bool,
 }
 
 impl Default for Props {
@@ -48,6 +50,7 @@ impl Default for Props {
             transform: Transform2D::IDENTITY,
             opacity: 1.0,
             frame: None,
+            inert: false,
         }
     }
 }
@@ -118,6 +121,13 @@ impl Layer {
     /// gone.
     pub fn set_opacity(self, app: &mut App, opacity: f32) -> bool {
         app.change_layer(self, |p| p.opacity = opacity)
+    }
+
+    /// Let the pointer go through the element's subtree: it is painted as
+    /// before and never hit, so what lies under it is. For what is on its way
+    /// out. Returns `false` if the layer is gone.
+    pub fn set_inert(self, app: &mut App, inert: bool) -> bool {
+        app.change_layer(self, |p| p.inert = inert)
     }
 
     /// Replace the layout box of the element with `frame`, relative to its

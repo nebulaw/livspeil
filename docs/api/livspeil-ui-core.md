@@ -1224,6 +1224,8 @@ impl Layer {
     pub fn set_transform(self, app: &mut App, transform: Transform2D) -> bool;
     /// Set an opacity, multiplied with the element's own.
     pub fn set_opacity(self, app: &mut App, opacity: f32) -> bool;
+    /// Let the pointer go through the element's subtree: it is painted as before and never hit, so what lies under it is.
+    pub fn set_inert(self, app: &mut App, inert: bool) -> bool;
     /// Replace the layout box of the element with `frame`, relative to its parent and snapped to device pixels as layout does (see [`App::set_scale_factor`]; `None`: back to its own style).
     pub fn set_frame(self, app: &mut App, frame: Option<Rect>) -> bool;
     /// The transform, if the layer exists.
