@@ -79,7 +79,8 @@ zero-copy GPU buffers (DMA-BUF) and drawing to the screen in a session
 need `unsafe`, kept to one small crate (D88).
 
 - `livspeil-desk` depends on no UI, windowing or GPU crate, like the
-  kernel crates. The Floor will depend on it.
+  kernel crates. Live depends on it; the Floor does not: it knows windows only
+  by Live's messages.
 - The Shell and frames start inside `livspeil-live` and move to a crate of
   their own when the Floor needs them.
 

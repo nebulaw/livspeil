@@ -158,9 +158,10 @@ then fit that Stage into what is left.
 
 - `mount` builds Shell, Desktop and System; `env.root` becomes part of
   System (the overlay layer for Livspeil's own menus).
-- `DesktopView` splits into `DesktopView` (slots and the Stage frame) and
-  `StageView` (the layers); the workspace strip becomes content of the
-  top slot or of the Above layer (to decide).
+- `DesktopView` draws the slots and the Stage with its layers (built as one
+  view, `stage_element`; a view of the Stage's own was not needed); the
+  workspace strip becomes content of the top slot or of the Above layer (to
+  decide).
 - `ModeView` (A27) becomes "a mode claims slots"; the panel size problem
   (the owner, December 11: Debug takes too much) is solved by the canvas
   (section 3a; A27's fixed `stage()` is gone).

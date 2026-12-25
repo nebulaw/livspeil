@@ -1495,15 +1495,11 @@ As built at `d2d7d98`:
    surface, content kind, seat/debug policy and a read-only
    `Pictures::scanout_eligible` result to `Presenter`. Only its scanout
    decision lets `Pictures::scanout` take the window's newest buffer and
-   return its frame to the Floor at once, before the flip; the Floor answers
-   the callbacks then. A frame without a new buffer, or a failed transfer,
-   falls back to composition.
+   return its frame to the Floor at once, before the flip. A buffer shown again
+   stays on the screen; one the screen cannot take is composed.
 5. **Composition** (`draw_damage`): the frame goes back once Live's GPU
-   work is done; a window drawn with no frame waiting gets
-   `ToFloor::Repainted` (`pictures/source.rs:382`), which answers the
-   callbacks committed without content (`frames.rs:12`).
-   (Slice 2 replaced the answers of steps 4 and 5 with the refresh,
-   section 6.3, as built.)
+   work is done. In both routes the callbacks are answered by the refresh that
+   shows the window (`ToFloor::Refreshed`; section 6.3, as built).
 6. **The Floor flips.** `Shown` ends the exact frame's flight; `Free` lets the replaced client
    buffer go back to its app (`pictures/mod.rs:694`) without releasing the
    presenter's in-flight state. A current-screen `Refused` is the other
