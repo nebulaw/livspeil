@@ -48,6 +48,17 @@ struct DragState {
     active: bool,
 }
 
+struct Dragging {
+    bounds: Rect,
+    handler: crate::element::DragHandler,
+}
+
+impl fmt::Debug for Dragging {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "Dragging({:?})", self.bounds)
+    }
+}
+
 #[derive(Debug, Default)]
 struct InputState {
     pointer: Option<Point>,
@@ -55,6 +66,9 @@ struct InputState {
     pressed: Vec<ElementId>,
     capture: Option<Vec<ElementId>>,
     drag: Option<DragState>,
+    /// Who hears of the active drag, kept with it: the drag ends for them
+    /// even when their element is gone or no longer takes drags.
+    dragging: Option<Dragging>,
     /// A drag was cancelled: the release that follows clicks nothing.
     cancelled: bool,
     tracker: VelocityTracker,
@@ -806,6 +820,7 @@ impl App {
             focus_visible: self.focus_visible,
         });
         self.paint_dirty = false;
+        self.end_lost_drag();
         Frame {
             scene,
             needs_next_frame: self.needs_frame(),
@@ -994,7 +1009,9 @@ impl App {
         }
         self.input.hovered.retain(|e| *e != id);
         self.input.pressed.retain(|e| *e != id);
-        if self.input.drag.is_some_and(|d| d.target == id) {
+        // An active one ends once the frame has its elements
+        // (`end_lost_drag`).
+        if self.input.drag.is_some_and(|d| d.target == id && !d.active) {
             self.input.drag = None;
         }
         self.driver.active.retain(|e| *e != id);
@@ -1548,6 +1565,10 @@ impl App {
                     })
                     .copied();
                 self.set_focus(focusable, false);
+                // Another button: the gesture is given up.
+                if self.input.drag.is_some_and(|d| d.active) {
+                    self.cancel_drag();
+                }
                 self.input.cancelled = false;
                 self.press(&path, pos);
                 self.input.tracker.reset();
@@ -1672,8 +1693,23 @@ impl App {
         None
     }
 
-    /// Escape during an active drag: the drag gets [`DragPhase::Cancel`]
-    /// and ends; the key goes no further.
+    /// An active drag whose element this frame removed, or left without a
+    /// drag handler, is cancelled.
+    fn end_lost_drag(&mut self) {
+        let lost = self.input.drag.is_some_and(|d| {
+            d.active
+                && self
+                    .node_handlers(d.target)
+                    .is_none_or(|(_, h)| h.drag.is_none())
+        });
+        if lost {
+            self.cancel_drag();
+            self.flush_effects();
+        }
+    }
+
+    /// The active drag gets [`DragPhase::Cancel`] and ends (Escape, whose
+    /// key goes no further, another button, or its element is lost).
     fn cancel_drag(&mut self) {
         let Some(d) = self.input.drag.take() else {
             return;
@@ -1684,12 +1720,18 @@ impl App {
     }
 
     fn fire_drag(&mut self, d: DragState, phase: DragPhase, pos: Point, delta: Vec2) {
-        let Some((bounds, h)) = self.node_handlers(d.target) else {
+        let known = self.input.dragging.take();
+        let now = self.node_handlers(d.target).and_then(|(bounds, h)| {
+            let handler = h.drag.clone()?;
+            Some(Dragging { bounds, handler })
+        });
+        let Some(Dragging { bounds, handler }) = now.or(known) else {
             return;
         };
-        let Some(handler) = h.drag.clone() else {
-            return;
-        };
+        if matches!(phase, DragPhase::Start | DragPhase::Move) {
+            let handler = handler.clone();
+            self.input.dragging = Some(Dragging { bounds, handler });
+        }
         let event = DragEvent {
             phase,
             start: d.start,

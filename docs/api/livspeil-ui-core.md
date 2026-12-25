@@ -982,7 +982,7 @@ pub enum DragPhase {
     Move,
     /// Released; `velocity` is the release velocity.
     End,
-    /// Escape was pressed during the drag: put things back as they were before it started.
+    /// Escape or another button was pressed during the drag, or its element is gone or takes no drags any more: put things back as they were before it started.
     Cancel,
 }
 

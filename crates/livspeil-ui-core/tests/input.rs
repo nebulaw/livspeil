@@ -615,3 +615,51 @@ fn with_nothing_focused_keys_go_home() {
     h.key("super-shift-d");
     assert_eq!(*log.borrow(), ["home", "text x", "field"]);
 }
+
+/// Whoever hears of a drag's start hears of its end, whatever becomes of the
+/// element (A58): it is removed, it stops taking drags, or another button is
+/// pressed.
+#[test]
+fn a_drag_that_started_always_ends_once() {
+    #[derive(Clone, Copy, PartialEq, Debug)]
+    enum Loss {
+        Removed,
+        Deaf,
+        Button,
+    }
+    for loss in [Loss::Removed, Loss::Deaf, Loss::Button] {
+        let log: Rc<RefCell<Vec<DragPhase>>> = Rc::default();
+        let lost = Rc::new(std::cell::Cell::new(false));
+        let (l, gone) = (log.clone(), lost.clone());
+        let build = move || {
+            let l = l.clone();
+            let handle = div().key("handle").name("handle").size(50.0, 50.0);
+            let root = div().w_full().h_full();
+            match (gone.get(), loss) {
+                (true, Loss::Removed) => root,
+                (true, Loss::Deaf) => root.child(handle),
+                _ => root.child(handle.on_drag(move |ev, _| l.borrow_mut().push(ev.phase))),
+            }
+        };
+        let mut app = App::new();
+        let view = app.new_view(Fn0(Box::new(build)));
+        app.set_root(view);
+        let mut h = TestHost::new(app, Size::new(400.0, 400.0));
+        h.run_until_idle(20);
+        h.pointer_down(10.0, 10.0);
+        h.pointer_move(30.0, 10.0);
+        assert_eq!(*log.borrow(), [DragPhase::Start]);
+        if loss == Loss::Button {
+            h.pointer_down(30.0, 10.0);
+        } else {
+            lost.set(true);
+            h.app.notify(view.id());
+            h.run_until_idle(20);
+        }
+        let want = [DragPhase::Start, DragPhase::Cancel];
+        assert_eq!(*log.borrow(), want, "{loss:?}");
+        h.pointer_up(30.0, 10.0);
+        h.run_until_idle(20);
+        assert_eq!(*log.borrow(), want, "{loss:?}, released");
+    }
+}
