@@ -2701,5 +2701,6 @@ mod fullscreen;
 mod gpu_tree;
 mod memory;
 mod menus;
+mod motion;
 mod presentation;
 mod room;

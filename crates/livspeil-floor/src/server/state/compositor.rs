@@ -92,6 +92,9 @@ impl CompositorHandler for ServerState {
                     Some(BufferAssignment::NewBuffer(buffer)) => Some(buffer.clone()),
                     _ => None,
                 };
+                if buffer.is_some() {
+                    drawn_for::note_buffer(states);
+                }
                 let dmabuf = buffer.as_ref().and_then(|b| get_dmabuf(b).cloned().ok());
                 let mut points = states.cached_state.get::<DrmSyncobjCachedState>();
                 let pending = points.pending();

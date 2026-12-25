@@ -654,6 +654,8 @@ pub struct TestClient {
     pub fifo: Option<wp_fifo_v1::WpFifoV1>,
     /// Buffers made with [`TestClient::raw_buffer`] or [`TestClient::attach_dmabuf`] the server released, in order.
     pub released: Vec<wayland_client::backend::ObjectId>,
+    /// It draws no smaller than this, whatever size it is told, as apps with a smallest size do.
+    pub smallest: (u32, u32),
     /// The clipboard the server offers this client now, with its types.
     pub selection: Option<(wl_data_offer::WlDataOffer, Vec<String>)>,
     /// The primary selection the server offers this client now, with its types.
@@ -883,6 +885,8 @@ impl TestClient {
     pub fn redraw_popup(&mut self, qh: &QueueHandle<TestClient>, bgra: [u8; 4]) -> bool;
     /// Redraw at once on a configure when no frame is waiting for its callback, as GTK and Firefox do, instead of on the next callback.
     pub fn redraw_on_configure(&mut self, eager: bool);
+    /// The largest size the window can have, from its next commit on.
+    pub fn set_max_size(&self, size: (u32, u32));
     /// Create a submenu: an XDG popup whose parent is the last submenu (the fixture's popup for the first), placed at `offset` from its parent's geometry, drawn in shared memory in its depth's colour ([`super::submenu_colour`]) when its initial co...
     pub fn create_submenu(
         &mut self,
@@ -1166,6 +1170,8 @@ pub struct SurfaceFrame {
     pub root: SurfacePartId,
     /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
+    /// The size its client had acknowledged as it committed the root's content: what that was drawn for, which need not be the size it has (an app may have a smallest one).
+    pub answers: Option<(u32, u32)>,
 }
 impl SurfaceFrame {
     /// Validate invariants that must hold before Live sees a snapshot.

@@ -17,6 +17,7 @@
 //! ```
 
 mod changes;
+mod fit;
 mod show;
 mod strip;
 #[cfg(test)]
@@ -33,6 +34,7 @@ use livspeil_ui_theme::MotionConfig;
 
 pub(crate) use changes::Desk;
 use changes::{Book, Moves};
+pub(crate) use fit::ContentBox;
 pub(crate) use show::{SharedShow, drive};
 
 /// How a window is seen now, in its workspace.
@@ -44,6 +46,8 @@ struct Seen {
     opacity: f32,
     /// The pointer goes through it.
     inert: bool,
+    /// The desktop is taking it to another size.
+    resizing: bool,
 }
 
 /// The scene of the desktop and the rules that write it.
@@ -69,7 +73,12 @@ impl Stage {
 
     /// Bring the scene up to date with the desktop.
     pub(crate) fn follow(&mut self, desk: &Desk) {
-        let changes = self.book.follow(desk, self.moves);
+        let tree = &self.tree;
+        let shown_at = |node| match tree.shown(node, PropKind::Frame) {
+            Some(Prop::Frame(r)) => Some(Rect::new(r.x, r.y, r.width, r.height)),
+            _ => None,
+        };
+        let changes = self.book.follow(desk, self.moves, &shown_at);
         self.apply(changes);
     }
 
@@ -83,6 +92,13 @@ impl Stage {
         let changes = self.book.hold(id, seen, dim);
         self.apply(changes);
         Some(seen)
+    }
+
+    /// The pointer resizes window `id` to `rect`, or makes room for the one it
+    /// resizes.
+    pub(crate) fn size(&mut self, id: SurfaceId, rect: Rect) {
+        let changes = self.book.size(id, rect);
+        self.apply(changes);
     }
 
     /// The pointer has window `id` at `rect`.
@@ -143,9 +159,14 @@ impl Stage {
         self.book.is_leaving(id)
     }
 
+    /// Whether the pointer sets the size of window `id`.
+    fn is_sized(&self, id: SurfaceId) -> bool {
+        self.book.is_sized(id)
+    }
+
     /// Whether the pointer has window `id`.
     fn is_held(&self, id: SurfaceId) -> bool {
-        self.book.held().any(|held| held == id)
+        self.book.is_held(id)
     }
 
     fn held(&self) -> Vec<SurfaceId> {
@@ -160,16 +181,20 @@ impl Stage {
     /// How `node` is seen now; `None` once it is gone.
     fn seen(&self, node: NodeId) -> Option<Seen> {
         let frame = changes::seen(&self.tree, node)?;
-        let (Prop::Scale(scale), Prop::Opacity(opacity)) = (
+        let (Prop::Scale(scale), Prop::Opacity(opacity), Prop::Dim(dim), Prop::Frame(to)) = (
             self.tree.shown(node, PropKind::Scale)?,
             self.tree.shown(node, PropKind::Opacity)?,
+            self.tree.shown(node, PropKind::Dim)?,
+            self.tree.model(node, PropKind::Frame)?,
         ) else {
             return None;
         };
+        let far = |now: f32, then: f32| (now - then).abs() >= 1.0;
         Some(Seen {
             frame,
             scale,
-            opacity,
+            opacity: opacity * (1.0 - dim),
+            resizing: far(frame.width, to.width) || far(frame.height, to.height),
             inert: self.tree.flags(node)?.contains(NodeFlags::INERT),
         })
     }

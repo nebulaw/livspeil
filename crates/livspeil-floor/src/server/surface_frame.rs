@@ -80,6 +80,11 @@ pub struct SurfaceFrame {
     pub root: SurfacePartId,
     /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
+    /// The size its client had acknowledged as it committed the root's content:
+    /// what that was drawn for, which need not be the size it has (an app may
+    /// have a smallest one). `None` when the client chose the size, and for
+    /// X11, whose windows always have the size they are given.
+    pub answers: Option<(u32, u32)>,
 }
 
 /// Why a surface-frame snapshot is invalid.
@@ -229,6 +234,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(7),
             parts: vec![part(7, (0, 0))],
+            answers: None,
         };
         assert!(frame.validate().is_ok());
         assert!(frame.is_root_only());
@@ -240,6 +246,7 @@ mod tests {
             generation: 9,
             root: SurfacePartId(1),
             parts: vec![part(1, (0, 0)), part(3, (-12, 8)), part(2, (40, 20))],
+            answers: None,
         };
         assert!(frame.validate().is_ok());
         assert_eq!(
@@ -274,6 +281,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            answers: None,
         };
         assert!(frame.validate().is_ok());
     }
@@ -319,6 +327,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            answers: None,
         };
         assert!(frame.validate().is_ok());
         assert!(matches!(frame.parts[1].content, SurfaceContent::Buffer(_)));
@@ -333,6 +342,7 @@ mod tests {
                     generation: 0,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (0, 0))],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::ZeroGeneration,
             ),
@@ -341,6 +351,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(0),
                     parts: vec![part(0, (0, 0))],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::ZeroPartId,
             ),
@@ -349,6 +360,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::Empty,
             ),
@@ -357,6 +369,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (1, 0))],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::RootNotAtOrigin,
             ),
@@ -365,6 +378,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(9),
                     parts: vec![part(1, (0, 0))],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::MissingRoot,
             ),
@@ -373,6 +387,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (0, 0)), part(1, (2, 2))],
+                    answers: None,
                 },
                 InvalidSurfaceFrame::DuplicatePart,
             ),
@@ -395,6 +410,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            answers: None,
         };
         assert_eq!(
             frame.validate(),
@@ -410,6 +426,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            answers: None,
         };
         assert_eq!(
             frame.validate(),
@@ -429,6 +446,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            answers: None,
         };
         assert_eq!(
             frame.validate(),
@@ -457,6 +475,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            answers: None,
         };
         assert_eq!(
             frame.validate(),

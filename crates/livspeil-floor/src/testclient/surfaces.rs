@@ -46,6 +46,11 @@ impl TestClient {
         self.eager = eager;
     }
 
+    /// The largest size the window can have, from its next commit on.
+    pub fn set_max_size(&self, size: (u32, u32)) {
+        self.window.set_max_size(Some(size));
+    }
+
     /// Create a submenu: an XDG popup whose parent is the last submenu (the
     /// fixture's popup for the first), placed at `offset` from its parent's
     /// geometry, drawn in shared memory in its depth's colour

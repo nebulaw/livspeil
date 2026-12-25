@@ -5,8 +5,10 @@
 //! compared with `goldens/<name>.png` (plan sections J, J50, and K, K10).
 //! `UPDATE_GOLDEN=1` accepts new pictures; look at them.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::time::Duration;
 
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
@@ -14,12 +16,14 @@ use livspeil_live::app_icon::load;
 use livspeil_live::apps::{AppEntry, parse};
 use livspeil_live::launcher::Recents;
 use livspeil_live::{
-    Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
+    AppPicture, Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
-use livspeil_ui_render::{AtlasStore, Color, DisplayList, FrameOptions, encode, render_cpu_with};
+use livspeil_ui_render::{
+    AtlasStore, Color, DisplayList, FrameOptions, RgbaImage, encode, render_cpu_with,
+};
 use livspeil_ui_shot::{Tolerance, compare, read_png, shots_dir, write_png};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_theme::Theme;
@@ -85,7 +89,7 @@ impl Fx {
     }
 
     /// Draw a frame now: its scene and its picture.
-    fn shot(&mut self) -> (livspeil_ui_core::Scene, livspeil_ui_render::RgbaImage) {
+    fn shot(&mut self) -> (livspeil_ui_core::Scene, RgbaImage) {
         self.h.app.request_frame();
         self.h.step();
         let scene = self.h.scene().expect("a frame").clone();
@@ -96,26 +100,11 @@ impl Fx {
     /// Compare the window with `goldens/<name>.png`.
     fn golden(&mut self, name: &str) {
         let (_, image) = self.shot();
-        let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("goldens")
-            .join(format!("{name}.png"));
-        let actual = shots_dir().join(format!("live-{name}.actual.png"));
-        write_png(&actual, &image).unwrap();
-        if std::env::var_os("UPDATE_GOLDEN").is_some() {
-            write_png(&golden, &image).unwrap();
-            return;
-        }
-        let expected = read_png(&golden).unwrap_or_else(|e| panic!("{e}"));
-        let result = compare(&image, &expected, Tolerance::CPU);
-        assert!(
-            result.passed,
-            "{name} differs from its golden; see {}",
-            actual.display()
-        );
+        check(name, &image);
     }
 
     /// `scene` drawn on the CPU.
-    fn picture(&mut self, scene: &livspeil_ui_core::Scene) -> livspeil_ui_render::RgbaImage {
+    fn picture(&mut self, scene: &livspeil_ui_core::Scene) -> RgbaImage {
         let mut list = DisplayList::new();
         self.bridge.text.width_slack = 1.0;
         let atlas = self.bridge.paint_scene(scene, 1.0, &mut list).unwrap();
@@ -128,6 +117,26 @@ impl Fx {
         self.atlases.apply_all(&atlas).unwrap();
         render_cpu_with(&encode(&list, options).unwrap(), &self.atlases)
     }
+}
+
+/// Compare `image` with `goldens/<name>.png`.
+fn check(name: &str, image: &RgbaImage) {
+    let golden = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("goldens")
+        .join(format!("{name}.png"));
+    let actual = shots_dir().join(format!("live-{name}.actual.png"));
+    write_png(&actual, image).unwrap();
+    if std::env::var_os("UPDATE_GOLDEN").is_some() {
+        write_png(&golden, image).unwrap();
+        return;
+    }
+    let expected = read_png(&golden).unwrap_or_else(|e| panic!("{e}"));
+    let result = compare(image, &expected, Tolerance::CPU);
+    assert!(
+        result.passed,
+        "{name} differs from its golden; see {}",
+        actual.display()
+    );
 }
 
 /// A program with two windows; the second does not take the focus, so it
@@ -174,6 +183,140 @@ impl Client for Pictured {
                 .surface(livspeil_ui_core::SurfaceId(42)),
         )
     }
+}
+
+/// A program that draws as a terminal does: rows of text at one size, on a
+/// picture as large as it was told when it last drew.
+struct Terminal {
+    told: Rc<Cell<Size>>,
+    drawn: Rc<Cell<Size>>,
+}
+
+impl Client for Terminal {
+    fn start(&mut self, out: &mut Outbox) {
+        out.send(Request::OpenWindow {
+            title: "Terminal".into(),
+            app_id: "test.terminal".into(),
+            size: Size::new(240.0, 176.0),
+        });
+    }
+
+    fn event(&mut self, event: ClientEvent, _: &mut Outbox) {
+        if let ClientEvent::Configure(_, configure) = event {
+            self.told.set(configure.size);
+        }
+    }
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        let size = self.drawn.get();
+        let grey = |l| livspeil_ui_theme::Color::oklch(l, 0.0, 0.0, 1.0);
+        let picture = livspeil_ui_layout::Rect::new(0.0, 0.0, size.width, size.height);
+        let mut rows = div().key("picture").absolute(picture).bg(grey(0.28)).clip();
+        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+        for row in 0..(size.height / 20.0) as u8 {
+            let columns = (size.width / 9.0) as usize;
+            let words = "ls -la crates/livspeil-live/src/stage show.rs strip.rs changes.rs "
+                .repeat(1 + columns / 60);
+            let line = livspeil_ui_layout::Rect::new(
+                8.0,
+                4.0 + 20.0 * f32::from(row),
+                size.width - 16.0,
+                20.0,
+            );
+            rows = rows.child(
+                div().key(format!("row-{row}")).absolute(line).clip().child(
+                    livspeil_ui_core::text(words)
+                        .font_size(13.0)
+                        .text_color(grey(0.9)),
+                ),
+            );
+        }
+        div().w_full().h_full().clip().child(rows)
+    }
+
+    fn picture(&self, _: SurfaceId) -> Option<AppPicture> {
+        let size = self.drawn.get();
+        Some(AppPicture {
+            size,
+            drawn_for: size,
+        })
+    }
+}
+
+/// `shots` in rows of `columns`, a line between them.
+fn sheet(shots: &[RgbaImage], columns: usize) -> RgbaImage {
+    let (w, h) = (shots[0].width as usize + 2, shots[0].height as usize + 2);
+    let (width, height) = (w * columns, h * shots.len().div_ceil(columns));
+    let mut data = [120, 120, 120, 255].repeat(width * height);
+    for (n, shot) in shots.iter().enumerate() {
+        let (left, top) = ((n % columns) * w, (n / columns) * h);
+        for (y, row) in shot.data.chunks(shot.width as usize * 4).enumerate() {
+            let at = ((top + y) * width + left) * 4;
+            data[at..at + row.len()].copy_from_slice(row);
+        }
+    }
+    RgbaImage {
+        width: u32::try_from(width).unwrap(),
+        height: u32::try_from(height).unwrap(),
+        data,
+    }
+}
+
+/// A window goes to fill the workspace and is sent back half way, and its app
+/// draws for each size two frames after it is told (A104, A105; the owner's
+/// report on Eden 0.1.13): in every frame the picture fills the window below
+/// the title bar, and the title bar keeps its height. Six moments, by rows.
+#[test]
+fn j77_an_apps_picture_moves_with_its_window() {
+    let (told, drawn) = (Rc::new(Cell::default()), Rc::new(Cell::default()));
+    let app = Terminal {
+        told: told.clone(),
+        drawn: drawn.clone(),
+    };
+    let mut f = fx(560.0, 380.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(app)).unwrap();
+    });
+    let live = f.m.live;
+    let answer = |f: &mut Fx| {
+        drawn.set(told.get());
+        live.update(&mut f.h.app, |l, cx| {
+            let ids: Vec<SurfaceId> = l.desktop().stack().map(|s| s.id()).collect();
+            ids.into_iter().for_each(|id| l.redraw(id));
+            cx.notify();
+        });
+    };
+    answer(&mut f);
+    f.h.run_until_idle(1000);
+    let id = f.id("Terminal");
+    let mut shots = vec![f.shot().1];
+    let begin = |f: &mut Fx, command| {
+        live.update(&mut f.h.app, |l, cx| {
+            l.command(command).unwrap();
+            cx.notify();
+        });
+    };
+    begin(&mut f, Command::Fill(id));
+    for n in 1..=8 {
+        if n == 3 {
+            answer(&mut f);
+        }
+        let (_, image) = f.shot();
+        if [2, 4, 8].contains(&n) {
+            shots.push(image);
+        }
+    }
+    begin(&mut f, Command::Restore(id));
+    for n in 1..=9 {
+        if n == 3 {
+            answer(&mut f);
+        }
+        let (_, image) = f.shot();
+        if [4, 9].contains(&n) {
+            shots.push(image);
+        }
+    }
+    let image = sheet(&shots, 2);
+    check("picture-in-motion", &image);
 }
 
 /// A program with one window whose content is opaque and light, as an
@@ -495,7 +638,7 @@ fn t47_cursor_plane_picture() {
         livspeil_live::pointer::cursor_image(2.0, colors.surface[0], colors.text_primary, (64, 64))
             .expect("fits a 64-pixel plane");
     assert_eq!(hotspot, (6, 3));
-    let mut image = livspeil_ui_render::RgbaImage::new(64, 64);
+    let mut image = RgbaImage::new(64, 64);
     for (out, p) in image.data.chunks_mut(4).zip(pixels.chunks(4)) {
         let under = 128.0 * (1.0 - f32::from(p[3]) / 255.0);
         // B, G, R, A to R, G, B, A.

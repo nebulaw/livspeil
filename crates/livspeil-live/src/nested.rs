@@ -55,7 +55,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_theme::Theme;
 
-use crate::client::{Client, ClientEvent, Configure, Outbox};
+use crate::client::{AppPicture, Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer, Popup, PopupOver};
@@ -1003,15 +1003,9 @@ impl PointerState {
     /// modifiers. They go first: the client reads the pointer event that
     /// follows (a move, a click, a scroll) with them, even when one went
     /// down while Live's window was not focused.
-    fn at(&self, window: WindowId, x: f32, y: f32, global_x: f32, global_y: f32, held: Modifiers) {
+    fn at(&self, window: WindowId, (x, y): (f32, f32), held: Modifiers) {
         self.claimed.set(true);
         self.inside.set(Some(window));
-        if global_x.is_finite() && global_y.is_finite() {
-            self.floor.send(ToFloor::PointerPosition {
-                x: f64::from(global_x),
-                y: f64::from(global_y),
-            });
-        }
         self.floor.send(ToFloor::Modifiers(mods(held)));
         self.floor.send(ToFloor::PointerMotion {
             window,
@@ -1359,6 +1353,11 @@ impl Client for Wayland {
         content(window, size, &self.pointer, &self.floor)
     }
 
+    fn picture(&self, surface: SurfaceId) -> Option<AppPicture> {
+        let window = self.surfaces.get(&surface)?;
+        self.store.borrow().app_picture(*window)
+    }
+
     fn overlay(&mut self, key: u64, _theme: &Theme) -> Element {
         // An overlay is a Floor window too: drawn and given the pointer
         // as a window's content is.
@@ -1459,21 +1458,23 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
 }
 
 /// The window's content: its picture, taking the pointer. The picture is
-/// shown at its own size (`size`, logical pixels) from the top left,
-/// never stretched: while the window is resized faster than the app
-/// draws, its last picture stays sharp and the rest of the content is
-/// empty, or the picture is cut off at the frame.
+/// at its own size (`size`, logical pixels) from the top left: while the
+/// window is resized by hand faster than the app draws, its last picture stays
+/// sharp and the rest of the content is empty, or the picture is cut off at the
+/// frame. While the desktop itself moves the window from one size to another,
+/// the stage scales all of this to the window (D116).
 fn content(
     window: WindowId,
     size: Option<(u32, u32)>,
     pointer: &Rc<PointerState>,
     floor: &FloorSender,
 ) -> Element {
-    /// Where `ev` is in the content.
-    fn positions(ev: &PointerEvent, cx: &EventCx<'_>) -> ((f32, f32), (f32, f32)) {
+    /// Where `ev` is in the content, as the app drew it. Where it is on the
+    /// desktop the root says ([`Client::pointer_position`]).
+    fn position(ev: &PointerEvent, cx: &EventCx<'_>) -> (f32, f32) {
         let p = cx.layout_position(ev.position);
         let b = cx.bounds();
-        ((p.x - b.x, p.y - b.y), (p.x, p.y))
+        (p.x - b.x, p.y - b.y)
     }
     let (moved, pressed, released, scrolled) = (
         pointer.clone(),
@@ -1498,13 +1499,11 @@ fn content(
         .clip()
         .child(picture)
         .on_pointer_move(move |ev, cx| {
-            let ((x, y), (global_x, global_y)) = positions(ev, cx);
-            moved.at(window, x, y, global_x, global_y, ev.modifiers);
+            moved.at(window, position(ev, cx), ev.modifiers);
         })
         .on_pointer_down(move |ev, cx| {
-            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let pointer = &pressed;
-            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
+            pointer.at(window, position(ev, cx), ev.modifiers);
             if let PointerKind::Down(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -1512,9 +1511,8 @@ fn content(
             }
         })
         .on_pointer_up(move |ev, cx| {
-            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let pointer = &released;
-            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
+            pointer.at(window, position(ev, cx), ev.modifiers);
             if let PointerKind::Up(b) = ev.kind
                 && let Some(button) = button_code(b)
             {
@@ -1522,9 +1520,8 @@ fn content(
             }
         })
         .on_scroll(move |ev, cx| {
-            let ((x, y), (global_x, global_y)) = positions(ev, cx);
             let (pointer, floor) = &scrolled;
-            pointer.at(window, x, y, global_x, global_y, ev.modifiers);
+            pointer.at(window, position(ev, cx), ev.modifiers);
             if let PointerKind::Scroll(delta) = ev.kind {
                 floor.send(axis(delta));
             }
@@ -1613,7 +1610,7 @@ mod tests {
             dy: 0.0,
             unaccelerated: None,
         };
-        let at = |x| pointer.at(WindowId(1), x, 0.0, x, 0.0, Modifiers::NONE);
+        let at = |x| pointer.at(WindowId(1), (x, 0.0), Modifiers::NONE);
         // Over a window; then a turn of the wheel, which is no move; then
         // over Live's own parts, or over a window that locked the pointer.
         mouse.dispatch(&floor, Some(by), || at(5.0));
@@ -1663,7 +1660,7 @@ mod tests {
         pointer.held.set(Some(WindowId(1)));
         mouse.dispatch(&floor, Some(by), || {
             pointer.raw(&raw);
-            pointer.at(WindowId(1), 5.0, 0.0, 5.0, 0.0, Modifiers::NONE);
+            pointer.at(WindowId(1), (5.0, 0.0), Modifiers::NONE);
         });
         let told = relative();
         assert!(
@@ -1708,7 +1705,7 @@ mod tests {
         pointer.released(0x110);
         assert_eq!(told(), [true, false], "the content is gone");
 
-        pointer.at(WindowId(2), 5.0, 5.0, 5.0, 5.0, Modifiers::NONE);
+        pointer.at(WindowId(2), (5.0, 5.0), Modifiers::NONE);
         pointer.closed(WindowId(2));
         while receiver.try_recv().is_ok() {}
         pointer.pressed();

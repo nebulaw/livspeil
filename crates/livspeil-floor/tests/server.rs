@@ -908,6 +908,7 @@ fn n02b_p_a_returned_frame_answers_no_callback() {
                 content: SurfaceContent::Keep,
             })
             .collect(),
+        answers: None,
     };
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
@@ -3124,6 +3125,7 @@ fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
                     opaque: true,
                 }),
             }],
+            answers: None,
         },
     });
     fx.step();
@@ -3640,6 +3642,135 @@ fn n43_a_newer_size_waits_until_the_client_answered_the_last() {
     assert!(!asked.contains(&(Some(700), Some(500))), "{asked:?}");
 }
 
+/// Ask `window` to be `size`, not by hand.
+fn place(fx: &Fx, window: WindowId, size: (u32, u32)) {
+    fx.server.send(ToFloor::Configure {
+        window,
+        size,
+        activated: true,
+        maximized: false,
+        tiled: Edges::default(),
+        resizing: false,
+        fullscreen: false,
+    });
+}
+
+/// Each frame says which size its content was drawn for: the one acknowledged
+/// as that was committed, not the one sent last, nor one acknowledged since
+/// (A105, D116).
+#[test]
+fn n242_a_frame_says_which_size_it_was_drawn_for() {
+    let mut fx = fx();
+    let window = fx.opened();
+    let done = |fx: &Fx, frame| fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let first = fx.root_frame(window);
+    assert_eq!(first.answers, None, "the client chose the size");
+    done(&fx, first);
+    let qh = fx.queue.handle();
+    place(&fx, window, (600, 400));
+    fx.until(|c| c.asked == (Some(600), Some(400)));
+    // Acknowledged, and nothing drawn: its content is still the old one.
+    fx.client.request_frame(&qh);
+    let kept = fx.take_frame(window);
+    assert!(matches!(kept.parts[0].content, SurfaceContent::Keep));
+    assert_eq!(kept.answers, None);
+    done(&fx, kept);
+    // Drawn, a little larger than it was asked to be.
+    fx.client.size = (640, 400);
+    fx.client.draw_now(&qh);
+    let drawn = fx.take_frame(window);
+    assert_eq!(drawn.answers, Some((600, 400)));
+    assert_eq!(drawn.parts[0].layout.logical, (640, 400));
+    done(&fx, drawn);
+    // Two pictures for that size, the second held back by the first's barrier
+    // while the client already takes the next size.
+    fx.client.set_fifo_barrier();
+    fx.client.draw_now(&qh);
+    fx.client.wait_fifo_barrier();
+    fx.client.draw_now(&qh);
+    let shown = fx.take_frame(window);
+    assert_eq!(shown.answers, Some((600, 400)));
+    place(&fx, window, (700, 500));
+    fx.until(|c| c.asked == (Some(700), Some(500)));
+    fx.step();
+    let generation = shown.generation;
+    done(&fx, shown);
+    fx.refresh(window, generation);
+    let held_back = fx.take_frame(window);
+    assert!(!matches!(held_back.parts[0].content, SurfaceContent::Keep));
+    assert_eq!(held_back.answers, Some((600, 400)), "as it was drawn");
+}
+
+/// An app that draws on another thread acknowledges a size and still commits
+/// the picture it had begun: that is for the size before. The same from an app
+/// whose limits do not let it follow is all it has to say (A105).
+#[test]
+fn n247_a_picture_begun_before_a_size_was_taken_is_not_for_it() {
+    for limited in [false, true] {
+        let mut fx = fx();
+        let window = fx.opened();
+        let done = |fx: &Fx, frame| fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        let first = fx.root_frame(window);
+        done(&fx, first);
+        let qh = fx.queue.handle();
+        if limited {
+            fx.client.set_max_size((480, 300));
+        }
+        place(&fx, window, (480, 300));
+        fx.until(|c| c.asked == (Some(480), Some(300)));
+        fx.client.draw_now(&qh);
+        let drawn = fx.take_frame(window);
+        assert_eq!(drawn.answers, Some((480, 300)));
+        done(&fx, drawn);
+        place(&fx, window, (900, 600));
+        fx.until(|c| c.asked == (Some(900), Some(600)));
+        fx.client.size = (480, 300);
+        fx.client.draw_now(&qh);
+        let begun = fx.take_frame(window);
+        let size = if limited { (900, 600) } else { (480, 300) };
+        assert_eq!(begun.answers, Some(size), "limited: {limited}");
+        done(&fx, begun);
+        fx.client.size = (900, 600);
+        fx.client.draw_now(&qh);
+        let next = fx.take_frame(window);
+        assert_eq!(next.answers, Some((900, 600)));
+    }
+}
+
+/// The same from a window that is turned round, whose pictures are each one
+/// size behind, and from one that draws in whole cells (A105).
+#[test]
+fn n252_a_picture_one_size_behind_is_for_the_size_it_has() {
+    let mut fx = fx();
+    let window = fx.opened();
+    let first = fx.root_frame(window);
+    fx.server.send(ToFloor::SurfaceFrameDone {
+        window,
+        frame: first,
+    });
+    let qh = fx.queue.handle();
+    // What it is asked for, what it then commits, and what that is for.
+    for (asked, drawn, answers) in [
+        ((480, 300), (480, 300), (480, 300)),
+        ((1200, 700), (480, 300), (480, 300)),
+        ((480, 300), (1200, 700), (1200, 700)),
+        ((480, 300), (480, 300), (480, 300)),
+        // In cells: a little smaller than asked, and then one behind.
+        ((800, 500), (795, 492), (800, 500)),
+        ((1000, 700), (795, 492), (800, 500)),
+        ((1000, 700), (994, 690), (1000, 700)),
+    ] {
+        place(&fx, window, asked);
+        fx.until(|c| c.asked == (Some(asked.0), Some(asked.1)));
+        fx.client.size = drawn;
+        fx.client.draw_now(&qh);
+        let frame = fx.take_frame(window);
+        assert_eq!(frame.parts[0].layout.logical, drawn);
+        assert_eq!(frame.answers, Some(answers), "{drawn:?} after {asked:?}");
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+}
+
 #[test]
 fn n44_a_client_that_does_not_answer_gets_the_newest_size_after_100_ms() {
     let mut fx = fx();
@@ -3888,6 +4019,7 @@ fn as_returned(frame: &SurfaceFrame) -> SurfaceFrame {
                 },
             })
             .collect(),
+        answers: None,
     }
 }
 

@@ -310,6 +310,9 @@ pub struct TestClient {
     /// The popup's colour (BGRA bytes) and its configured size.
     popup_colour: [u8; 4],
     popup_size: Option<(i32, i32)>,
+    /// It draws no smaller than this, whatever size it is told, as apps with
+    /// a smallest size do.
+    pub smallest: (u32, u32),
     /// Redraw at once on a configure when no frame of ours is waiting for
     /// its callback, as toolkits do (off: wait for the next callback).
     eager: bool,
@@ -540,6 +543,7 @@ impl TestClient {
             window,
             xdg_shell,
             size: cfg.size,
+            smallest: (0, 0),
             cfg,
             configured: false,
             closed: false,

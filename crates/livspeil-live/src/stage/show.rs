@@ -10,12 +10,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::Duration;
 
-use livspeil_desk::{Rect, SurfaceId, WorkspaceId};
+use livspeil_desk::{Rect, Size, SurfaceId, WorkspaceId};
 use livspeil_ui_compositor::NodeId;
 use livspeil_ui_core::{App, Layer, Render, View};
 use livspeil_ui_layout::{Transform2D, Vec2};
 
 use super::changes::Desk;
+use super::fit::{ContentBox, Fit, Sizing};
 use super::{Seen, Stage};
 use crate::motion::{Bump, Switch};
 
@@ -28,6 +29,8 @@ struct Laid {
     id: SurfaceId,
     layer: Layer,
     rect: Rect,
+    /// How its app's picture fits it, if it shows one.
+    fit: Option<Fit>,
 }
 
 #[derive(Debug, Default)]
@@ -61,9 +64,37 @@ impl Show {
     /// The element of window `id` is laid out at `rect` now, on `layer`.
     pub(crate) fn lay(&mut self, app: &mut App, id: SurfaceId, layer: Layer, rect: Rect) {
         if let Some(node) = self.stage.node(id) {
-            self.laid.insert(node, Laid { id, layer, rect });
+            let laid = Laid {
+                id,
+                layer,
+                rect,
+                fit: self.laid.get(&node).and_then(|l| l.fit),
+            };
+            self.laid.insert(node, laid);
             self.show(app, node);
         }
+    }
+
+    /// Window `id` shows an app's picture in `content`, or what is laid out at
+    /// any size (`None`).
+    pub(crate) fn fit(&mut self, app: &mut App, id: SurfaceId, content: Option<ContentBox>) {
+        let Some(node) = self.stage.node(id) else {
+            return;
+        };
+        let Some(laid) = self.laid.get_mut(&node) else {
+            return;
+        };
+        match (&mut laid.fit, content) {
+            (Some(fit), Some(content)) => fit.set(content),
+            (fit, Some(content)) => *fit = Some(Fit::new(content)),
+            (fit, None) => {
+                if let Some(before) = fit.take() {
+                    before.layer().set_frame(app, None);
+                    before.layer().set_transform(app, Transform2D::IDENTITY);
+                }
+            }
+        }
+        self.show(app, node);
     }
 
     /// The workspace window `id` is drawn in: the one it is on, or the one
@@ -111,7 +142,13 @@ impl Show {
             .map(|(_, at)| at)
     }
 
-    /// The pointer has window `id`, or a tile that makes room, at `rect`.
+    /// The pointer resizes window `id` to `rect`, or a tile that makes room.
+    pub(crate) fn size(&mut self, app: &mut App, id: SurfaceId, rect: Rect) {
+        self.stage.size(id, rect);
+        self.show_moved(app);
+    }
+
+    /// The pointer has window `id` at `rect`.
     pub(crate) fn drag(&mut self, app: &mut App, id: SurfaceId, rect: Rect) {
         self.stage.drag(id, rect);
         self.show_moved(app);
@@ -142,7 +179,8 @@ impl Show {
 
     /// Whether anything still moves.
     pub(crate) fn is_moving(&self) -> bool {
-        self.stage.is_moving() || self.switch.is_some() || self.bump.is_some()
+        let late = self.late().next().is_some();
+        self.stage.is_moving() || self.switch.is_some() || self.bump.is_some() || late
     }
 
     /// Move everything on by `dt` seconds. Returns whether the view has to
@@ -155,6 +193,9 @@ impl Show {
         self.step_spaces(app, dt);
         let arrived = self.stage.take_arrived();
         self.show_moved(app);
+        for node in self.late().collect::<Vec<_>>() {
+            self.show(app, node);
+        }
         arrived || !self.gone.is_empty()
     }
 
@@ -209,6 +250,53 @@ impl Show {
         laid.layer.set_transform(app, transform);
         laid.layer.set_opacity(app, seen.opacity);
         laid.layer.set_inert(app, seen.inert);
+        self.show_content(app, node, frame, seen.resizing);
+    }
+
+    /// Set the layer of what the app of `node` shows: its window is seen at
+    /// `frame`, if that is another size than its place.
+    fn show_content(
+        &mut self,
+        app: &mut App,
+        node: NodeId,
+        frame: Option<livspeil_ui_layout::Rect>,
+        resizing: bool,
+    ) {
+        let Some(laid) = self.laid.get_mut(&node) else {
+            return;
+        };
+        let Some(fit) = &mut laid.fit else {
+            return;
+        };
+        let id = laid.id;
+        // Sent away, or held while its place changes, it keeps its size, and its
+        // app is asked for another.
+        let elsewhere = || self.stage.is_leaving(id) || self.stage.is_held(id);
+        let sizing = if self.stage.is_sized(id) {
+            Sizing::Hand
+        } else if resizing || (frame.is_some() && elsewhere()) {
+            Sizing::Desktop
+        } else {
+            Sizing::Rest
+        };
+        let window = frame.map_or(Size::new(laid.rect.width, laid.rect.height), |f| {
+            Size::new(app.snap_to_pixels(f.width), app.snap_to_pixels(f.height))
+        });
+        let (frame, transform) = match fit.at(self.now, window, sizing) {
+            Some((frame, transform)) => (Some(frame), transform),
+            None => (None, Transform2D::IDENTITY),
+        };
+        fit.layer().set_frame(app, frame);
+        fit.layer().set_transform(app, transform);
+    }
+
+    /// The windows whose app is late for a size they have arrived at.
+    fn late(&self) -> impl Iterator<Item = NodeId> {
+        let late = |laid: &Laid| laid.fit.is_some_and(|fit| fit.is_late());
+        self.laid
+            .iter()
+            .filter(move |(_, laid)| late(laid))
+            .map(|(node, _)| *node)
     }
 }
 

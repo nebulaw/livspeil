@@ -220,8 +220,10 @@ How motion behaves (owner's decisions, 2026-12-03):
 
 - **Nothing jumps.** A change during a motion starts from where the window
   is seen, at its opacity and with its speed. A window caught by the
-  pointer while it moves is dragged or resized from where it is seen. A
-  window closed while it opens or moves leaves from where it is seen.
+  pointer while it moves is dragged or resized from where it is seen; one
+  caught while it opens goes on growing to its full size in the hand. A
+  window closed or sent away while it opens or moves leaves from where it is
+  seen, and does not go on to its place.
 - **Overshoot only from the pointer.** Whatever a key, a button, a menu or
   a program starts (fill, restore, arrange, nudge, tiling changes, the
   workspace slide, single presses and held repeats alike) settles without
@@ -242,6 +244,17 @@ How motion behaves (owner's decisions, 2026-12-03):
   round.
 - **What leaves takes no input.** The pointer goes through a window that is
   closing or sent away and meets what is under it.
+- **An app's picture moves with its window** (owner, 2026-12-26, D116).
+  While the desktop takes a window from one size to another, what the app
+  shows goes with the window (`stage/fit.rs`), so the two arrive together; the
+  title bar keeps its size. How a picture is scaled depends on the window's
+  size, the picture's and the one it was drawn for (`Client::picture`), without
+  steps: one as large as it was asked to be fills the window; one of an app
+  that draws no smaller is cut off at its own size, as at rest. It waits like
+  that for an app that is late, for a second after the window has arrived.
+  Resized by hand, placed at once (Reduce Motion), and at rest, a picture is at
+  its own size. A window caught by its title bar on its way to another size
+  keeps the size it has then, and its picture with it.
 - **Reduce Motion keeps fades**: windows are placed at once, but opening,
   closing and sending fade; a workspace switch is a crossfade.
 - **Workspaces are groups**, one per workspace, always mounted and placed
@@ -441,8 +454,9 @@ One piece of work each, on `main` when the checks pass.
   be polled for outside messages, see the answers to their requests, and
   may take keys and follow the pointer. The content is
   `Element::surface` at the picture's own size from the top left, clipped
-  to the content and never stretched (a picture of a new size lays its
-  window out again, `Live::redraw`), uploaded by a `SurfaceSource` with
+  to the content, and scaled only while the desktop itself moves the window's
+  size (D116; a picture of a new size lays its window out again,
+  `Live::redraw`), uploaded by a `SurfaceSource` with
   `queue.write_texture`; the host is woken by `Waker`. Keys go to the
   client unless they are one of Live's desktop bindings; key events carry
   the evdev scancode. Modifier keys and other keys with no name in the UI

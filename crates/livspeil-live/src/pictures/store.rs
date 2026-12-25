@@ -3,7 +3,10 @@
 
 //! What the Floor's messages fill.
 
+use livspeil_desk::Size;
+
 use super::*;
+use crate::client::AppPicture;
 
 impl Store {
     pub(crate) fn with_xwayland(floor: FloorSender, xwayland: bool) -> Self {
@@ -17,6 +20,7 @@ impl Store {
             generations: HashMap::new(),
             gone: Vec::new(),
             sizes: HashMap::new(),
+            drawn_for: HashMap::new(),
             surfaces: HashMap::new(),
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
@@ -263,7 +267,7 @@ impl Store {
     /// per window. A frame it supersedes goes back at once with its
     /// leases ([`Store::give_back`]), except the content a `Keep` part of
     /// the newer frame still needs, which moves into it. Returns whether
-    /// the window's logical size changed.
+    /// the window's logical size changed, or the size it was drawn for.
     pub(crate) fn set_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) -> bool {
         if let Err(error) = frame.validate() {
             tracing::warn!(
@@ -309,8 +313,13 @@ impl Store {
             }
             self.give_back(window, previous);
         }
+        let drawn_for = frame.answers.or(logical);
         self.frames.insert(window, frame);
-        logical.is_some_and(|logical| self.sizes.insert(window, logical) != Some(logical))
+        let (Some(logical), Some(drawn_for)) = (logical, drawn_for) else {
+            return false;
+        };
+        let resized = self.sizes.insert(window, logical) != Some(logical);
+        self.drawn_for.insert(window, drawn_for) != Some(drawn_for) || resized
     }
 
     pub(super) fn stash_frame_planes(&mut self, frame: &mut SurfaceFrame) {
@@ -341,6 +350,18 @@ impl Store {
     #[must_use]
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
         self.sizes.get(&window).copied()
+    }
+
+    /// The latest picture of `window`, if it has had one. One drawn for no size
+    /// it was asked for is right at the size it has.
+    #[must_use]
+    pub(crate) fn app_picture(&self, window: WindowId) -> Option<AppPicture> {
+        #[allow(clippy::cast_precision_loss)]
+        let size = |(width, height): (u32, u32)| Size::new(width as f32, height as f32);
+        Some(AppPicture {
+            size: size(self.size(window)?),
+            drawn_for: size(*self.drawn_for.get(&window)?),
+        })
     }
 
     /// Record what this composition holds (where each part was placed
@@ -390,6 +411,7 @@ impl Store {
     pub(crate) fn remove(&mut self, window: WindowId) {
         self.composed.remove(&window);
         self.sizes.remove(&window);
+        self.drawn_for.remove(&window);
         self.generations.remove(&window);
         self.surfaces.remove(&window);
         self.tree_windows.remove(&window);

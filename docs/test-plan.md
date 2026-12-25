@@ -284,6 +284,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J73 | Fill, with the built-in settings and with `[changes.resize] speed = 0.5` | It takes the time the settings say (A58) |
 | J74 | Resize a tile while its app goes; drag a tile and press mod+F | Every window goes to its place, fully opaque (A58) |
 | J75 | Send a window away; its app closes before it is gone | It goes on fading where it is seen (A58) |
+| J77 | A window goes to fill and is sent back half way, its app drawing two frames after it is told (A104, A105; golden `picture-in-motion.png`) | The picture fills the window in each of six moments; the title bar keeps its height |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -538,6 +539,21 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N235 | New pictures, whole and in part, set on a lost device (A97, D107, `livspeil-ui-render/tests/gpu_vs_cpu.rs`) | No panic: the host ends the session in order |
 | N236 | One GPU buffer committed 40 times without waiting for it back, in a cut window and in a whole one (A97, `nested/crop.rs`) | Each commit shows; the buffer is never given back while shown |
 | N237 | A cut shared-memory window draws anew with another geometry, in one commit with a child whose GPU buffer cannot be imported (A97, `nested/crop.rs`) | The new picture is never shown cut as the old one was |
+| N238 | Fill a floating window, its app answering a few frames later, and restore it half way (A105, `nested/motion.rs`) | In every frame the app's picture fills the window below the title bar, before and after it answers; at rest it is at its own size |
+| N239 | Make a window smaller than its app draws (A105, `nested/motion.rs`) | The picture is cut off by the same part all the way and does not jump at the end |
+| N240 | Point at the middle of a window that grows, before its app answers (A105, `nested/motion.rs`) | The app hears the middle of its own surface |
+| N241 | Fill a window whose app takes the size at once and draws long after the window arrived (A105, `nested/motion.rs`) | The old picture fills the window until the new one is there, at its own size |
+| N242 | A client takes a size and commits only a callback; draws; draws again behind a FIFO barrier and takes the next size meanwhile (A105) | Each frame says the size its content was drawn for, not the one taken since |
+| N243 | An app with a smallest size that only acknowledges, in windows smaller than its picture, then larger (A105, `nested/motion.rs`) | Cut off at the frame it does not move at all; larger, it fills the window; no step |
+| N244 | Resize a window by its edge and let go before its app draws (A105, `nested/motion.rs`) | The picture stays at its own size throughout |
+| N245 | Catch a window by its title bar on its way to another size, drag it, let it go (A105, `nested/motion.rs`) | Its picture fills it all the way and nothing jumps |
+| N246 | Send a window to a workspace where it has another size (A105, `nested/motion.rs`) | It leaves with its picture filling it |
+| N247 | A client takes a size and commits a picture of the old one, with limits that allow the new size and without (A105) | It is for the old size; for the new one only when the client could not follow |
+| N248 | Fill a window whose app never answers, then restore it (A105, `nested/motion.rs`) | A second after it arrived the picture is at its own size and no frame is drawn; nothing jumps on the way back |
+| N249 | Hold a tile by its title bar while another window opens beside it (A105, `nested/motion.rs`) | The picture its app draws for the smaller place fills the window in the hand |
+| N250 | A tile whose width is no whole number, at scale 1.5, back to floating, its app answering in the sixth frame (A105, `nested/motion.rs`) | The picture, a fraction of a pixel larger than its window, goes with it from the first frame |
+| N251 | An app of a declared fixed size draws its picture again on the way to fill and on the way back (A105, `nested/motion.rs`) | On the way back it stays as it is, frame by frame |
+| N252 | A client commits pictures one size behind what it acknowledged, whole and in cells (A105) | Each is for the size it was begun for |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

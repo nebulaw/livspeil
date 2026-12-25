@@ -109,8 +109,16 @@ impl WindowHandler for TestClient {
                 .contains(smithay_client_toolkit::reexports::csd_frame::WindowState::RESIZING),
         ));
         self.size = (
-            configure.new_size.0.map_or(self.cfg.size.0, |v| v.get()),
-            configure.new_size.1.map_or(self.cfg.size.1, |v| v.get()),
+            configure
+                .new_size
+                .0
+                .map_or(self.cfg.size.0, |v| v.get())
+                .max(self.smallest.0),
+            configure
+                .new_size
+                .1
+                .map_or(self.cfg.size.1, |v| v.get())
+                .max(self.smallest.1),
         );
         if !self.configured {
             self.configured = true;

@@ -185,6 +185,9 @@ pub struct Store {
     gone: Vec<WindowId>,
     /// The logical size of each window's latest picture.
     sizes: HashMap<WindowId, (u32, u32)>,
+    /// The size each window's latest picture was drawn for
+    /// ([`Store::app_picture`]).
+    drawn_for: HashMap<WindowId, (u32, u32)>,
     /// The desktop's surface of each window.
     surfaces: HashMap<WindowId, SurfaceId>,
     /// The frame waiting for each window, root-only or a tree: at most
@@ -1118,6 +1121,7 @@ mod tests {
             generation,
             root: SurfacePartId(1),
             parts: Vec::new(),
+            answers: None,
         };
         let window = livspeil_floor::server::WindowId(4);
         let identity = superseded_content(window, &frame(3), &frame(5)).expect("superseded");
@@ -1152,6 +1156,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            answers: None,
         };
         assert_eq!(changed_surface_parts(&frame), 1);
     }
@@ -1189,6 +1194,7 @@ mod tests {
                     content: SurfaceContent::Buffer(gpu),
                 },
             ],
+            answers: None,
         };
         let mut next = SurfaceFrame {
             generation: 2,
@@ -1207,6 +1213,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            answers: None,
         };
 
         preserve_frame_dependencies(&mut previous, &mut next);

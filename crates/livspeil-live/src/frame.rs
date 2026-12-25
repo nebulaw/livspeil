@@ -157,11 +157,21 @@ fn cut(env: &Env, title: &str, room: f32) -> bool {
     TextLayout::new(&mut fonts, title, &style, LayoutOptions::default()).width() > room + 0.5
 }
 
-/// The layers a window view draws on: the window, its drop target
-/// overlay and its attention marker.
+/// How much of a window's height is its title bar: none when it is fullscreen.
+pub(crate) fn title_bar(surface: &Surface) -> f32 {
+    if surface.is_fullscreen() {
+        0.0
+    } else {
+        TITLE_BAR
+    }
+}
+
+/// The layers a window view draws on: the window, the app's content in it, its
+/// drop target overlay and its attention marker.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Layers {
     pub(crate) frame: Layer,
+    pub(crate) content: Layer,
     pub(crate) drop: Layer,
     pub(crate) marker: Layer,
 }
@@ -737,7 +747,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
             {
                 let mut stage = shared.stage.borrow_mut();
                 for &(tile, at) in &tiles {
-                    stage.drag(cx, tile, at);
+                    stage.size(cx, tile, at);
                 }
             }
             live.update(cx, |l, _| {

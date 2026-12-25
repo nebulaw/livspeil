@@ -722,8 +722,18 @@ Only a buffer shown whole can go to the screen as it is. The app pays for its wh
 buffer, however little of it shows, on each surface that shows it.
 
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
-means nothing). A picture is shown at its own size from the top left,
-never stretched.
+means nothing). A picture is shown at its own size from the top left, also
+while its window is resized by hand. While the desktop itself moves a window
+from one size to another it goes with the window (D116): each frame says which
+size its content was drawn for (`SurfaceFrame::answers`), the one its client had
+acknowledged as it committed the root's buffer. That is part of the commit, so a
+picture that waits for its GPU keeps it. An app that draws on another thread may
+acknowledge a size and still commit the picture it had begun: one with a size it
+acknowledged before, or with that of its last picture, is for that, if the app's
+limits allow the new size (`state/drawn_for.rs`). An app that draws no smaller
+than it likes and does not say so (`set_min_size`) looks the same where it was
+once asked for exactly that size: its picture is then squeezed on the way and cut
+off a second after.
 
 Sizes: Live sends a configure for every size the pointer gives during a
 resize; the Floor sends the newest only once the app answered the last
@@ -765,7 +775,7 @@ Source read at tag `v0.57.2` (the version installed here).
 |---|---|---|
 | Resize updates | Throttled to the fastest monitor's refresh (`layout/supplementary/DragController.cpp`, around line 362) | Paced by the app's own answers, 100 ms at most: a slow app is never sent sizes faster than it draws, a fast one gets every frame, and the last size always goes |
 | Same size twice | Not sent again (`desktop/view/window/WaylandBackend.cpp:311`); acked sizes tracked per serial | Not sent again (Smithay's pending state); acks tracked per window |
-| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); during animations stretched to the window | Always at its own size, during animations too. Stretching during animations is an open design question |
+| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); during animations stretched to the window | The same (D116), by the size it was drawn for, so one cut off at the frame is not squeezed |
 | Shared memory | Mapped (`protocols/core/Shm.cpp`), no `SIGBUS` guard: an app that shrinks its file can crash it | Never mapped: `pread` of the damaged rows; a bad file disconnects the app |
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |
@@ -777,8 +787,9 @@ Source read at tag `v0.57.2` (the version installed here).
 
 ### Next, in order
 
-1. **A snapshot for closing**: keep a closing window's last texture for its
-   close animation.
+1. **A snapshot of a window's picture**, Live's own (A103): for its close
+   animation, and to fade from the old picture to the new one when a window's
+   size changes, so that its text does not change size in one step.
 2. **`wp_presentation` and `commit-timing-v1`**, for physical presentation
    timestamps and deadline scheduling. Managed **`fifo-v1`** is now served for
    client commit ordering; it releases barriers after Floor/Live consumes the
@@ -795,8 +806,7 @@ Done: **explicit sync (N2b, D92)**, `linux-drm-syncobj-v1` in the Floor
 release point is signalled when Live gives the buffer back.
 
 Also to decide: a memory budget for pictures (one whole picture per
-window is kept, at most 8192 by 8192 pixels, 256 MB), and whether size
-animations stretch a picture as Hyprland does.
+window is kept, at most 8192 by 8192 pixels, 256 MB).
 
 ### GPU buffers (N2)
 

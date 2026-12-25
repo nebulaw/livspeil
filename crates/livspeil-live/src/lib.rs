@@ -95,7 +95,7 @@ use livspeil_ui_core::{App, Model};
 use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
-pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
+pub use client::{AppPicture, Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
 pub use launcher::Launcher;

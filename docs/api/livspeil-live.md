@@ -15,6 +15,7 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also here, listed in their own module below:
 
+- `client::AppPicture`
 - `client::Blank`
 - `client::Client`
 - `client::ClientEvent`
@@ -223,6 +224,8 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+    /// The picture that [`Client::content`] of `surface` is, if it is one: while the desktop moves the window from one size to another, it is shown scaled to the window.
+    fn picture(&self, _surface: SurfaceId) -> Option<AppPicture>;
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
     fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;
     /// Messages for it arrived from outside (another thread or process): send what they ask for.
@@ -243,6 +246,15 @@ pub trait Client {
     fn pointer_released(&mut self, _button: MouseButton);
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
+}
+
+/// A picture an app has drawn ([`Client::picture`]), in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppPicture {
+    /// The size it has.
+    pub size: Size,
+    /// The size of the content it was drawn for.
+    pub drawn_for: Size,
 }
 
 /// A client with one empty window, which closes when asked.

@@ -162,7 +162,7 @@ speed = 1.2
 | `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots.                                                                         |
 | `interrupt`           | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own.                                                             |
 | `[changes.<kind>]`    | table                      | none                | `interrupt` and `speed` (0 to 100, times the global speed) for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. `close` and `send` have the speed 1.18 unless you set it, so what leaves takes 0.85 of the time. `workspace` also follows `[overrides.workspaces]`, the others `[overrides.windows]`. An unknown kind is an error with its line.                                            |
-| `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large` and, if you want, `window`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define the first three. |
+| `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large` and, if you want, `window`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style, but windows follow a `large` of yours. A custom profile must define the first three. |
 | `[overrides.<scope>]` | table                      | none                | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope.                                                         |
 
 Interrupting (`interrupt`): `continue` starts the new motion from what is
@@ -211,8 +211,8 @@ Scopes in use:
 A scope without an override uses the global values; `[overrides.windows]`
 does not change the workspace switch. Windows use the
 `window` style; a workspace switch still uses `large` as a spring that does
-not overshoot, which is the same motion (board A58, S6). A profile of your
-own may leave `window` out: windows then move as its `large` says. Changes
+not overshoot, which is the same motion (board A58, S6). A profile
+that names `large` and no `window` moves windows as its `large` says. Changes
 made by a key, a button or a menu settle without overshoot
 whatever the damping; only a window let go after a pointer drag keeps the
 profile's damping. Under Reduce Motion windows are placed at once, and

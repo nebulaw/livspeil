@@ -77,6 +77,14 @@ pub trait Client {
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
 
+    /// The picture that [`Client::content`] of `surface` is, if it is one: while
+    /// the desktop moves the window from one size to another, it is shown scaled
+    /// to the window. `None` for content that is laid out at any size, which
+    /// needs no scaling.
+    fn picture(&self, _surface: SurfaceId) -> Option<AppPicture> {
+        None
+    }
+
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a
     /// surface of its own above every window, with no frame (an X11 menu
     /// or tooltip).
@@ -126,6 +134,16 @@ pub trait Client {
     /// `surface` locked or confined it): raw motion, or the end of the
     /// hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent) {}
+}
+
+/// A picture an app has drawn ([`Client::picture`]), in logical pixels.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AppPicture {
+    /// The size it has.
+    pub size: Size,
+    /// The size of the content it was drawn for. An app may draw no smaller
+    /// than it likes, or no larger, or in whole rows and columns.
+    pub drawn_for: Size,
 }
 
 /// A client with one empty window, which closes when asked.

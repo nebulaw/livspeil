@@ -91,6 +91,11 @@ impl Fixture {
         panic!("it never comes to rest");
     }
 
+    /// The workspace at `index`.
+    fn space(&self, index: usize) -> livspeil_desk::WorkspaceId {
+        self.desktop.workspaces()[index].id()
+    }
+
     /// How many steps until rest.
     fn steps(&mut self) -> usize {
         (1..1000).find(|_| !self.step()).expect("rest")
@@ -109,10 +114,12 @@ impl Fixture {
         let mut next = Some(node);
         while let Some(id) = next {
             let n = flat.iter().find(|n| n.node == id).expect("in the scene");
-            let Prop::Opacity(o) = n.shown.get(PropKind::Opacity) else {
+            let (Prop::Opacity(o), Prop::Dim(dim)) =
+                (n.shown.get(PropKind::Opacity), n.shown.get(PropKind::Dim))
+            else {
                 panic!()
             };
-            opacity *= o;
+            opacity *= o * (1.0 - dim);
             if id != node
                 && let Prop::Translate(by) = n.shown.get(PropKind::Translate)
             {
@@ -295,6 +302,87 @@ fn more_windows_than_may_be_leaving_close_at_once() {
     assert_eq!(f.seen(w).0, f.placed(w));
 }
 
+/// A window that is closed or sent away on its way somewhere leaves from where
+/// it is seen, as it did before the scene: it does not go on to its place.
+#[test]
+fn a_window_that_leaves_on_its_way_stays_where_it_is_seen() {
+    let finish = "interrupt = \"finish\"";
+    for (sent, motion) in [(false, ""), (true, ""), (false, finish), (true, finish)] {
+        let mut f = fixture(motion);
+        f.two_spaces();
+        let w = f.open();
+        f.settle();
+        f.user(Command::Fill(w));
+        for _ in 0..5 {
+            f.step();
+        }
+        let node = f.node(w);
+        let seen = f.on_screen(node).0;
+        assert!(
+            seen.x > 100.0 && seen.width < W - 200.0,
+            "on its way: {seen:?}"
+        );
+        if sent {
+            f.user(Command::ToWorkspace {
+                surface: w,
+                index: 1,
+            });
+        } else {
+            f.close(w);
+        }
+        assert_eq!(f.on_screen(node).0, seen, "nothing jumps");
+        while f.stage.tree.flags(node).is_some() && f.step() {
+            if f.stage.tree.flags(node).is_none() || f.stage.space(w) == Some(f.space(1)) {
+                break;
+            }
+            let at = f.on_screen(node).0;
+            // Its speed runs out, and a sent one goes 48 px to the side.
+            assert!((at.width - seen.width).abs() < 60.0, "{at:?} from {seen:?}");
+            assert!((at.y - seen.y).abs() < 30.0, "{at:?} from {seen:?}");
+        }
+        f.settle();
+    }
+}
+
+/// The windows of a workspace that is shown again come in with it, at rest,
+/// whatever they were doing when it was left.
+#[test]
+fn a_workspace_shown_again_brings_its_windows_in_their_places() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    f.user(Command::Fill(w));
+    f.step();
+    f.step();
+    f.user(Command::ShowWorkspace(1));
+    f.step();
+    f.user(Command::ShowWorkspace(0));
+    let own = |f: &Fixture| changes::seen(&f.stage.tree, f.node(w)).unwrap();
+    assert_eq!(own(&f), f.placed(w));
+    f.settle();
+}
+
+/// A held tile lets what is behind it show through from the first frame until
+/// the last, also while it still fades in.
+#[test]
+fn a_held_tile_is_a_little_transparent_at_once() {
+    let mut f = fixture("");
+    let w = f.open();
+    for _ in 0..4 {
+        f.step();
+    }
+    let before = f.seen(w).1;
+    assert!(before > 0.1 && before < 0.95, "still opening: {before}");
+    f.stage.hold(w, true);
+    assert!((f.seen(w).1 - 0.9 * before).abs() < 1e-5);
+    f.settle();
+    assert!((f.seen(w).1 - 0.9).abs() < 1e-5);
+    f.stage.let_go(w, None, None);
+    assert_eq!(f.seen(w).1, 1.0);
+    f.settle();
+}
+
 #[test]
 fn more_changes_than_one_batch_takes_are_all_made() {
     let mut f = fixture("");
@@ -421,6 +509,36 @@ fn a_thrown_window_goes_home_at_the_pace_it_had() {
         let left = x_of(&f, w) - home.x;
         let was = before(300.0, 1000.0, 1.0, step);
         assert!((left - was).abs() < 3.0, "step {step}: {left}, was {was}");
+    }
+}
+
+/// A window opens and closes as it did: from and to 0.92 of its size, fading,
+/// and closing in 0.85 of the time.
+#[test]
+fn a_window_opens_and_closes_as_it_did() {
+    let mut f = fixture("");
+    let w = f.open();
+    let node = f.node(w);
+    let scale = |f: &Fixture| match f.stage.tree.shown(node, PropKind::Scale) {
+        Some(Prop::Scale(s)) => s.x,
+        other => panic!("{other:?}"),
+    };
+    for step in 1..60 {
+        f.step();
+        let left = before(1.0, 0.0, 1.0, step);
+        let (_, opacity) = f.on_screen(node);
+        assert!((opacity - (1.0 - left)).abs() < 0.01, "open, {step}");
+        assert!((scale(&f) - (1.0 - 0.08 * left)).abs() < 0.001, "{step}");
+    }
+    f.settle();
+    f.close(w);
+    for step in 1..30 {
+        f.step();
+        let left = before(1.0, 0.0, 0.85, step);
+        let (_, opacity) = f.on_screen(node);
+        assert!((opacity - left).abs() < 0.01, "close, {step}");
+        let small = 1.0 - 0.08 * (1.0 - left);
+        assert!((scale(&f) - small).abs() < 0.001, "{step}");
     }
 }
 

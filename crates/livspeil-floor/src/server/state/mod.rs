@@ -10,6 +10,7 @@ mod compositor;
 mod content;
 mod content_kind;
 mod dmabuf_planes;
+mod drawn_for;
 mod explicit_sync;
 mod frames;
 mod gpu;
@@ -38,6 +39,7 @@ use client_files::ClientFiles;
 pub(crate) use client_files::{FilesFull, HeldFile};
 use content::*;
 use dmabuf_planes::Planes;
+use drawn_for::{AckedSizes, Drawn};
 use explicit_sync::{Release, Syncobj, Wait};
 use frames::*;
 use gpu::*;
@@ -557,6 +559,11 @@ struct Window {
     sent_size: Option<(i32, i32)>,
     /// The last configure the client acked.
     acked: Option<Serial>,
+    /// The size its content has, and the one it was drawn for, as Live was last
+    /// told ([`SurfaceFrame::answers`]).
+    drawn: Option<Drawn>,
+    /// The sizes the client acked last.
+    acked_sizes: AckedSizes,
     /// A newer state waits for the answer.
     waiting: bool,
     /// A timer will send it if the answer is late.
@@ -604,6 +611,8 @@ impl Window {
             configured: None,
             sent_size: None,
             acked: None,
+            drawn: None,
+            acked_sizes: AckedSizes::default(),
             waiting: false,
             timer: false,
             force: false,

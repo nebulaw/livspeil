@@ -15,7 +15,7 @@ use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::ToastTone;
 
-use crate::client::{Client, ClientEvent, Configure, Outbox};
+use crate::client::{AppPicture, Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
 
 /// Rounds of events and requests carried per change before the rest waits
@@ -832,6 +832,22 @@ impl Live {
             );
             c.resizing = true;
         });
+    }
+
+    /// The picture that the content of `surface` is, if it is one
+    /// ([`Client::picture`]).
+    pub(crate) fn picture(&mut self, surface: SurfaceId) -> Option<AppPicture> {
+        let owner = self.desktop.surface(surface)?.owner();
+        let slot = self.clients.get_mut(&owner)?;
+        // One that failed shows Live's own words.
+        if slot.failed.is_some() {
+            return None;
+        }
+        let client = &slot.client;
+        catch_unwind(AssertUnwindSafe(|| client.picture(surface))).unwrap_or_else(|_| {
+            slot.failed = Some("it stopped while drawing".to_owned());
+            None
+        })
     }
 
     /// The content of `surface` changed shape (a client's picture of
