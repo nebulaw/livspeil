@@ -342,7 +342,8 @@ pub enum DragPhase {
     /// Escape or another button was pressed during the drag, or its element
     /// is gone or takes no drags any more: put things back as they were
     /// before it started. A drag that started always gets this or `End`,
-    /// once. No `End` follows, and releasing the button clicks nothing. (Losing window focus releases the button, which
+    /// once. No `End` follows, and nothing is clicked or dragged until the
+    /// buttons are released. (Losing window focus releases the button, which
     /// ends the drag with `End`.)
     Cancel,
 }

@@ -175,6 +175,14 @@ impl<V: Render> View<V> {
         self.id
     }
 
+    /// Whether the view was not released. A drag ends with
+    /// [`DragPhase::Cancel`](crate::DragPhase::Cancel) also when its element
+    /// went with its view: a handler that uses the view asks first.
+    #[must_use]
+    pub fn is_alive(&self, cx: &App) -> bool {
+        cx.exists(self.id)
+    }
+
     /// Read the view's state.
     ///
     /// # Panics

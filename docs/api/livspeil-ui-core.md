@@ -784,6 +784,8 @@ pub struct View<V> { /* private fields */ }
 impl<V: Render> View<V> {
     /// Entity id.
     pub fn id(&self) -> EntityId;
+    /// Whether the view was not released.
+    pub fn is_alive(&self, cx: &App) -> bool;
     /// Read the view's state.
     pub fn read<'a>(&self, cx: &'a App) -> &'a V;
     /// Update the view's state; call `cx.notify()` to re-render it.

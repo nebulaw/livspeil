@@ -9,8 +9,8 @@ use std::rc::Rc;
 
 use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{
-    App, DragPhase, Element, ImeEvent, Key, Keymap, Keystroke, Modifiers, Phase, PointerFilter,
-    Render, TestHost, ViewContext, actions, div,
+    App, DragPhase, Element, ImeEvent, InputEvent, Key, Keymap, Keystroke, Modifiers, MouseButton,
+    Phase, PointerEvent, PointerFilter, PointerKind, Render, TestHost, ViewContext, actions, div,
 };
 use livspeil_ui_layout::{Canvas, Point, Rect, Size, Transform2D, Vec2};
 
@@ -616,6 +616,16 @@ fn with_nothing_focused_keys_go_home() {
     assert_eq!(*log.borrow(), ["home", "text x", "field"]);
 }
 
+fn pointer(h: &mut TestHost, kind: PointerKind, position: Point) {
+    let time = h.now();
+    h.app.dispatch(InputEvent::Pointer(PointerEvent {
+        kind,
+        position,
+        modifiers: Modifiers::NONE,
+        time,
+    }));
+}
+
 /// Whoever hears of a drag's start hears of its end, whatever becomes of the
 /// element (A58): it is removed, it stops taking drags, or another button is
 /// pressed.
@@ -650,7 +660,11 @@ fn a_drag_that_started_always_ends_once() {
         h.pointer_move(30.0, 10.0);
         assert_eq!(*log.borrow(), [DragPhase::Start]);
         if loss == Loss::Button {
-            h.pointer_down(30.0, 10.0);
+            pointer(
+                &mut h,
+                PointerKind::Down(MouseButton::Right),
+                Point::new(30.0, 10.0),
+            );
         } else {
             lost.set(true);
             h.app.notify(view.id());
@@ -661,5 +675,38 @@ fn a_drag_that_started_always_ends_once() {
         h.pointer_up(30.0, 10.0);
         h.run_until_idle(20);
         assert_eq!(*log.borrow(), want, "{loss:?}, released");
+    }
+}
+
+/// Another button gives a drag up for good: until every button is up nothing
+/// is dragged or clicked again (A58).
+#[test]
+fn a_drag_given_up_by_another_button_stays_given_up() {
+    use MouseButton::{Left, Right};
+    for order in [[Left, Right], [Right, Left]] {
+        let log: Rc<RefCell<Vec<String>>> = Rc::default();
+        let l = log.clone();
+        let mut h = host(move || {
+            let (a, b, c) = (l.clone(), l.clone(), l.clone());
+            div()
+                .size(300.0, 300.0)
+                .on_drag(move |ev, _| a.borrow_mut().push(format!("{:?}", ev.phase)))
+                .on_click(move |_, _| b.borrow_mut().push("click".into()))
+                .on_pointer_down(move |_, _| c.borrow_mut().push("down".into()))
+        });
+        h.pointer_down(10.0, 10.0);
+        h.pointer_move(40.0, 10.0);
+        let at = Point::new(40.0, 10.0);
+        pointer(&mut h, PointerKind::Down(Right), at);
+        h.pointer_move(90.0, 10.0);
+        for button in order {
+            pointer(&mut h, PointerKind::Up(button), Point::new(90.0, 10.0));
+            h.pointer_move(120.0, 10.0);
+        }
+        assert_eq!(*log.borrow(), ["down", "Start", "Cancel"], "{order:?}");
+        // Then all is as before.
+        log.borrow_mut().clear();
+        h.click(20.0, 20.0);
+        assert_eq!(*log.borrow(), ["down", "click"], "{order:?}");
     }
 }

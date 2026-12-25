@@ -20,8 +20,8 @@ use crate::element::{ClickHandler, Element, ElementId, ElementKind, Phase, Point
 use crate::entity::{AnyView, EntityId, Model, Render, View};
 use crate::grab::{GrabEvent, PointerGrab};
 use crate::input::{
-    ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Modifiers, NamedKey,
-    PointerEvent, PointerKind, VelocityTracker,
+    ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Modifiers, MouseButton,
+    NamedKey, PointerEvent, PointerKind, VelocityTracker,
 };
 use crate::keymap::{Keymap, actions};
 use crate::layer::{Layers, Task};
@@ -69,6 +69,11 @@ struct InputState {
     /// Who hears of the active drag, kept with it: the drag ends for them
     /// even when their element is gone or no longer takes drags.
     dragging: Option<Dragging>,
+    /// The button whose press holds `capture`.
+    button: Option<MouseButton>,
+    /// Another button was pressed during a drag, which gave it up: the
+    /// buttons down since. Until all are up, presses and releases do nothing.
+    given_up: Vec<MouseButton>,
     /// A drag was cancelled: the release that follows clicks nothing.
     cancelled: bool,
     tracker: VelocityTracker,
@@ -1552,7 +1557,9 @@ impl App {
                 let path = self.input.capture.clone().unwrap_or(hit);
                 self.dispatch_pointer_path(&path, PointerFilter::Move, &ev);
             }
-            PointerKind::Down(_) => {
+            PointerKind::Down(button) if self.gives_up(button) => {}
+            PointerKind::Down(button) => {
+                self.input.button = Some(button);
                 let path = self.hit_path(pos);
                 let focusable = path
                     .iter()
@@ -1565,10 +1572,6 @@ impl App {
                     })
                     .copied();
                 self.set_focus(focusable, false);
-                // Another button: the gesture is given up.
-                if self.input.drag.is_some_and(|d| d.active) {
-                    self.cancel_drag();
-                }
                 self.input.cancelled = false;
                 self.press(&path, pos);
                 self.input.tracker.reset();
@@ -1582,6 +1585,19 @@ impl App {
                     self.set_flag(&path[at + 1..], false, false);
                     self.press(&path[..=at], pos);
                 }
+            }
+            PointerKind::Up(button) if self.input.given_up.contains(&button) => {
+                self.input.given_up.retain(|b| *b != button);
+                // Who heard of the drag's press hears of its release.
+                if self.input.button == Some(button)
+                    && let Some(path) = self.input.capture.take()
+                {
+                    self.dispatch_pointer_path(&path, PointerFilter::Up, &ev);
+                    let pressed = std::mem::take(&mut self.input.pressed);
+                    self.set_flag(&pressed, false, false);
+                }
+                let hit = self.hit_path(pos);
+                self.set_hovered(hit);
             }
             PointerKind::Up(_) => {
                 let path = self
@@ -1691,6 +1707,30 @@ impl App {
             }
         }
         None
+    }
+
+    /// Whether the press of `button` only gives up the drag under way, or
+    /// comes while the buttons of one given up are still down.
+    fn gives_up(&mut self, button: MouseButton) -> bool {
+        let held = &mut self.input.given_up;
+        if held.contains(&button) {
+            // Its release was lost: this is a new press.
+            held.clear();
+        } else if !held.is_empty() {
+            held.push(button);
+            return true;
+        }
+        if !self.input.drag.is_some_and(|d| d.active) {
+            return false;
+        }
+        self.cancel_drag();
+        match self.input.button {
+            Some(first) if first != button => {
+                self.input.given_up = vec![first, button];
+                true
+            }
+            _ => false,
+        }
     }
 
     /// An active drag whose element this frame removed, or left without a
