@@ -355,3 +355,31 @@ fn a_vertical_tangent_has_a_finite_slope() {
             .is_finite()
     );
 }
+
+/// Windows move as they did before they were on the scene (A58, the owner):
+/// then on a spring that never overshoots, with the `large` time as its
+/// response.
+#[test]
+fn windows_move_as_the_spring_they_had() {
+    use livspeil_ui_theme::{MotionProfile, spring_step};
+    for (profile, response) in [
+        (MotionProfile::SNAPPY, 0.24_f32),
+        (MotionProfile::FLUID, 0.34),
+        (MotionProfile::CALM, 0.42),
+    ] {
+        let motion = Motion {
+            from: [0.0],
+            velocity: [0.0],
+            style: profile.window,
+        };
+        let omega = std::f32::consts::TAU / response;
+        for ms in 0..1000_u16 {
+            let t = f32::from(ms) / 1000.0;
+            let now = motion.sample([1000.0], t, Rest::of(0.001)).value[0];
+            let (left, _) = spring_step(-1000.0, 0.0, t, omega, 1.0);
+            let before = 1000.0 + left;
+            // Half a percent of the way: the lengths are round numbers.
+            assert!((now - before).abs() < 5.0, "{ms} ms: {now}, was {before}");
+        }
+    }
+}

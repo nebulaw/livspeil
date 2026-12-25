@@ -184,6 +184,8 @@ pub enum MotionClass {
     Standard,
     /// Panels, window tokens, camera moves.
     Large,
+    /// The desktop's windows and workspaces.
+    Window,
 }
 
 /// The parsed `motion.toml`, merged over the built-in defaults.
@@ -257,6 +259,8 @@ pub struct MotionProfile {
     pub standard: Style,
     /// Panels, window tokens, camera moves.
     pub large: Style,
+    /// The desktop's windows and workspaces.
+    pub window: Style,
 }
 impl MotionProfile {
     /// The style for `class`.
@@ -275,6 +279,10 @@ impl MotionProfile {
             duration: 0.24,
             easing: Self::DEFAULT_EASING,
         },
+        window: Style::Curve {
+            duration: 0.44,
+            easing: Easing::Settle,
+        },
     };
     /// A slower bounded curve profile.
     pub const FLUID: MotionProfile = MotionProfile {
@@ -289,6 +297,10 @@ impl MotionProfile {
         large: Style::Curve {
             duration: 0.34,
             easing: Self::DEFAULT_EASING,
+        },
+        window: Style::Curve {
+            duration: 0.62,
+            easing: Easing::Settle,
         },
     };
     /// A slow bounded curve profile for Reduce Motion appearance fades.
@@ -305,6 +317,10 @@ impl MotionProfile {
             duration: 0.42,
             easing: Self::DEFAULT_EASING,
         },
+        window: Style::Curve {
+            duration: 0.77,
+            easing: Easing::Settle,
+        },
     };
     /// Everything instant.
     pub const OFF: MotionProfile = MotionProfile {
@@ -317,6 +333,10 @@ impl MotionProfile {
             easing: Easing::Linear,
         },
         large: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        window: Style::Curve {
             duration: 0.0,
             easing: Easing::Linear,
         },
@@ -459,6 +479,8 @@ pub enum Easing {
     EaseInOut,
     /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
     CubicBezier(f32, f32, f32, f32),
+    /// Gathers speed at once and eases gently into place, without passing it: nine tenths of the way in a third of the time.
+    Settle,
 }
 impl Easing {
     /// Map progress `t` in 0..=1 to eased progress.

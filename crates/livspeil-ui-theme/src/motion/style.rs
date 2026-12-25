@@ -60,6 +60,18 @@ pub enum Easing {
     EaseInOut,
     /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
     CubicBezier(f32, f32, f32, f32),
+    /// Gathers speed at once and eases gently into place, without passing
+    /// it: nine tenths of the way in a third of the time.
+    Settle,
+}
+
+/// How steep [`Easing::Settle`] is: at 11.5 all but a thousandth of the way is
+/// done when its time is up.
+const SETTLE: f32 = 11.5;
+
+/// [`Easing::Settle`] before it is scaled to end at exactly 1.
+fn settling(t: f32) -> f32 {
+    1.0 - (1.0 + SETTLE * t) * (-SETTLE * t).exp()
 }
 
 impl Easing {
@@ -79,6 +91,7 @@ impl Easing {
                 }
             }
             Easing::CubicBezier(x1, y1, x2, y2) => bezier(y1, y2, bezier_param(x1, x2, t)),
+            Easing::Settle => settling(t) / settling(1.0),
         }
     }
 
@@ -110,6 +123,7 @@ impl Easing {
                     3.0 * (-2.0 * t + 2.0).powi(2)
                 }
             }
+            Easing::Settle => SETTLE * SETTLE * t * (-SETTLE * t).exp() / settling(1.0),
             Easing::CubicBezier(x1, y1, x2, y2) => {
                 let s = bezier_param(x1, x2, t);
                 let dx = bezier_slope(x1, x2, s);

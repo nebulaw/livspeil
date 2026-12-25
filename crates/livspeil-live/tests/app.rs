@@ -2808,9 +2808,10 @@ fn j73_windows_move_for_as_long_as_the_settings_say() {
         }
         n
     };
-    // 0.16 s at 60 frames a second, and half as fast.
+    // 0.44 s at 60 frames a second (the last ones move less than a pixel),
+    // and half as fast.
     let usual = frames("");
-    assert!((8..=11).contains(&usual), "{usual}");
+    assert!((20..=28).contains(&usual), "{usual}");
     let slow = frames("[changes.resize]\nspeed = 0.5\n");
     assert!(slow > usual * 3 / 2, "{slow} of {usual}");
 }

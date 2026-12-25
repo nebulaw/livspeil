@@ -162,7 +162,7 @@ speed = 1.2
 | `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots.                                                                         |
 | `interrupt`           | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own.                                                             |
 | `[changes.<kind>]`    | table                      | none                | `interrupt` and `speed` (0 to 100, times the global speed) for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace` or `fade`. `close` has the speed 1.18 unless you set it, so closing takes 0.85 of the time opening does. `workspace` also follows `[overrides.workspaces]`, the others `[overrides.windows]`. An unknown kind is an error with its line.                                            |
-| `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define all three. |
+| `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large` and, if you want, `window`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style. A custom profile must define the first three. |
 | `[overrides.<scope>]` | table                      | none                | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope.                                                         |
 
 Interrupting (`interrupt`): `continue` starts the new motion from what is
@@ -186,14 +186,17 @@ Spring parameters:
 
 The built-in profiles are bounded timed curves:
 
-| Profile | micro   | standard | large   |
-| ------- | ------- | -------- | ------- |
-| snappy  | 0.10 s  | 0.16 s   | 0.24 s  |
-| fluid   | 0.14 s  | 0.22 s   | 0.34 s  |
-| calm    | 0.18 s  | 0.28 s   | 0.42 s  |
-| off     | instant | instant  | instant |
+| Profile | micro   | standard | large   | window  |
+| ------- | ------- | -------- | ------- | ------- |
+| snappy  | 0.10 s  | 0.16 s   | 0.24 s  | 0.44 s  |
+| fluid   | 0.14 s  | 0.22 s   | 0.34 s  | 0.62 s  |
+| calm    | 0.18 s  | 0.28 s   | 0.42 s  | 0.77 s  |
+| off     | instant | instant  | instant | instant |
 
-All three use the bounded `cubic-bezier(0.2, 0.8, 0.2, 1)` shape. The
+`micro`, `standard` and `large` use the bounded
+`cubic-bezier(0.2, 0.8, 0.2, 1)` shape. `window`, for the desktop's windows,
+gathers speed and eases gently into place: nine tenths of the way take a
+third of its time. The
 `response`/`damping` syntax remains for an explicit custom spring style, so a
 person can choose spring motion without changing Livspeil's own defaults.
 
@@ -206,9 +209,11 @@ Scopes in use:
 | `picker`     | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change.                              |
 
 A scope without an override uses the global values; `[overrides.windows]`
-does not change the workspace switch. Opening, closing
-and fading use the `micro` style, sending, moving and resizing `standard`,
-and a workspace switch `large`. Changes made by a key, a button or a menu settle without overshoot
+does not change the workspace switch. Windows use the
+`window` style; a workspace switch still uses `large` as a spring that does
+not overshoot, which is the same motion (board A58, S6). A profile of your
+own may leave `window` out: windows then move as its `large` says. Changes
+made by a key, a button or a menu settle without overshoot
 whatever the damping; only a window let go after a pointer drag keeps the
 profile's damping. Under Reduce Motion windows are placed at once, and
 opening, closing and sending a window fade.

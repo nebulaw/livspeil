@@ -628,3 +628,21 @@ fn a_bad_speed_of_one_kind_has_a_location() {
         assert_eq!(err.line, 2, "{src}: {err}");
     }
 }
+
+#[test]
+fn a_profile_of_ones_own_moves_windows_as_its_large_things_unless_it_says() {
+    let own = "profile = \"own\"\n[profiles.own]\n\
+               micro = { response = 0.1, damping = 1.0 }\n\
+               standard = { response = 0.2, damping = 1.0 }\n\
+               large = { response = 0.3, damping = 1.0 }\n";
+    let response = |src: &str| {
+        let config = MotionConfig::parse(src).unwrap();
+        match config.resolve_change(ChangeKind::Move, PropertyKind::Movement) {
+            MotionSpec::Run(Style::Spring(s)) => s.response,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert!((response(own) - 0.3).abs() < 1e-6);
+    let said = format!("{own}window = {{ response = 0.5, damping = 1.0 }}\n");
+    assert!((response(&said) - 0.5).abs() < 1e-6);
+}

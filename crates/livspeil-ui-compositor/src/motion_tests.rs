@@ -9,8 +9,7 @@ use std::time::Duration;
 
 use livspeil_ui_layout::Rect;
 use livspeil_ui_theme::{
-    Interrupt, Motion, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
-    SpringSpec, Style,
+    Interrupt, Motion, MotionConfig, MotionProfile, MotionSpec, PropertyKind, SpringSpec, Style,
 };
 
 use super::*;
@@ -31,13 +30,14 @@ fn config(profile: &str) -> MotionConfig {
             micro: spring,
             standard: spring,
             large: spring,
+            window: spring,
         },
     );
     config
 }
 
 fn style_of(config: &MotionConfig) -> Style {
-    match config.resolve_settled(None, MotionClass::Standard, PropertyKind::Movement) {
+    match config.resolve_settled(None, ChangeKind::Move.class(), PropertyKind::Movement) {
         MotionSpec::Run(style) => style,
         MotionSpec::Instant => panic!("profile should move"),
     }

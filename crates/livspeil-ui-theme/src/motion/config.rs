@@ -25,6 +25,8 @@ pub enum MotionClass {
     Standard,
     /// Panels, window tokens, camera moves. At most two run at once.
     Large,
+    /// The desktop's windows and workspaces.
+    Window,
 }
 
 /// What an animated property does visually; decides the Reduce Motion path.
@@ -45,6 +47,8 @@ pub struct MotionProfile {
     pub standard: Style,
     /// Panels, window tokens, camera moves.
     pub large: Style,
+    /// The desktop's windows and workspaces.
+    pub window: Style,
 }
 
 impl MotionProfile {
@@ -55,6 +59,7 @@ impl MotionProfile {
             MotionClass::Micro => self.micro,
             MotionClass::Standard => self.standard,
             MotionClass::Large => self.large,
+            MotionClass::Window => self.window,
         }
     }
 
@@ -75,6 +80,10 @@ impl MotionProfile {
             duration: 0.24,
             easing: Self::DEFAULT_EASING,
         },
+        window: Style::Curve {
+            duration: 0.44,
+            easing: Easing::Settle,
+        },
     };
     /// A slower bounded curve profile.
     pub const FLUID: MotionProfile = MotionProfile {
@@ -89,6 +98,10 @@ impl MotionProfile {
         large: Style::Curve {
             duration: 0.34,
             easing: Self::DEFAULT_EASING,
+        },
+        window: Style::Curve {
+            duration: 0.62,
+            easing: Easing::Settle,
         },
     };
     /// A slow bounded curve profile for Reduce Motion appearance fades.
@@ -105,6 +118,10 @@ impl MotionProfile {
             duration: 0.42,
             easing: Self::DEFAULT_EASING,
         },
+        window: Style::Curve {
+            duration: 0.77,
+            easing: Easing::Settle,
+        },
     };
     /// Everything instant.
     pub const OFF: MotionProfile = MotionProfile {
@@ -117,6 +134,10 @@ impl MotionProfile {
             easing: Easing::Linear,
         },
         large: Style::Curve {
+            duration: 0.0,
+            easing: Easing::Linear,
+        },
+        window: Style::Curve {
             duration: 0.0,
             easing: Easing::Linear,
         },
@@ -359,10 +380,20 @@ impl MotionConfig {
                     }),
                 }
             };
+            let micro = pick(raw_profile.micro, base.map(|b| b.micro), "micro")?;
+            let standard = pick(raw_profile.standard, base.map(|b| b.standard), "standard")?;
+            let large = pick(raw_profile.large, base.map(|b| b.large), "large")?;
             let profile = MotionProfile {
-                micro: pick(raw_profile.micro, base.map(|b| b.micro), "micro")?,
-                standard: pick(raw_profile.standard, base.map(|b| b.standard), "standard")?,
-                large: pick(raw_profile.large, base.map(|b| b.large), "large")?,
+                micro,
+                standard,
+                large,
+                // One of the person's own may leave it out: windows then move as
+                // its large things do.
+                window: pick(
+                    raw_profile.window,
+                    base.map(|b| b.window).or(Some(large)),
+                    "window",
+                )?,
             };
             config.profiles.insert(name, profile);
         }
@@ -502,6 +533,7 @@ struct RawProfile {
     micro: Option<Spanned<RawSpring>>,
     standard: Option<Spanned<RawSpring>>,
     large: Option<Spanned<RawSpring>>,
+    window: Option<Spanned<RawSpring>>,
 }
 
 #[derive(Deserialize)]

@@ -43,9 +43,10 @@ impl ChangeKind {
     #[must_use]
     pub fn class(self) -> MotionClass {
         match self {
-            Self::Open | Self::Close | Self::Fade => MotionClass::Micro,
-            Self::Send | Self::Move | Self::Resize => MotionClass::Standard,
-            Self::Workspace => MotionClass::Large,
+            Self::Fade => MotionClass::Micro,
+            Self::Open | Self::Close | Self::Send | Self::Move | Self::Resize | Self::Workspace => {
+                MotionClass::Window
+            }
         }
     }
 
