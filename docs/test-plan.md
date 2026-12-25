@@ -284,7 +284,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J73 | Fill, with the built-in settings and with `[changes.resize] speed = 0.5` | It takes the time the settings say (A58) |
 | J74 | Resize a tile while its app goes; drag a tile and press mod+F | Every window goes to its place, fully opaque (A58) |
 | J75 | Send a window away; its app closes before it is gone | It goes on fading where it is seen (A58) |
-| J77 | A window goes to fill and is sent back half way, its app drawing two frames after it is told (A104, A105; golden `picture-in-motion.png`) | The picture fills the window in each of six moments; the title bar keeps its height |
+| J77 | Films (`tests/films`, goldens `film-built-*.png` and `.txt`): a window grows to fill, shrinks back, is turned round after 8 frames, and a tile is halved; the app draws two frames after it is told | Every frame as a sheet of pictures and a table: content, what the app drew, how it is seen, scale, bare and cut. A change of the motion is a diff of the table |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was

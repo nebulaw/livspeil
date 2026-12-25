@@ -5,10 +5,8 @@
 //! compared with `goldens/<name>.png` (plan sections J, J50, and K, K10).
 //! `UPDATE_GOLDEN=1` accepts new pictures; look at them.
 
-use std::cell::Cell;
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::time::Duration;
 
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
@@ -16,7 +14,7 @@ use livspeil_live::app_icon::load;
 use livspeil_live::apps::{AppEntry, parse};
 use livspeil_live::launcher::Recents;
 use livspeil_live::{
-    AppPicture, Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
+    Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
@@ -185,140 +183,6 @@ impl Client for Pictured {
     }
 }
 
-/// A program that draws as a terminal does: rows of text at one size, on a
-/// picture as large as it was told when it last drew.
-struct Terminal {
-    told: Rc<Cell<Size>>,
-    drawn: Rc<Cell<Size>>,
-}
-
-impl Client for Terminal {
-    fn start(&mut self, out: &mut Outbox) {
-        out.send(Request::OpenWindow {
-            title: "Terminal".into(),
-            app_id: "test.terminal".into(),
-            size: Size::new(240.0, 176.0),
-        });
-    }
-
-    fn event(&mut self, event: ClientEvent, _: &mut Outbox) {
-        if let ClientEvent::Configure(_, configure) = event {
-            self.told.set(configure.size);
-        }
-    }
-
-    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
-        let size = self.drawn.get();
-        let grey = |l| livspeil_ui_theme::Color::oklch(l, 0.0, 0.0, 1.0);
-        let picture = livspeil_ui_layout::Rect::new(0.0, 0.0, size.width, size.height);
-        let mut rows = div().key("picture").absolute(picture).bg(grey(0.28)).clip();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-        for row in 0..(size.height / 20.0) as u8 {
-            let columns = (size.width / 9.0) as usize;
-            let words = "ls -la crates/livspeil-live/src/stage show.rs strip.rs changes.rs "
-                .repeat(1 + columns / 60);
-            let line = livspeil_ui_layout::Rect::new(
-                8.0,
-                4.0 + 20.0 * f32::from(row),
-                size.width - 16.0,
-                20.0,
-            );
-            rows = rows.child(
-                div().key(format!("row-{row}")).absolute(line).clip().child(
-                    livspeil_ui_core::text(words)
-                        .font_size(13.0)
-                        .text_color(grey(0.9)),
-                ),
-            );
-        }
-        div().w_full().h_full().clip().child(rows)
-    }
-
-    fn picture(&self, _: SurfaceId) -> Option<AppPicture> {
-        let size = self.drawn.get();
-        Some(AppPicture {
-            size,
-            drawn_for: size,
-        })
-    }
-}
-
-/// `shots` in rows of `columns`, a line between them.
-fn sheet(shots: &[RgbaImage], columns: usize) -> RgbaImage {
-    let (w, h) = (shots[0].width as usize + 2, shots[0].height as usize + 2);
-    let (width, height) = (w * columns, h * shots.len().div_ceil(columns));
-    let mut data = [120, 120, 120, 255].repeat(width * height);
-    for (n, shot) in shots.iter().enumerate() {
-        let (left, top) = ((n % columns) * w, (n / columns) * h);
-        for (y, row) in shot.data.chunks(shot.width as usize * 4).enumerate() {
-            let at = ((top + y) * width + left) * 4;
-            data[at..at + row.len()].copy_from_slice(row);
-        }
-    }
-    RgbaImage {
-        width: u32::try_from(width).unwrap(),
-        height: u32::try_from(height).unwrap(),
-        data,
-    }
-}
-
-/// A window goes to fill the workspace and is sent back half way, and its app
-/// draws for each size two frames after it is told (A104, A105; the owner's
-/// report on Eden 0.1.13): in every frame the picture fills the window below
-/// the title bar, and the title bar keeps its height. Six moments, by rows.
-#[test]
-fn j77_an_apps_picture_moves_with_its_window() {
-    let (told, drawn) = (Rc::new(Cell::default()), Rc::new(Cell::default()));
-    let app = Terminal {
-        told: told.clone(),
-        drawn: drawn.clone(),
-    };
-    let mut f = fx(560.0, 380.0, 0.0, |live| {
-        live.launch(Launch::User, Box::new(app)).unwrap();
-    });
-    let live = f.m.live;
-    let answer = |f: &mut Fx| {
-        drawn.set(told.get());
-        live.update(&mut f.h.app, |l, cx| {
-            let ids: Vec<SurfaceId> = l.desktop().stack().map(|s| s.id()).collect();
-            ids.into_iter().for_each(|id| l.redraw(id));
-            cx.notify();
-        });
-    };
-    answer(&mut f);
-    f.h.run_until_idle(1000);
-    let id = f.id("Terminal");
-    let mut shots = vec![f.shot().1];
-    let begin = |f: &mut Fx, command| {
-        live.update(&mut f.h.app, |l, cx| {
-            l.command(command).unwrap();
-            cx.notify();
-        });
-    };
-    begin(&mut f, Command::Fill(id));
-    for n in 1..=8 {
-        if n == 3 {
-            answer(&mut f);
-        }
-        let (_, image) = f.shot();
-        if [2, 4, 8].contains(&n) {
-            shots.push(image);
-        }
-    }
-    begin(&mut f, Command::Restore(id));
-    for n in 1..=9 {
-        if n == 3 {
-            answer(&mut f);
-        }
-        let (_, image) = f.shot();
-        if [4, 9].contains(&n) {
-            shots.push(image);
-        }
-    }
-    let image = sheet(&shots, 2);
-    check("picture-in-motion", &image);
-}
-
 /// A program with one window whose content is opaque and light, as an
 /// app's picture is: it fills the content to the window's edges.
 struct Opaque;
@@ -341,6 +205,8 @@ impl Client for Opaque {
             .bg(livspeil_ui_theme::Color::oklch(0.85, 0.0, 0.0, 1.0))
     }
 }
+
+mod films;
 
 const LONG: &str = "A focused window whose title is much too long for its title bar";
 
