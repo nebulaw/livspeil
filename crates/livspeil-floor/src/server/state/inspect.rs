@@ -244,8 +244,8 @@ impl Window {
         );
     }
 
-    /// The configure handshake: what was sent and whether the client
-    /// answered.
+    /// The configure handshake: the size that was sent and whether the
+    /// client answered it.
     fn inspect_configure(&self, out: &mut Inspector<'_>) {
         let sent = self
             .sent_size

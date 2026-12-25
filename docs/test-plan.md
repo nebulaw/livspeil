@@ -552,6 +552,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N248 | Hold a tile by its title bar while another window opens beside it (A107, `nested/motion.rs`) | Its app is asked for nothing while it is held, and for the smaller place when it is let go |
 | N249 | A tile whose width is no whole number, at scale 1.5, back to floating (A107, `nested/motion.rs`) | The app is asked for whole sizes, and its picture is at its own size and covers the window all the way |
 | N250 | A tile shrinks beside a new window that has the keyboard; press into it while it is on its way, and draw no frame (A107, A99, `nested/motion.rs`) | Its app has the keyboard before it hears the press |
+| N251 | A client answered its size; it is told it lost the keyboard and draws nothing; then a new size, and another (A107, `state/configure_tests.rs`) | The first new size goes at once; the next waits for the answer to that one, also when the keyboard changes again meanwhile |
 | N252 | A client commits pictures one size behind what it acknowledged, whole and in cells (A105) | Each is for the size it was begun for |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and

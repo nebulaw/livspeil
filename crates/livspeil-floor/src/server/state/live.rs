@@ -174,10 +174,11 @@ impl ServerState {
     }
 
     /// Send window `index` its pending state. A new size waits while the
-    /// client has not answered the last configure (acked it and
-    /// committed), [`ANSWER_WAIT`] at most: a client is never asked for
-    /// sizes faster than it draws them, and always gets the last one.
-    /// Other changes (focus, states) go at once.
+    /// client has not answered the last one (acked it and committed),
+    /// [`ANSWER_WAIT`] at most: a client is never asked for sizes faster
+    /// than it draws them, and always gets the last one. Other changes
+    /// (focus, states) go at once, and are not to be answered: many apps
+    /// draw nothing for them, and a size that follows would wait for that.
     pub(super) fn send_configure(&mut self, index: usize) {
         let w = &mut self.windows[index];
         let Some(toplevel) = w.toplevel().cloned() else {
@@ -220,7 +221,9 @@ impl ServerState {
             toplevel.send_pending_configure()
         };
         if let Some(serial) = sent {
-            w.configured = Some((serial, Instant::now()));
+            if resized {
+                w.configured = Some((serial, Instant::now()));
+            }
             w.sent_size = size;
         }
     }

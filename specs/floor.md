@@ -738,7 +738,9 @@ Sizes: Live sends a configure for every size a window is seen at while it
 is resized, by hand or by the desktop; the Floor sends the newest only once
 the app answered the last
 one (acked it and committed), or after 100 ms. Focus and state changes go
-at once.
+at once and are not to be answered: many apps draw nothing for them, and a
+size that follows (a window that gets the keyboard and more room at once)
+does not wait for that (N251).
 
 Scale: Live sends its scale with the output. Apps are told it as
 `wp_fractional_scale_v1`, with `wp_viewporter` served, and rounded up as

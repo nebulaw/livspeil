@@ -7,6 +7,8 @@ mod budget;
 mod client_files;
 mod clients;
 mod compositor;
+#[cfg(test)]
+mod configure_tests;
 mod content;
 mod content_kind;
 mod dmabuf_planes;
@@ -553,7 +555,8 @@ struct Window {
     child_content: HashMap<SurfacePartId, PartState>,
     /// What it is as an `xdg_popup`, if it is one.
     popup: Option<Popup>,
-    /// The configure sent and not answered yet, and when.
+    /// The configure that asked for the size last sent, while it is not
+    /// answered, and when it went.
     configured: Option<(Serial, Instant)>,
     /// The size last sent.
     sent_size: Option<(i32, i32)>,
