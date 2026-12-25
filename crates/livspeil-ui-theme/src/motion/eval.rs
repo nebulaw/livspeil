@@ -7,12 +7,15 @@
 //! passed in, nothing here reads a clock or keeps state.
 //!
 //! - A curve from rest is `from + (to - from) * E(t / D)`.
-//! - A curve that continues a motion is the cubic Hermite from
+//! - [`Easing::Settle`] continues a motion in its own shape, with the speed
+//!   added: it takes as long to settle from any speed as from rest.
+//! - Any other curve that continues a motion is the cubic Hermite from
 //!   `(from, velocity)` to `(to, 0)`. Moving fast for the distance left, its
 //!   duration shrinks to `3 * distance / speed`, never below `D / 4`: toward
 //!   the target that is what keeps it from overshooting. A release moving
 //!   away keeps the full duration so a visible frame carries its velocity,
-//!   then turns; with no distance left it bumps for `D / 4`.
+//!   then turns; with no distance left it bumps for `D / 4`. `Settle` shrinks
+//!   by the same rule, from a much higher speed.
 //! - A spring is the analytic step, capped at [`MAX_MOTION_SECONDS`].
 //!
 //! A value's components share one duration, set by the dominant motion (the
@@ -22,7 +25,7 @@
 //! A spring moves each component by itself. Every input is untrusted: a
 //! number that is not finite ends the motion at its target.
 
-use super::style::Style;
+use super::style::{Easing, SETTLE, Style, settling_speed};
 
 /// The longest any motion runs, in seconds: a curve's duration is clamped
 /// to it and a spring still moving then is at its target.
@@ -142,13 +145,25 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
             Style::Spring(_) => Clock::Over,
             Style::Curve { duration, easing } => {
                 let full = duration.min(MAX_MOTION_SECONDS);
+                let settles = easing == Easing::Settle;
                 let d = if continuing {
-                    self.continuing_duration(target, full)
+                    // The most time each can take without passing the target.
+                    let pace = if settles { SETTLE } else { 3.0 };
+                    self.continuing_duration(target, full, pace)
                 } else {
                     full
                 };
                 if t >= d {
                     Clock::Over
+                } else if settles {
+                    let (value, slope) = easing.value_and_slope(t / d);
+                    let (kick, kick_slope) = settling_speed(t / d);
+                    Clock::Settling {
+                        value,
+                        rate: slope / d,
+                        kick: kick * d,
+                        kick_rate: kick_slope,
+                    }
                 } else if continuing {
                     Clock::Hermite { s: t / d, d }
                 } else {
@@ -162,14 +177,14 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
         }
     }
 
-    /// How long a curve continuing a motion takes: `3 * distance / speed`,
+    /// How long a curve continuing a motion takes: `pace * distance / speed`,
     /// between a quarter of `full` and `full`, of the dominant motion. A
     /// component moving away from its target receives a continuous quarter-
     /// duration bonus, preserving a visible release frame before turning.
     /// Otherwise the dominant motion (distance left plus speed times `full`)
     /// is weighted so steeply that a lesser one barely has a say, yet
     /// continuously: no switch between components.
-    fn continuing_duration(&self, target: &R, full: f32) -> f32 {
+    fn continuing_duration(&self, target: &R, full: f32, pace: f32) -> f32 {
         let away = self
             .components(target)
             .any(|(from, velocity, to)| (to - from) * velocity < 0.0);
@@ -188,7 +203,7 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
         }
         // `min` first: a quotient that is not a number becomes `full`.
         let release_bonus = if away { full * 0.25 } else { 0.0 };
-        (3.0 * distance / speed + release_bonus)
+        (pace * distance / speed + release_bonus)
             .min(full)
             .max(full * 0.25)
     }
@@ -211,7 +226,15 @@ enum Clock {
         value: f32,
         rate: f32,
     },
-    /// A curve continuing a motion: progress `s` of `d` seconds.
+    /// A curve that settles: eased progress and its change per second, and
+    /// where a speed of 1 at the start has it, with the change of that.
+    Settling {
+        value: f32,
+        rate: f32,
+        kick: f32,
+        kick_rate: f32,
+    },
+    /// Another curve continuing a motion: progress `s` of `d` seconds.
     Hermite {
         s: f32,
         d: f32,
@@ -236,13 +259,23 @@ fn component(clock: Clock, from: f32, v: f32, to: f32, rest: Rest) -> (f32, f32,
         Clock::Eased { value, rate } if delta.abs() >= rest.distance => {
             (from + delta * value, delta * rate, false)
         }
+        Clock::Settling {
+            value,
+            rate,
+            kick,
+            kick_rate,
+        } if !still => (
+            from + delta * value + v * kick,
+            delta * rate + v * kick_rate,
+            false,
+        ),
         Clock::Hermite { s, d } if !still => {
             let m = v * d;
             let value = from + m * s * (1.0 - s) * (1.0 - s) + delta * s * s * (3.0 - 2.0 * s);
             let velocity = (m * (1.0 - s) * (1.0 - 3.0 * s) + delta * 6.0 * s * (1.0 - s)) / d;
             (value, velocity, false)
         }
-        Clock::Eased { .. } | Clock::Hermite { .. } => (to, 0.0, true),
+        Clock::Eased { .. } | Clock::Settling { .. } | Clock::Hermite { .. } => (to, 0.0, true),
     };
     // Overflow on the way counts as arrived.
     if x.is_finite() && v.is_finite() {

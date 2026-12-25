@@ -575,10 +575,13 @@ fn change_seconds(src: &str, kind: ChangeKind) -> f32 {
 }
 
 #[test]
-fn closing_is_a_little_faster_than_opening_unless_a_person_says_otherwise() {
+fn what_leaves_is_a_little_faster_unless_a_person_says_otherwise() {
     let open = change_seconds("", ChangeKind::Open);
     let close = change_seconds("", ChangeKind::Close);
     assert!((close - 0.85 * open).abs() < 1e-5, "{close} of {open}");
+    let (stay, send) = (ChangeKind::Move, ChangeKind::Send);
+    let (stay, send) = (change_seconds("", stay), change_seconds("", send));
+    assert!((send - 0.85 * stay).abs() < 1e-5, "{send} of {stay}");
     let same = "[changes.close]\nspeed = 1.0\n";
     assert!((change_seconds(same, ChangeKind::Close) - open).abs() < 1e-6);
     // One kind only, on top of the global speed; 0 is instant.

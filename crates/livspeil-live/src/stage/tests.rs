@@ -364,6 +364,89 @@ fn a_window_moves_from_where_it_is_seen_and_only_on_the_shown_workspace() {
     assert!(!f.stage.tree.is_animating());
 }
 
+/// The way left of `from` to `to` after each step, as the motion before the
+/// scene had it (A58, A104): a spring that never overshoots, with the `large`
+/// time of "snappy" as its response, `scale` of it for what leaves.
+fn before(from: f32, speed: f32, scale: f32, step: usize) -> f32 {
+    let omega = std::f32::consts::TAU / (0.24 * scale);
+    #[allow(clippy::cast_precision_loss)]
+    let t = STEP.as_secs_f32() * step as f32;
+    livspeil_ui_theme::spring_step(from, speed, t, omega, 1.0).0
+}
+
+/// However soon a change follows another, it is as quick as it was before
+/// windows were on the scene: also right after one that only looks finished
+/// (A104, the owner's report on Eden 0.1.13).
+#[test]
+fn a_change_right_after_another_is_no_slower() {
+    for wait in [1, 3, 8, 20, 40, 52] {
+        let mut f = fixture("");
+        let w = f.open();
+        f.settle();
+        let home = f.placed(w);
+        f.user(Command::Fill(w));
+        for _ in 0..wait {
+            f.step();
+        }
+        let x = x_of(&f, w);
+        let tree = &f.stage.tree;
+        let speed = tree.velocity(f.node(w), PropKind::Frame).unwrap().0[0];
+        f.user(Command::Restore(w));
+        for step in 1..60 {
+            f.step();
+            let left = x_of(&f, w) - home.x;
+            let was = before(x - home.x, speed, 1.0, step);
+            // Turned round at its very start it swings out less than it did.
+            assert!(
+                left.abs() < was.abs() + 0.01 * home.x,
+                "after {wait} steps, step {step}: {left} left, was {was}"
+            );
+        }
+    }
+}
+
+/// A tile thrown goes home as quickly as one that is put down.
+#[test]
+fn a_thrown_window_goes_home_at_the_pace_it_had() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.stage.hold(w, true);
+    let at = Rect::new(home.x + 300.0, home.y, home.width, home.height);
+    f.stage.drag(w, at);
+    f.stage.let_go(w, Some(home), Some(Vec2::new(1000.0, 0.0)));
+    for step in 1..60 {
+        f.step();
+        let left = x_of(&f, w) - home.x;
+        let was = before(300.0, 1000.0, 1.0, step);
+        assert!((left - was).abs() < 3.0, "step {step}: {left}, was {was}");
+    }
+}
+
+/// What leaves a workspace, closed or sent, takes 0.85 of the time.
+#[test]
+fn a_window_sent_away_leaves_as_quickly_as_it_did() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.user(Command::ToWorkspace {
+        surface: w,
+        index: 1,
+    });
+    let node = f.node(w);
+    for step in 1..30 {
+        f.step();
+        let (at, opacity) = f.on_screen(node);
+        let was = before(1.0, 0.0, 0.85, step);
+        assert!((opacity - was).abs() < 0.01, "{step}: {opacity}, was {was}");
+        let way = 48.0 * (1.0 - was);
+        assert!((at.x - home.x - way).abs() < 0.5, "{step}: {at:?}, {way}");
+    }
+}
+
 #[test]
 fn a_held_window_follows_the_pointer_and_settles_with_its_speed() {
     let mut f = fixture("");

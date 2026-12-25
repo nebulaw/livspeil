@@ -42,6 +42,7 @@ fn styles() -> impl Strategy<Value = Style> {
         Just(Easing::EaseOut),
         Just(Easing::EaseInOut),
         Just(EASE),
+        Just(Easing::Settle),
     ];
     prop_oneof![
         (0.05_f32..1.0, easings).prop_map(|(d, e)| curve(d, e)),
@@ -133,6 +134,22 @@ proptest! {
             last = x.abs();
         }
         prop_assert!(at(m, to, duration).done);
+    }
+
+    /// The same for a curve that settles: from any speed up to the floor's
+    /// edge, toward its target or away from it, it never passes.
+    #[test]
+    fn a_settling_curve_does_not_pass_its_target(
+        distance in 1.0_f32..1000.0,
+        push in -200.0_f32..45.0,
+        duration in 0.05_f32..1.0,
+    ) {
+        let m = motion(0.0, push * distance / duration, curve(duration, Easing::Settle));
+        for i in 1..=200 {
+            let x = at(m, distance, duration * i as f32 / 200.0).value[0];
+            prop_assert!(x <= distance * (1.0 + 1e-5), "passed: {x} of {distance}");
+        }
+        prop_assert!(at(m, distance, duration).done);
     }
 
     #[test]
@@ -356,30 +373,39 @@ fn a_vertical_tangent_has_a_finite_slope() {
     );
 }
 
-/// Windows move as they did before they were on the scene (A58, the owner):
-/// then on a spring that never overshoots, with the `large` time as its
-/// response.
+/// Windows move as they did before they were on the scene (A58, A104, the
+/// owner): then on a spring that never overshoots, with the `large` time as
+/// its response. Also when a motion takes over another, turns round or starts
+/// from a throw: it is no slower than one from rest.
 #[test]
 fn windows_move_as_the_spring_they_had() {
     use livspeil_ui_theme::{MotionProfile, spring_step};
+    let way = 1000.0_f32;
     for (profile, response) in [
         (MotionProfile::SNAPPY, 0.24_f32),
         (MotionProfile::FLUID, 0.34),
         (MotionProfile::CALM, 0.42),
     ] {
-        let motion = Motion {
-            from: [0.0],
-            velocity: [0.0],
-            style: profile.window,
-        };
         let omega = std::f32::consts::TAU / response;
-        for ms in 0..1000_u16 {
-            let t = f32::from(ms) / 1000.0;
-            let now = motion.sample([1000.0], t, Rest::of(0.001)).value[0];
-            let (left, _) = spring_step(-1000.0, 0.0, t, omega, 1.0);
-            let before = 1000.0 + left;
-            // Half a percent of the way: the lengths are round numbers.
-            assert!((now - before).abs() < 5.0, "{ms} ms: {now}, was {before}");
+        // At rest, turning round, thrown away from home, and overtaken by a
+        // change that sends it further the same way.
+        for speed in [0.0, 0.5, -500.0, -4000.0, 1500.0] {
+            let motion = Motion {
+                from: [0.0],
+                velocity: [speed],
+                style: profile.window,
+            };
+            for ms in 0..1000_u16 {
+                let t = f32::from(ms) / 1000.0;
+                let now = motion.sample([way], t, Rest::of(0.001)).value[0];
+                let (left, _) = spring_step(-way, speed, t, omega, 1.0);
+                let before = way + left;
+                // Half a percent of the way: the lengths are round numbers.
+                assert!(
+                    (now - before).abs() < 0.005 * way,
+                    "from {speed} px/s, {ms} ms: {now}, was {before}"
+                );
+            }
         }
     }
 }

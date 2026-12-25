@@ -229,8 +229,12 @@ How motion behaves (owner's decisions, 2026-12-03):
   another, or going back to its place) carries the pointer's speed and
   settles; it bounces only where the person set a spring (owner,
   2026-12-25).
-- **Closing is a little faster** than opening: it takes 0.85 of the time
-  (`[changes.close] speed`).
+- **What leaves is a little faster**: closing, and sending to another
+  workspace, take 0.85 of the time (`[changes.close]` and `[changes.send]`
+  `speed`).
+- **A change is as quick whenever it comes** (owner, 2026-12-26): one that
+  takes over a running motion, or a window that is thrown, needs no longer
+  than one from rest.
 - **Sent windows leave sideways**: a window sent to another workspace (key,
   menu or rule) slides about 48 px toward that workspace's side (the side
   the workspace slide would bring it from) and fades, without scaling. It is

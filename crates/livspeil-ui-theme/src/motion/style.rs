@@ -61,17 +61,27 @@ pub enum Easing {
     /// CSS-style cubic Bézier `(x1, y1, x2, y2)`.
     CubicBezier(f32, f32, f32, f32),
     /// Gathers speed at once and eases gently into place, without passing
-    /// it: nine tenths of the way in a third of the time.
+    /// it: nine tenths of the way in a third of the time. A motion that takes
+    /// over another goes on from its speed in the same shape and at the same
+    /// pace ([`Motion`](super::eval::Motion)).
     Settle,
 }
 
 /// How steep [`Easing::Settle`] is: at 11.5 all but a thousandth of the way is
 /// done when its time is up.
-const SETTLE: f32 = 11.5;
+pub(super) const SETTLE: f32 = 11.5;
 
 /// [`Easing::Settle`] before it is scaled to end at exactly 1.
 fn settling(t: f32) -> f32 {
     1.0 - (1.0 + SETTLE * t) * (-SETTLE * t).exp()
+}
+
+/// What a speed of 1 at the start adds to [`Easing::Settle`] at `t`, and how
+/// fast that changes: it goes out, turns and is nothing at the end. With it
+/// the curve is what a critically damped spring does from that speed.
+pub(super) fn settling_speed(t: f32) -> (f32, f32) {
+    let (now, end) = ((-SETTLE * t).exp(), (-SETTLE).exp());
+    (t * (now - end), (1.0 - SETTLE * t) * now - end)
 }
 
 impl Easing {

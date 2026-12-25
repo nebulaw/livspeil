@@ -443,7 +443,7 @@ impl ChangeKind {
     pub fn class(self) -> MotionClass;
     /// The motion scope whose `[overrides.<scope>]` this kind follows.
     pub fn scope(self) -> &'static str;
-    /// How fast this kind moves next to the others of its class when no person's setting says otherwise: closing takes 0.85 of the time opening does (`specs/desk.md`, "How motion behaves").
+    /// How fast this kind moves next to the others of its class when no person's setting says otherwise: what leaves, closed or sent away, takes 0.85 of the time (`specs/desk.md`, "How motion behaves").
     pub fn builtin_speed(self) -> f32;
     /// The name used in `motion.toml` (`[changes.<name>]`).
     pub fn name(self) -> &'static str;
