@@ -36,7 +36,7 @@ Other compositors (Hyprland, niri, Smithay's anvil, KWin) are sources of ideas, 
 - **Keep the pace.** Something new is placed in an area, or named as new scope that changes the plan.
 - **No god files, and no number for it.** Size is a judgement of readability and responsibility, not a limit to count lines against; do not state a line count as the rule anywhere (owner, 2026-12-17).
 - **Spend context like money.** Read what the task needs and no more: `rg` for names and rules, line ranges for code, a short Python script when a read needs joining or counting, never a whole file to find one thing. Before each task decide who does it: the lead, for a change it can hold in a few reads; a subagent with a brief that names the files, lines and invariants, for a change that needs many reads or long runs, so its reading stays out of the lead's context (owner, 2026-12-18).
-- **Test in proportion to the change.** A small change (values, spacing, a widget's look, wording) runs only the tests it touches, not the full gate; see "Before you finish any task" (owner, 2026-12-24).
+- **Test in proportion to the change.** A small change (values, spacing, a widget's look, wording) runs only the tests it touches, not the full gate; see "Before you finish any task" (owner, 2026-12-24). Inside a large change too: while iterating, only the tests of what is being changed (a module filter, one test file, one film); the suites of the crates touched once, before the commit; the full gate and the probes once per candidate, on the final tree, not after each round of review fixes (owner, 2026-12-26).
 - **Learn and adapt.** When the owner says how to work better, record it in this section in the same turn.
 
 ## Keep tool output small (context budget)
@@ -47,6 +47,8 @@ Read `docs/api/<crate>.md` and the crate docs (`//!` in `src/lib.rs`) before the
 
 ## Before you finish any task
 A small change runs `cargo fmt` and the targeted tests of what it touches (`cargo test -p <crate> --test <name>`, with its goldens looked at), and that is enough to commit it and build a candidate. The full gate is for the rest: a feature or refactor, a public API, a dependency, the kernel, the renderer or the frame path, and once before a push to `main`.
+
+A large change is tested in three steps, each run as seldom as it can be. While iterating: only the tests of what is being changed, by a filter (`cargo test -p livspeil-live --lib stage::`, `--test nested motion::`, `--test goldens j77`). Before its commit: the whole suites of the crates it touches, once. Before it merges: the full gate, and the probes where the frame path changed, once, on the final tree; a fix that comes out of a review runs its own tests and then that one run.
 
 The full gate is `cargo xtask check`. It must pass: `cargo fmt`, `cargo clippy -D warnings`, tests, and (if installed) `cargo deny check` and `reuse lint`.
 
