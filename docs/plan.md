@@ -522,8 +522,8 @@ Now, in this order (2026-12-18):
 3. Done: the rest of A64, one record of a frame's flight, and the host's
    state split by owner, seat-verified in Eden 0.1.11.
 4. Done: A58, Desk, windows and workspaces on the scene (S4, S5, S6), which
-   also retired Live's spring adapter: windows in Eden 0.1.13 and 0.1.14
-   (seat-verified), workspaces in 0.1.15 (seat check open).
+   also retired Live's spring adapter: windows in Eden 0.1.13 and 0.1.14,
+   and workspaces in 0.1.15 (seat-verified).
 5. Next: the messages between core and shell (D121), then the everyday
    desktop (F14): menubar, dock, status and controls,
    notifications, Settings and the settings store, accounts and logging in,
@@ -670,7 +670,7 @@ Each stage leaves a working desktop and deletes what it replaces.
 Between stages 2 and 3 come the core and shell messages and the everyday
 desktop on them (D121, F14), in one process.
 
-Stage 1 status (done 2026-12-26, workspaces' seat check open):
+Stage 1 status (done 2026-12-26, seat-verified):
 `livspeil-ui-compositor`'s `Tree` is a headless, `Send + Sync` retained tree
 with atomic changes, shared-theme motion, property clamping, bounded
 departures and events, and adversarial tests. Live's windows and workspaces
