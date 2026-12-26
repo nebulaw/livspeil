@@ -146,6 +146,9 @@ pub struct Frame {
     pub stats: FrameStats,
 }
 
+/// Notified for what [`App::observe_pointer`] tells. Entities count from 1.
+pub(crate) const POINTER: EntityId = EntityId(0);
+
 /// The application context.
 pub struct App {
     next_id: u64,
@@ -181,6 +184,8 @@ pub struct App {
     pub(crate) tasks: Vec<Task>,
     pub(crate) task_seq: u64,
     pub(crate) timers: Vec<Timer>,
+    /// How many timers were ever set.
+    pub(crate) timers_set: u64,
     /// A layer property changed since the last frame.
     pub(crate) positions_changed: bool,
     /// Counter behind the two revisions below.
@@ -272,6 +277,7 @@ impl App {
             tasks: Vec::new(),
             task_seq: 0,
             timers: Vec::new(),
+            timers_set: 0,
             positions_changed: false,
             revision: 0,
             content_revision: 0,
@@ -1507,6 +1513,7 @@ impl App {
             InputEvent::Pointer(e) => self.dispatch_pointer(e),
             InputEvent::PointerLeft => {
                 self.input.pointer = None;
+                self.notify(POINTER);
                 self.set_hovered(Vec::new());
             }
             InputEvent::Key(e)
@@ -1535,10 +1542,30 @@ impl App {
         self.flush_effects();
     }
 
+    /// Move the focus to what the press on `path` is on.
+    fn focus_pressed(&mut self, path: &[ElementId]) {
+        for id in path.iter().rev() {
+            match self.tree.nodes.get(id) {
+                Some(n) if n.keeps_focus => return,
+                Some(n) if n.tab_index.is_some() => return self.set_focus(Some(*id), false),
+                _ => {}
+            }
+        }
+        self.set_focus(None, false);
+    }
+
+    /// Run `f` whenever the pointer moves, over whatever it is, or leaves the
+    /// window, or the app takes or frees it ([`App::grab_pointer`]), until
+    /// `owner` is released. Where it is then: [`App::pointer_position`].
+    pub fn observe_pointer(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static) {
+        self.observe_for(owner, POINTER, f);
+    }
+
     fn dispatch_pointer(&mut self, ev: PointerEvent) {
         let pos = ev.position;
         self.input.pointer = Some(pos);
         self.input.modifiers = ev.modifiers;
+        self.notify(POINTER);
         match ev.kind {
             PointerKind::Move => {
                 let hit = self.hit_path(pos);
@@ -1569,17 +1596,7 @@ impl App {
             PointerKind::Down(button) => {
                 self.input.button = Some(button);
                 let path = self.hit_path(pos);
-                let focusable = path
-                    .iter()
-                    .rev()
-                    .find(|id| {
-                        self.tree
-                            .nodes
-                            .get(id)
-                            .is_some_and(|n| n.tab_index.is_some())
-                    })
-                    .copied();
-                self.set_focus(focusable, false);
+                self.focus_pressed(&path);
                 self.input.cancelled = false;
                 self.press(&path, pos);
                 self.input.tracker.reset();

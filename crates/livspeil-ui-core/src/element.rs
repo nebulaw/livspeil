@@ -301,6 +301,7 @@ pub struct Element {
     pub(crate) tab_index: Option<i32>,
     pub(crate) focus_scope: bool,
     pub(crate) focus_home: bool,
+    pub(crate) keeps_focus: bool,
     pub(crate) key_context: Option<SharedString>,
     pub(crate) layer: Option<Layer>,
     pub(crate) cull: bool,
@@ -394,6 +395,7 @@ impl Element {
             tab_index: None,
             focus_scope: false,
             focus_home: false,
+            keeps_focus: false,
             key_context: None,
             layer: None,
             cull: false,
@@ -860,6 +862,14 @@ impl Element {
     #[must_use]
     pub fn focus_home(mut self) -> Self {
         self.focus_home = true;
+        self
+    }
+
+    /// A press here leaves the focus where it is: for a menubar or a tool
+    /// bar, which act on what has it.
+    #[must_use]
+    pub fn keeps_focus(mut self) -> Self {
+        self.keeps_focus = true;
         self
     }
 

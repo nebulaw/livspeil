@@ -240,6 +240,8 @@ impl App {
     pub fn focus_prev(&mut self);
     /// Route an input event.
     pub fn dispatch(&mut self, event: InputEvent);
+    /// Run `f` whenever the pointer moves, over whatever it is, or leaves the window, or the app takes or frees it ([`App::grab_pointer`]), until `owner` is released.
+    pub fn observe_pointer(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static);
     /// Dispatch a named action from the focused element up to the root.
     pub fn dispatch_action(&mut self, action: &str) -> bool;
     /// Hand a velocity (px/s) to an element's translation spring, for example a drag's release velocity.
@@ -579,6 +581,8 @@ impl Element {
     pub fn focus_scope(mut self) -> Self;
     /// The window's home for keys: with nothing focused (a press on something that takes no focus, the focused element removed), keys, text and actions go here as if it were focused, instead of to the window alone, so an app's shortcuts are never ...
     pub fn focus_home(mut self) -> Self;
+    /// A press here leaves the focus where it is: for a menubar or a tool bar, which act on what has it.
+    pub fn keeps_focus(mut self) -> Self;
     /// Key context for keymap bindings (`[contexts.<name>]`).
     pub fn key_context(mut self, name: impl Into<SharedString>) -> Self;
     /// Pointer handler for `filter` events in `phase`.

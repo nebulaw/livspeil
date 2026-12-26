@@ -81,6 +81,7 @@ impl App {
     /// docs), or with [`PointerGrab::Free`] to let it go.
     pub fn grab_pointer(&mut self, grab: PointerGrab) {
         self.element_state_mut::<GrabState>(SLOT).0 = grab;
+        self.notify(crate::app::POINTER);
     }
 
     /// How the app asked for the pointer to be held (hosts read it).

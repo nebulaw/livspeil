@@ -21,6 +21,8 @@ pub(crate) struct Timer {
     pub(crate) owner: EntityId,
     key: &'static str,
     at: Instant,
+    /// The order they were set in.
+    number: u64,
     then: Then,
 }
 
@@ -42,10 +44,12 @@ impl App {
         then: impl FnOnce(&mut App) + 'static,
     ) {
         self.timers.retain(|t| t.owner != owner || t.key != key);
+        self.timers_set += 1;
         self.timers.push(Timer {
             owner,
             key,
             at,
+            number: self.timers_set,
             then: Box::new(then),
         });
     }
@@ -59,19 +63,16 @@ impl App {
     /// Run the timers that are due at `now`, the earliest first (hosts, each
     /// time they wake). One that is set meanwhile waits for the next call.
     pub fn run_timers(&mut self, now: Instant) {
-        if self.next_timer().is_none_or(|at| at > now) {
-            return;
+        let last = self.timers_set;
+        // One at a time: each may replace or end others that are due.
+        while let Some(next) = (self.timers.iter().enumerate())
+            .filter(|(_, t)| t.at <= now && t.number <= last)
+            .min_by_key(|(_, t)| (t.at, t.number))
+            .map(|(index, _)| index)
+        {
+            let timer = self.timers.swap_remove(next);
+            (timer.then)(self);
+            self.flush_effects();
         }
-        let (mut due, later) = std::mem::take(&mut self.timers)
-            .into_iter()
-            .partition::<Vec<_>, _>(|t| t.at <= now);
-        self.timers = later;
-        due.sort_by_key(|t| t.at);
-        for timer in due {
-            if self.exists(timer.owner) {
-                (timer.then)(self);
-            }
-        }
-        self.flush_effects();
     }
 }

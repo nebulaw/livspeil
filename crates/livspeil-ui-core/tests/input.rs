@@ -760,3 +760,76 @@ fn a_drag_given_up_by_another_button_stays_given_up() {
         assert_eq!(*log.borrow(), ["down", "click"], "{order:?}");
     }
 }
+
+/// A tool bar acts on what has the focus: a press on it leaves that there.
+#[test]
+fn a_press_may_leave_the_focus_where_it_is() {
+    let mut h = host(|| {
+        let at = |x| Rect::new(x, 0.0, 100.0, 100.0);
+        let button = div().name("button").size(50.0, 50.0);
+        div()
+            .size(400.0, 400.0)
+            .focusable()
+            .child(div().name("field").absolute(at(0.0)).focusable())
+            .child(
+                div()
+                    .name("bar")
+                    .absolute(at(100.0))
+                    .keeps_focus()
+                    .child(button),
+            )
+            .child(
+                div()
+                    .name("in-bar")
+                    .absolute(at(200.0))
+                    .keeps_focus()
+                    .child(div().name("search").size(50.0, 50.0).focusable()),
+            )
+    });
+    let field = h.app.find("field");
+    h.click(10.0, 10.0);
+    assert_eq!(h.app.focused(), field);
+    h.click(110.0, 10.0);
+    assert_eq!(h.app.focused(), field, "a button in the bar");
+    h.click(210.0, 10.0);
+    assert_eq!(
+        h.app.focused(),
+        h.app.find("search"),
+        "but a field in it takes it"
+    );
+}
+
+#[test]
+fn an_observer_hears_of_the_pointer_wherever_it_is() {
+    use livspeil_ui_core::PointerGrab;
+    let mut h = host(|| {
+        let over = div().name("over").size(100.0, 100.0);
+        div().size(400.0, 400.0).child(over.on_pointer(
+            PointerFilter::Move,
+            Phase::Capture,
+            |_, cx| cx.stop_propagation(),
+        ))
+    });
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let (owner, l) = (h.app.new_model(()), log.clone());
+    h.app.observe_pointer(owner.id(), move |app| {
+        l.borrow_mut()
+            .push((app.pointer_position(), app.pointer_grab()));
+    });
+    let at = Point::new(10.0, 10.0);
+    h.pointer_move(at.x, at.y);
+    h.app.grab_pointer(PointerGrab::Locked);
+    h.app.grab_pointer(PointerGrab::Free);
+    h.app.dispatch(InputEvent::PointerLeft);
+    let (free, locked) = (PointerGrab::Free, PointerGrab::Locked);
+    let heard = [
+        (Some(at), free),
+        (Some(at), locked),
+        (Some(at), free),
+        (None, free),
+    ];
+    assert_eq!(*log.borrow(), heard);
+    h.app.release(owner.id());
+    h.pointer_move(20.0, 20.0);
+    assert_eq!(log.borrow().len(), heard.len());
+}

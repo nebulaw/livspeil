@@ -72,3 +72,17 @@ fn a_timer_that_repeats_runs_once_a_wake() {
         assert_eq!(log.borrow().len(), wake);
     }
 }
+
+/// Both are due, and the first sets the second for later.
+#[test]
+fn a_due_timer_can_still_be_replaced() {
+    let (mut app, owner, log, t) = fixture();
+    note(&mut app, t + S * 2, owner.id(), "b", &log);
+    let (id, late) = (owner.id(), log.clone());
+    app.at(t + S, id, "a", move |app| {
+        note(app, t + S * 9, id, "b", &late)
+    });
+    app.run_timers(t + S * 3);
+    assert!(log.borrow().is_empty());
+    assert_eq!(app.next_timer(), Some(t + S * 9));
+}
