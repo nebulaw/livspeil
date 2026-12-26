@@ -267,6 +267,12 @@ impl MotionConfig {
             if kind == PropertyKind::Movement {
                 return MotionSpec::Instant;
             }
+            // What would move fades instead. A window's length is for a way
+            // to go; a fade that long is only slow.
+            let class = match class {
+                MotionClass::Window => MotionClass::Standard,
+                other => other,
+            };
             self.profile_named("calm").style(class).without_overshoot()
         } else {
             self.profile_named(profile_name).style(class)

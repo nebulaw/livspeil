@@ -69,13 +69,11 @@ impl ChangeKind {
 
     /// How fast this kind moves next to the others of its class when no
     /// person's setting says otherwise: what leaves, closed or sent away,
-    /// takes 0.85 of the time, and a nudge half of it (`specs/desk.md`, "How
-    /// motion behaves").
+    /// takes 0.85 of the time (`specs/desk.md`, "How motion behaves").
     #[must_use]
     pub fn builtin_speed(self) -> f32 {
         match self {
             Self::Close | Self::Send => 1.0 / 0.85,
-            Self::Nudge => 2.0,
             _ => 1.0,
         }
     }

@@ -596,10 +596,10 @@ fn what_leaves_is_a_little_faster_unless_a_person_says_otherwise() {
     assert_eq!(change_seconds(src, ChangeKind::Open), 0.0);
 }
 
-/// A nudge ends where it starts, begun at a speed: it takes half the time of
-/// a move, whether that is a curve or a spring.
+/// A nudge ends where it starts, begun at a speed: it takes the time of a
+/// move, whether that is a curve or a spring.
 #[test]
-fn a_nudge_takes_half_the_time_of_a_move() {
+fn a_nudge_takes_the_time_of_a_move() {
     let out_and_back = |src: &str| {
         let config = MotionConfig::parse(src).unwrap();
         let spec = config.resolve_change(ChangeKind::Nudge, PropertyKind::Movement);
@@ -622,19 +622,30 @@ fn a_nudge_takes_half_the_time_of_a_move() {
         f32::from((1..5000).find(there).expect("it ends")) / 1000.0
     };
     let took = out_and_back("");
-    let half = change_seconds("", ChangeKind::Move) / 2.0;
-    assert!(
-        took <= half + 0.001 && took > half * 0.6,
-        "{took} of {half}"
-    );
+    let all = change_seconds("", ChangeKind::Move);
+    assert!(took <= all + 0.001 && took > all * 0.6, "{took} of {all}");
     let spring = "{ response = 0.4, damping = 1.0 }";
     let mine = format!(
         "profile = \"mine\"\n[profiles.mine]\nmicro = {spring}\nstandard = {spring}\n\
          large = {spring}\nwindow = {spring}\n"
     );
     let quick = out_and_back(&mine);
-    let slow = out_and_back(&format!("{mine}[changes.nudge]\nspeed = 1.0\n"));
+    let slow = out_and_back(&format!("{mine}[changes.nudge]\nspeed = 0.5\n"));
     assert!((slow / quick - 2.0).abs() < 0.3, "{quick} and {slow}");
+}
+
+/// Under Reduce Motion what would move fades instead, and soon: a window's
+/// length is for a way to go.
+#[test]
+fn a_fade_instead_of_a_motion_is_short() {
+    let config = MotionConfig::parse("reduce_motion = true").unwrap();
+    for kind in [ChangeKind::Workspace, ChangeKind::Open, ChangeKind::Close] {
+        let spec = config.resolve_change(kind, PropertyKind::Appearance);
+        let MotionSpec::Run(Style::Curve { duration, .. }) = spec else {
+            panic!("{kind:?} fades");
+        };
+        assert!(duration <= 0.28, "{kind:?}: {duration}");
+    }
 }
 
 #[test]

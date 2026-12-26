@@ -678,6 +678,56 @@ fn a_drag_that_started_always_ends_once() {
     }
 }
 
+/// What moves by itself is caught by the press: its drag starts there, before
+/// it is gone from under the pointer. Not dragged, it is given up at the
+/// release, and the press was a click; and only while the element says so.
+#[test]
+fn a_drag_at_press_starts_with_the_press() {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let moving = Rc::new(std::cell::Cell::new(true));
+    let (l, m) = (log.clone(), moving.clone());
+    let build = move || {
+        let (drags, clicks, m) = (l.clone(), l.clone(), m.clone());
+        let handle = div()
+            .size(50.0, 50.0)
+            .on_drag(move |ev, _| drags.borrow_mut().push(format!("{:?}", ev.phase)))
+            .drag_at_press(move |_| m.get())
+            .on_click(move |_, _| clicks.borrow_mut().push("click".into()));
+        div().w_full().h_full().child(handle)
+    };
+    let mut app = App::new();
+    let view = app.new_view(Fn0(Box::new(build)));
+    app.set_root(view);
+    let mut h = TestHost::new(app, Size::new(400.0, 400.0));
+    h.run_until_idle(20);
+    let heard = || std::mem::take(&mut *log.borrow_mut());
+    h.pointer_down(10.0, 10.0);
+    assert_eq!(heard(), ["Start"], "with the press");
+    h.pointer_move(11.0, 10.0);
+    assert_eq!(heard(), ["Move"], "from the first pixel");
+    h.pointer_up(11.0, 10.0);
+    assert_eq!(heard(), ["Cancel", "click"], "it was no drag");
+    h.pointer_down(10.0, 10.0);
+    h.pointer_move(30.0, 10.0);
+    // Back where it began it is a drag all the same.
+    h.pointer_move(10.0, 10.0);
+    h.pointer_up(10.0, 10.0);
+    assert_eq!(heard(), ["Start", "Move", "Move", "End"]);
+    // Escape gives it up once, and the release is no click.
+    h.pointer_down(10.0, 10.0);
+    h.key("escape");
+    h.pointer_up(10.0, 10.0);
+    assert_eq!(heard(), ["Start", "Cancel"]);
+    // At rest it takes the threshold, as any drag.
+    moving.set(false);
+    h.pointer_down(10.0, 10.0);
+    h.pointer_move(11.0, 10.0);
+    assert!(heard().is_empty());
+    h.pointer_move(20.0, 10.0);
+    h.pointer_up(20.0, 10.0);
+    assert_eq!(heard(), ["Start", "End"]);
+}
+
 /// Another button gives a drag up for good: until every button is up nothing
 /// is dragged or clicked again (A58).
 #[test]

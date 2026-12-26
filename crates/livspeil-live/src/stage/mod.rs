@@ -147,9 +147,10 @@ impl Stage {
     }
 
     /// Something the person asked for cannot be done: the workspace that is
-    /// shown goes a little `toward` (a unit vector) and comes back.
-    pub(crate) fn nudge(&mut self, toward: Vec2) {
-        let changes = self.book.nudge(toward, self.moves);
+    /// shown goes a little `toward` (a unit vector) and comes back, and
+    /// further if nothing else would show it (`far`).
+    pub(crate) fn nudge(&mut self, toward: Vec2, far: bool) {
+        let changes = self.book.nudge(toward, far, self.moves);
         self.apply(changes);
     }
 
@@ -232,6 +233,18 @@ impl Stage {
     /// opaque; `None` when there is none.
     fn seen_space(&self, id: WorkspaceId) -> Option<(Vec2, f32)> {
         self.book.group_seen(id, &self.tree)
+    }
+
+    /// Whether workspaces are still on their way.
+    fn is_sliding(&self) -> bool {
+        self.book.is_sliding()
+    }
+
+    /// Whether window `id` is seen moving, by itself or with a workspace that
+    /// slides.
+    fn is_window_moving(&self, id: SurfaceId) -> bool {
+        let node = self.node(id);
+        node.is_some_and(|node| self.book.is_moving(node, &self.tree))
     }
 
     /// Whether the window of `node` stands still whatever workspaces do: it is

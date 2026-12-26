@@ -289,14 +289,31 @@ How motion behaves (owner's decisions, 2026-12-03):
   where they belong; they move only with their group. A second switch
   during a slide lands it and starts from there, or with
   `[changes.workspace] interrupt = "continue"` goes on from what is seen.
+- **What moves is caught by the press** (owner, 2026-12-26, Eden 0.1.15
+  candidate 1; A114). A drag begins once the pointer has gone 3 px, and by
+  then a window that moves is gone from under it. So a press on the title bar
+  or an edge of a window that is seen moving, by itself or with its
+  workspace, takes it at once (`Element::drag_at_press`,
+  `Show::is_window_moving`). Let go without a drag it goes on to its place,
+  and the press was a click. While an edge is held a slide waits
+  (`Strip::wait`): the edge stays under the pointer, the tiles stay beside
+  each other, and only the side that is dragged changes; let go, the slide
+  goes on. It does not wait while windows of a removed workspace stand still
+  (below): it is what brings the others beside them. Of a tile that is still
+  on its way only the split under the pointer is dragged, and tiles trade
+  places only once they are where they are seen.
+- **A crossfade does not go dark.** Under Reduce Motion the workspace that
+  leaves stays until the one that comes covers most of it, and then fades: two
+  that are half there would let the black behind them through, a flicker. It
+  goes on from what is seen, whatever `interrupt` says. After a removal there
+  is nothing left to fade, and the other workspace is there at once.
 - **What stands still is not on the strip.** Workspaces slide together, on
   one strip of the scene (`stage/strip.rs`). A window that has to stand still
   meanwhile is taken off it, into the root of the scene, where nothing moves
   it (`Book::lift`): the windows of a workspace that was removed while it was
   shown, as the one they go to slides in under them, and a window the
   pointer takes by its title bar during a slide, which stays under the
-  pointer. One that is taken by an edge stays in its workspace, beside its
-  neighbours. When the
+  pointer. When the
   switch is over they join their workspace, which is where they are then
   (`Book::join`); a second switch takes them along with it. So no motion runs
   against the slide to hold them in place. One that is closing fades where
@@ -396,9 +413,10 @@ and `desk.workspace.next` / `prev`; every other action happens once per
 press, so holding mod+F or mod+Q does not flip or close again and again.
 A key whose action is refused, or that should move the focused window and
 leaves it where it was (a tile with nothing that way, an edge at its
-limit), bumps the whole shown workspace about 8 px toward the key's
-direction (sideways when it has none) and comes back without overshoot, in
-half the time of a move (`ChangeKind::Nudge`, `[changes.nudge]`), on the
+limit), nudges the whole shown workspace about 8 px toward the key's
+direction (sideways when it has none), 24 px for a window that fills the
+screen, which has no gaps around it to show it, and comes back without
+overshoot, in the time of a move (`ChangeKind::Nudge`, `[changes.nudge]`), on the
 `workspaces` scope: not on a repeat, not during a switch, not
 under Reduce Motion, and not when the refusal is told in words.
 

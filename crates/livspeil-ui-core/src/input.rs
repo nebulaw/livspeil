@@ -333,7 +333,8 @@ pub struct ClickEvent {
 /// Drag gesture phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
-    /// Moved past the drag threshold.
+    /// Moved past the drag threshold, or pressed, where the element's
+    /// `drag_at_press` says so.
     Start,
     /// Moved.
     Move,
@@ -341,8 +342,9 @@ pub enum DragPhase {
     End,
     /// Escape or another button was pressed during the drag, or its element
     /// is gone or takes no drags any more: put things back as they were
-    /// before it started. A drag that started always gets this or `End`,
-    /// once. No `End` follows, and nothing is clicked or dragged until the
+    /// before it started. Also the release of a drag that began with the press
+    /// and never went past the threshold, which may be a click. A drag that
+    /// started always gets this or `End`, once. Otherwise no `End` follows, and nothing is clicked or dragged until the
     /// buttons are released. (Losing window focus releases the button, which
     /// ends the drag with `End`.)
     Cancel,
@@ -361,6 +363,9 @@ pub struct DragEvent {
     pub delta: Vec2,
     /// Pointer velocity (px/s), from the last ~100 ms of samples.
     pub velocity: Vec2,
+    /// The pointer went past the drag threshold since the press: only a drag
+    /// that began with the press (`drag_at_press`) may not have yet.
+    pub moved: bool,
 }
 
 impl DragEvent {

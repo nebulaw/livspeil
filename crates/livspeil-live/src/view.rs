@@ -257,7 +257,7 @@ impl Render for WindowView {
 /// The key of a window view's layer.
 const FRAME: &str = "frame";
 
-/// What a desktop key needs besides the desktop: the stage to bump a
+/// What a desktop key needs besides the desktop: the stage to nudge a
 /// window on, and whether the key is a repeat.
 #[derive(Clone)]
 struct Keys {
@@ -269,7 +269,7 @@ struct Keys {
 
 /// Do what `act` does, to the focused window if it is about one. A
 /// refusal that needs no words (and an act that should move the focused
-/// window but leaves it where it was) bumps the focused window toward the
+/// window but leaves it where it was) nudges the shown workspace toward the
 /// act's direction, or sideways, unless the key is held and repeating.
 fn run(keys: &Keys, app: &mut App, act: Act) {
     let live = keys.live;
@@ -304,7 +304,11 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
         let p = d.step(1.0);
         Vec2::new(p.x, p.y)
     });
-    keys.stage.borrow_mut().nudge(app, toward);
+    // One that fills the screen has no gaps around it to show it.
+    let fills = |s: &Surface| s.is_filled() || s.is_fullscreen();
+    let desktop = live.read(app).desktop();
+    let far = before.is_some_and(|(id, _)| desktop.surface(id).is_some_and(fills));
+    keys.stage.borrow_mut().nudge(app, toward, far);
     drive(app, keys.view, &keys.stage);
 }
 

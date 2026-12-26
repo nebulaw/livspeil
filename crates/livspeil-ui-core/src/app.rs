@@ -46,6 +46,8 @@ struct DragState {
     start: Point,
     last: Point,
     active: bool,
+    /// The pointer went past the drag threshold.
+    moved: bool,
 }
 
 struct Dragging {
@@ -1539,9 +1541,11 @@ impl App {
                 self.set_hovered(hit.clone());
                 if let Some(mut d) = self.input.drag {
                     self.input.tracker.push(ev.time, pos);
+                    let far = (pos - d.start).length() >= DRAG_THRESHOLD;
+                    d.moved |= far;
                     let phase = if d.active {
                         Some(DragPhase::Move)
-                    } else if (pos - d.start).length() >= DRAG_THRESHOLD {
+                    } else if far {
                         d.active = true;
                         Some(DragPhase::Start)
                     } else {
@@ -1585,6 +1589,7 @@ impl App {
                     self.set_flag(&path[at + 1..], false, false);
                     self.press(&path[..=at], pos);
                 }
+                self.catch(pos);
             }
             PointerKind::Up(button) if self.input.given_up.contains(&button) => {
                 self.input.given_up.retain(|b| *b != button);
@@ -1607,7 +1612,11 @@ impl App {
                     .unwrap_or_else(|| self.hit_path(pos));
                 self.dispatch_pointer_path(&path, PointerFilter::Up, &ev);
                 let drag = self.input.drag.take();
-                if let Some(d) = drag.filter(|d| d.active) {
+                if let Some(d) = drag.filter(|d| d.active && !d.moved) {
+                    // Caught by the press and let go: no drag, maybe a click.
+                    self.fire_drag(d, DragPhase::Cancel, pos, Vec2::ZERO);
+                }
+                if let Some(d) = drag.filter(|d| d.active && d.moved) {
                     self.input.tracker.push(ev.time, pos);
                     let delta = pos - d.last;
                     self.fire_drag(d, DragPhase::End, pos, delta);
@@ -1669,7 +1678,23 @@ impl App {
                 start: pos,
                 last: pos,
                 active: false,
+                moved: false,
             });
+    }
+
+    /// The press at `pos` starts the drag itself where the element says so
+    /// ([`crate::Element::drag_at_press`]).
+    fn catch(&mut self, pos: Point) {
+        let Some(mut d) = self.input.drag.filter(|d| !d.active) else {
+            return;
+        };
+        let when = self.node_handlers(d.target);
+        let when = when.and_then(|(_, h)| h.drag_at_press.clone());
+        if when.is_some_and(|when| when(self)) {
+            d.active = true;
+            self.input.drag = Some(d);
+            self.fire_drag(d, DragPhase::Start, pos, Vec2::ZERO);
+        }
     }
 
     /// Run the pointer handlers of `path`, capture then bubble, until one
@@ -1778,6 +1803,7 @@ impl App {
             position: pos,
             delta,
             velocity: self.input.tracker.velocity(),
+            moved: d.moved,
         };
         let mut cx = EventCx::new(self, d.target, d.target, bounds, Phase::Bubble);
         handler(&event, &mut cx);

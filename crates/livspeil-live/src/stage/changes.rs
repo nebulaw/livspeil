@@ -31,6 +31,9 @@ const SHRUNK: f32 = 0.92;
 const SENT: f32 = 48.0;
 /// How far the workspace goes toward where a key could not take the window.
 const NUDGE: f32 = 8.0;
+/// How many times as far for a window that fills the screen: it has no gaps
+/// around it that show the way.
+const FAR: f32 = 3.0;
 /// How much of a tile shows through while the pointer holds it.
 const HELD_TILE: f32 = 0.1;
 
@@ -84,6 +87,8 @@ pub(crate) struct Moves {
     /// How fast the shown workspace starts to go [`NUDGE`] and come back, in
     /// pixels per second.
     pub(super) nudge: Option<f32>,
+    /// How long a workspace that fades away waits for the one that fades in.
+    pub(super) covered: Duration,
 }
 
 impl Default for Moves {
@@ -103,7 +108,38 @@ impl Moves {
             spaces: moves(ChangeKind::Workspace),
             lands: config.resolve_interrupt(ChangeKind::Workspace) == Interrupt::Finish,
             nudge: nudge(config),
+            covered: covered(config),
         }
+    }
+}
+
+/// When a workspace that fades in covers most of what is behind it. The one
+/// that fades away waits for that: two that are half there at once let the
+/// black behind them through, and the screen would go dark and light again.
+fn covered(config: &MotionConfig) -> Duration {
+    const MOST: f32 = 0.8;
+    const PARTS: u16 = 256;
+    let spec = config.resolve_change(ChangeKind::Workspace, PropertyKind::Appearance);
+    let MotionSpec::Run(style) = spec.without_overshoot() else {
+        return Duration::ZERO;
+    };
+    let lasts = lasts(style);
+    let motion = Motion {
+        from: [0.0],
+        velocity: [0.0],
+        style,
+    };
+    let time = |part: u16| lasts * f32::from(part) / f32::from(PARTS);
+    let there = |part: &u16| motion.sample([1.0], time(*part), Rest::of(0.004)).value[0] >= MOST;
+    let part = (0..=PARTS).find(there).unwrap_or(PARTS);
+    Duration::try_from_secs_f32(time(part)).unwrap_or_default()
+}
+
+/// How long a motion in `style` lasts, or most of one with a spring.
+fn lasts(style: Style) -> f32 {
+    match style {
+        Style::Curve { duration, .. } => duration,
+        Style::Spring(spring) => spring.response,
     }
 }
 
@@ -118,11 +154,8 @@ fn nudge(config: &MotionConfig) -> Option<f32> {
     let MotionSpec::Run(style) = spec.without_overshoot() else {
         return None;
     };
-    // It turns well before either is over.
-    let lasts = match style {
-        Style::Curve { duration, .. } => duration,
-        Style::Spring(spring) => spring.response,
-    };
+    // It turns well before that is over.
+    let lasts = lasts(style);
     let motion = Motion {
         from: [0.0],
         velocity: [TRIED],
@@ -155,6 +188,8 @@ enum Grip {
     Free,
     /// It moves with the pointer, as large as it was when it was taken.
     Moved,
+    /// The pointer has an edge, and has not moved it yet.
+    Edge,
     /// The pointer sets its size.
     Sized,
 }
@@ -382,9 +417,9 @@ impl Book {
         });
         self.strip.follow(
             &order,
-            desk.shown,
-            desk.width,
+            (desk.shown, desk.width),
             moves,
+            tree,
             &mut self.names,
             &mut out,
         );
@@ -418,7 +453,10 @@ impl Book {
         }
         // Last: nothing that stays is in a group that goes.
         self.leave_groups(&order, &mut out);
-        self.strip.remove_gone(&order, &mut out);
+        if self.strip.remove_gone(&order, &mut out) {
+            self.join(Vec2::ZERO, tree, &mut out);
+        }
+        self.go_on(&mut out);
         out
     }
 
@@ -586,10 +624,11 @@ impl Book {
 
     /// The pointer takes window `id`, which is seen at `seen` in what it is
     /// in. To move it (`aside`), it stays where it is on the screen, also
-    /// while the workspace it is on slides. To resize it, it stays where it is
-    /// in its workspace, and goes with that: the sides that are not dragged
-    /// are the desktop's, and so are the tiles beside it. Returns where it was
-    /// taken, on the screen or in its workspace.
+    /// while the workspace it is on slides. To resize it, it stays in its
+    /// workspace, beside its neighbours, and a slide waits until it is let go
+    /// ([`Self::go_on`]): the pointer has the edge, and the sides that are not
+    /// dragged are where the desktop has them. Returns where it was taken, on
+    /// the screen or in its workspace.
     pub(super) fn hold(
         &mut self,
         id: SurfaceId,
@@ -598,14 +637,20 @@ impl Book {
         aside: bool,
         tree: &Tree,
     ) -> Option<(Rect, Vec<Change>)> {
+        // Windows that stand still: the slide brings the rest beside them, and
+        // does not wait.
+        let beside = self.windows.values().any(|p| is_still(tree, p.node));
         let p = self.windows.get_mut(&id).filter(|p| p.away.is_none())?;
-        p.grip = Grip::Moved;
+        p.grip = if aside { Grip::Moved } else { Grip::Edge };
         let mut out = Vec::new();
         let slides = self.strip.is_sliding() && self.strip.shown() == Some(p.space);
         if aside && slides && !is_still(tree, p.node) {
             let by = self.strip.offset(p.space, tree)?;
             (seen.x, seen.y) = (seen.x + by.x, seen.y + by.y);
             lift(p.node, Vec2::ZERO, tree, &mut out);
+        }
+        if !aside && !beside {
+            self.strip.wait(tree, &mut out);
         }
         out.extend([
             now(p.node, frame(seen)),
@@ -663,7 +708,9 @@ impl Book {
             },
             None => animate(p.node, frame(rect), kind),
         };
-        vec![placed, now(p.node, Prop::Dim(0.0))]
+        let mut out = vec![placed, now(p.node, Prop::Dim(0.0))];
+        self.go_on(&mut out);
+        out
     }
 
     /// How far from its place the group of `space` is seen, and how opaque.
@@ -675,9 +722,36 @@ impl Book {
         Some((self.strip.offset(space, tree)?, opacity))
     }
 
+    /// Whether workspaces are still on their way.
+    pub(super) fn is_sliding(&self) -> bool {
+        self.strip.is_sliding()
+    }
+
+    /// A slide that waited goes on when no edge is held any more, whatever
+    /// became of the window it was of.
+    fn go_on(&mut self, out: &mut Vec<Change>) {
+        let edge = |p: &Placed| matches!(p.grip, Grip::Edge | Grip::Sized);
+        if !self.windows.values().any(edge) {
+            self.strip.go_on(&mut self.names, out);
+        }
+    }
+
+    /// Whether the window of `node` is seen moving, by itself or with a
+    /// workspace that slides (a nudge is too little to lose the pointer).
+    pub(super) fn is_moving(&self, node: NodeId, tree: &Tree) -> bool {
+        let moves = |kind| {
+            let speed = tree.velocity(node, kind);
+            speed.is_some_and(|v| v.0.iter().any(|c| *c != 0.0))
+        };
+        let slides = self.strip.is_sliding() && !is_still(tree, node);
+        slides || moves(PropKind::Frame) || moves(PropKind::Translate)
+    }
+
     /// See [`Strip::nudge`].
-    pub(super) fn nudge(&mut self, toward: Vec2, moves: Moves) -> Vec<Change> {
+    pub(super) fn nudge(&mut self, toward: Vec2, far: bool, moves: Moves) -> Vec<Change> {
         let mut out = Vec::new();
+        let times = if far { FAR } else { 1.0 };
+        let toward = Vec2::new(toward.x * times, toward.y * times);
         self.strip.nudge(toward, moves, &mut out);
         out
     }

@@ -285,7 +285,10 @@ pub(crate) fn window(
         title_bar
     } else {
         let shared = shared.clone();
-        title_bar.on_drag(move |ev, cx| drag_title(&shared, id, tiled, ev, cx))
+        let stage = shared.stage.clone();
+        title_bar
+            .on_drag(move |ev, cx| drag_title(&shared, id, tiled, ev, cx))
+            .drag_at_press(move |_| stage.borrow().is_window_moving(id))
     };
 
     let body = div()
@@ -570,10 +573,20 @@ fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &
         wanted
     } else {
         let desktop = live.read(cx).desktop();
-        desktop.reachable(id, wanted).unwrap_or(from.origin())
+        let reachable = |at| desktop.reachable(id, at).unwrap_or(from.origin());
+        // One caught at the side of the screen, with little of it to see yet,
+        // stays under the pointer until it is let go.
+        let whole = reachable(from.origin()) == from.origin();
+        if whole || ev.phase == DragPhase::End {
+            reachable(wanted)
+        } else {
+            wanted
+        }
     };
-    // The tile a dragged tile would trade places with, under the pointer.
-    let other = tiled.then(|| {
+    // The tile a dragged tile would trade places with, under the pointer. Not
+    // while the tiles still slide in: they are not seen where they will be.
+    let still = !shared.stage.borrow().is_sliding();
+    let other = (tiled && ev.moved && still).then(|| {
         let at = Point::new(drag.at.x, drag.at.y);
         let desktop = live.read(cx).desktop();
         desktop
@@ -681,6 +694,7 @@ fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
     let corner = (edge.left || edge.right) && (edge.top || edge.bottom);
     let thick = if corner { CORNER } else { EDGE };
     let shared = shared.clone();
+    let stage = shared.stage.clone();
     div()
         .key(edge.key)
         .name(format!("resize:{}", edge.key))
@@ -719,6 +733,7 @@ fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
         })
         .cursor(edge.cursor)
         .on_drag(move |ev, cx| resize(&shared, id, edge, ev, cx))
+        .drag_at_press(move |_| stage.borrow().is_window_moving(id))
 }
 
 /// The resize handle at `edge` of window `id` is dragged.
@@ -738,10 +753,18 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         }
         return;
     };
+    if !ev.moved && ev.phase != DragPhase::Cancel {
+        // Caught by the press: nothing is resized before the pointer moves.
+        return;
+    }
     let d = DesktopDrag::of(ev, cx).total;
-    let rect = resized(base, edge, d.x, d.y);
     let (rect, tiles) = {
         let desktop = live.read(cx).desktop();
+        // A tile that was still on its way: only the split under the pointer
+        // is dragged, and its other sides are the desktop's.
+        let tile = desktop.surface(id).filter(|s| s.is_tiled());
+        let base = tile.map_or(base, |tile| with_edge(tile.rect(), edge, base));
+        let rect = resized(base, edge, d.x, d.y);
         let rect = desktop.fitted(id, rect).unwrap_or(base);
         let tiles = desktop
             .placed_tiles(id, rect)
@@ -777,6 +800,20 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
 fn give_up_resize(shared: &Shared, cx: &mut EventCx<'_>) {
     shared.stage.borrow_mut().let_all_go(cx, |_| None);
     shared.drive(cx);
+}
+
+/// `place` with the sides of `edge` where `seen` has them.
+fn with_edge(place: Rect, edge: Edge, seen: Rect) -> Rect {
+    let side = |taken: bool, seen: f32, place: f32| if taken { seen } else { place };
+    let (left, top) = (
+        side(edge.left, seen.x, place.x),
+        side(edge.top, seen.y, place.y),
+    );
+    let (right, bottom) = (
+        side(edge.right, seen.right(), place.right()),
+        side(edge.bottom, seen.bottom(), place.bottom()),
+    );
+    Rect::new(left, top, right - left, bottom - top)
 }
 
 /// `base` with the sides of `edge` moved by `dx`, `dy`, never narrower or

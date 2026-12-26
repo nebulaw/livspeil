@@ -544,7 +544,8 @@ fn j17_with_reduce_motion_windows_are_placed_at_once_and_fade() {
         f.h.app.opacity_of(one).unwrap(),
         f.h.app.opacity_of(two).unwrap(),
     );
-    assert!(a > 0.0 && a < 1.0 && b > 0.0 && b < 1.0, "{a} {b}");
+    assert!(b > 0.0 && b < 1.0, "it fades in: {b}");
+    assert!(a > 0.0, "over the one it replaces: {a}");
     f.settle();
     assert_eq!(f.h.app.opacity_of(one), Some(0.0));
     assert_eq!(f.h.app.opacity_of(two), Some(1.0));
@@ -1495,13 +1496,13 @@ fn j44_a_refused_key_bumps_the_workspace_and_springs_back() {
     // A filled window cannot move: it bumps left and comes back.
     f.h.key(&format!("{MOD}-shift-left"));
     let (lo, hi) = travel(&mut f, "Window 1");
-    assert!(lo < -4.0 && lo > -8.5, "about 8 px: {lo}");
+    assert!(lo < -20.0 && lo > -24.5, "about 24 px: {lo}");
     assert!(hi < 0.5, "no overshoot: {hi}");
     assert_eq!(f.seen(f.el("window:Window 1")), as_view(f.rect("Window 1")));
     // Without a direction, sideways.
     f.h.key(&format!("{MOD}-7"));
     let (lo, hi) = travel(&mut f, "Window 1");
-    assert!(hi > 4.0 && hi < 8.5 && lo > -0.5, "{lo} {hi}");
+    assert!(hi > 20.0 && hi < 24.5 && lo > -0.5, "{lo} {hi}");
     // Not on a repeat.
     f.repeat("shift-left");
     let (lo, _) = travel(&mut f, "Window 1");
@@ -3078,4 +3079,239 @@ fn j79_an_edge_dragged_during_a_slide_moves_that_side_only() {
     for (now, was) in after.iter().zip(&before).filter(|(_, was)| was.x < 20.0) {
         assert!((now.width - was.width).abs() < 0.5, "{now:?}, was {was:?}");
     }
+}
+
+/// Workspace 2, with a window that is wide enough to press, slides in and is
+/// `at` pixels from its place or less.
+fn sliding_in(f: &mut Fx, at: f32) {
+    f.h.key(&format!("{MOD}-2"));
+    f.h.step();
+    while f.seen(f.el("workspace:2")).x > at {
+        f.h.step();
+    }
+    assert!(f.seen(f.el("workspace:2")).x > 5.0, "it slides");
+}
+
+/// A hand presses and moves a frame later and slowly, and what it pressed
+/// moves on meanwhile: a window is caught by the press, not once the pointer
+/// has gone far enough for a drag (the owner, Eden 0.1.15 candidate 1).
+#[test]
+fn j80_a_moving_window_is_caught_by_the_press() {
+    for tiled in [false, true] {
+        let mut f = fx();
+        f.key("n");
+        if tiled {
+            f.key("l");
+            f.key("enter");
+        }
+        f.key("enter");
+        f.key("1");
+        sliding_in(&mut f, 400.0);
+        let before = f.seen(f.el("window:Window 2"));
+        let (x, y) = (before.x + 60.0, before.y + 18.0);
+        f.h.pointer_move(x, y);
+        f.h.pointer_down(x, y);
+        for k in 0..60_u8 {
+            // Still for some frames, then a pixel a frame.
+            let by = f32::from(k.saturating_sub(10));
+            f.h.pointer_move(x + by, y);
+            f.h.step();
+            let off = f.seen(f.el("window:Window 2")).x - before.x - by;
+            assert!(off.abs() < 1.1, "tiled {tiled}, frame {k}: {off} off");
+        }
+        f.h.pointer_up(x + 49.0, y);
+        f.settle();
+        let place = f.rect("Window 2");
+        let seen = f.seen(f.el("window:Window 2"));
+        assert!((seen.x - place.x).abs() < 1.0, "{seen:?}, placed {place:?}");
+        if !tiled {
+            assert!(
+                (place.x - before.x - 49.0).abs() < 1.1,
+                "where it was let go"
+            );
+        }
+    }
+}
+
+/// The same for an edge: the slide waits while it is held, so the edge stays
+/// under the pointer and the tiles beside each other, and goes on after.
+#[test]
+fn j81_an_edge_of_a_moving_window_is_caught_by_the_press() {
+    let mut f = fx();
+    f.key("n");
+    f.key("l");
+    f.key("enter");
+    f.key("enter");
+    let places = |f: &Fx| ["Window 2", "Window 3"].map(|w| f.rect(w));
+    let before = places(&f);
+    f.key("1");
+    sliding_in(&mut f, 300.0);
+    let edge = |f: &Fx| f.seen(f.part("Window 2", &["right"])).center();
+    let at = edge(&f);
+    f.h.pointer_move(at.x, at.y);
+    f.h.pointer_down(at.x, at.y);
+    for k in 0..60_u8 {
+        let by = f32::from(k.saturating_sub(10));
+        f.h.pointer_move(at.x + by, at.y);
+        f.h.step();
+        let off = edge(&f).x - at.x - by;
+        // It is resized once the pointer has gone 3 px, as any window.
+        assert!(off.abs() < 3.1, "frame {k}: {off} off the pointer");
+        let [left, right] = ["Window 2", "Window 3"].map(|w| f.seen(f.el(&format!("window:{w}"))));
+        assert!(
+            (right.x - left.x - left.width - 8.0).abs() < 1.1,
+            "beside each other"
+        );
+    }
+    f.h.pointer_up(at.x + 49.0, at.y);
+    f.settle();
+    assert_eq!(f.seen(f.el("workspace:2")).x, 0.0, "the slide went on");
+    let after = places(&f);
+    assert_eq!(after[0].x, before[0].x);
+    assert!(
+        (after[0].width - before[0].width - 49.0).abs() < 1.1,
+        "{after:?}"
+    );
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(after[0]));
+}
+
+/// Pressed and let go where it is, a moving window goes on to its place, and
+/// trades places with nothing.
+#[test]
+fn j82_a_moving_window_that_is_only_pressed_goes_on() {
+    let mut f = fx();
+    f.key("n");
+    f.key("l");
+    f.key("enter");
+    f.key("enter");
+    let places = |f: &Fx| ["Window 2", "Window 3"].map(|w| f.rect(w));
+    let before = places(&f);
+    f.key("1");
+    for part in ["title", "right"] {
+        sliding_in(&mut f, 300.0);
+        let w = f.seen(f.el("window:Window 2"));
+        let at = if part == "title" {
+            Point::new(w.x + 60.0, w.y + 18.0)
+        } else {
+            f.seen(f.part("Window 2", &["right"])).center()
+        };
+        f.h.pointer_move(at.x, at.y);
+        f.h.pointer_down(at.x, at.y);
+        for _ in 0..5 {
+            f.h.step();
+        }
+        f.h.pointer_up(at.x, at.y);
+        f.settle();
+        assert_eq!(places(&f), before, "{part}");
+        assert_eq!(
+            f.seen(f.el("window:Window 2")),
+            as_view(before[0]),
+            "{part}"
+        );
+        f.key("1");
+    }
+}
+
+/// A tile caught while its workspace slides and dropped on itself trades
+/// places with nothing, though the pointer is where the desktop has another.
+#[test]
+fn j83_a_tile_dropped_during_a_slide_goes_home() {
+    let mut f = fx();
+    f.key("n");
+    f.key("l");
+    f.key("enter");
+    f.key("enter");
+    let places = |f: &Fx| ["Window 2", "Window 3"].map(|w| f.rect(w));
+    let before = places(&f);
+    f.key("1");
+    sliding_in(&mut f, 400.0);
+    let w = f.seen(f.el("window:Window 2"));
+    let (x, y) = (w.x + 300.0, w.y + 18.0);
+    assert!(x > before[1].x, "where the other tile will be");
+    f.h.pointer_move(x, y);
+    f.h.pointer_down(x, y);
+    f.h.pointer_move(x + 6.0, y);
+    f.h.step();
+    f.h.pointer_up(x + 6.0, y);
+    f.settle();
+    assert_eq!(places(&f), before);
+}
+
+/// An edge is taken of a tile that is still on its way to its place: only the
+/// split under the pointer moves (A113).
+#[test]
+fn j84_an_edge_of_a_tile_on_its_way_moves_one_split() {
+    let mut f = fx();
+    f.key("l");
+    for _ in 0..7 {
+        f.key("enter");
+    }
+    let names: Vec<String> = (1..=8).map(|n| format!("Window {n}")).collect();
+    let rects = |f: &Fx| -> Vec<Rect> { names.iter().map(|w| f.rect(w)).collect() };
+    let end = |r: Rect| r.x + r.width;
+    let all = rects(&f);
+    let tile = (0..all.len())
+        .find(|&t| all[t].x > 20.0 && end(all[t]) < W - 20.0)
+        .expect("a tile between two others");
+    // It is dragged away and let go: it goes home.
+    let from = f.title_bar(&names[tile]);
+    f.h.pointer_move(from.x, from.y);
+    f.h.pointer_down(from.x, from.y);
+    f.h.pointer_move(from.x + 8.0, from.y + 60.0);
+    f.h.step();
+    f.h.pointer_up(from.x + 8.0, from.y + 60.0);
+    f.h.step();
+    let seen = f.seen(f.el(&format!("window:{}", names[tile])));
+    let before = rects(&f);
+    assert!(
+        (seen.y - before[tile].y).abs() > 2.0,
+        "on its way: {seen:?}, to {:?}",
+        before[tile]
+    );
+    let at = f.seen(f.part(&names[tile], &["right"])).center();
+    f.h.pointer_move(at.x, at.y);
+    f.h.pointer_down(at.x, at.y);
+    f.h.step();
+    f.h.pointer_move(at.x + 20.0, at.y);
+    f.h.step();
+    f.h.pointer_up(at.x + 20.0, at.y);
+    f.settle();
+    let after = rects(&f);
+    let (was, now) = (before[tile], after[tile]);
+    assert!((now.x - was.x).abs() < 0.5, "{now:?}, was {was:?}");
+    assert!((now.y - was.y).abs() < 0.5, "{now:?}, was {was:?}");
+    assert!(
+        (now.height - was.height).abs() < 0.5,
+        "{now:?}, was {was:?}"
+    );
+    assert!(end(now) > end(was) + 5.0, "{now:?}, was {was:?}");
+}
+
+/// A window of which little is on the screen yet is pressed: it does not jump
+/// to where more of it would show.
+#[test]
+fn j85_a_window_pressed_at_the_side_of_the_screen_stays() {
+    let mut f = fx();
+    f.key("n");
+    f.key("enter");
+    f.key("1");
+    // Slowly, to meet it at the side of the screen.
+    let slow = MotionConfig::parse("[changes.workspace]\nspeed = 0.1\n").unwrap();
+    f.h.app.set_motion(slow);
+    let on_screen = |f: &Fx| W - f.seen(f.el("window:Window 2")).x;
+    f.h.key(&format!("{MOD}-2"));
+    f.h.step();
+    while on_screen(&f) < 10.0 {
+        f.h.step();
+    }
+    assert!(on_screen(&f) < 60.0, "{}", on_screen(&f));
+    let before = f.seen(f.el("window:Window 2"));
+    let (x, y) = (before.x + 5.0, before.y + 18.0);
+    f.h.pointer_move(x, y);
+    f.h.pointer_down(x, y);
+    f.h.step();
+    let seen = f.seen(f.el("window:Window 2"));
+    assert!((seen.x - before.x).abs() < 1.1, "{seen:?}, was {before:?}");
+    f.h.pointer_up(x, y);
+    f.settle();
 }

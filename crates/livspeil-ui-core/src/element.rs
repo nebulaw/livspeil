@@ -15,7 +15,7 @@ use livspeil_ui_layout::style::{
 use livspeil_ui_layout::{Corners, Rect, Style, Transform2D, Vec2, taffy};
 use livspeil_ui_theme::{Color, Easing, Elevation, Material, MotionClass};
 
-use crate::app::EventCx;
+use crate::app::{App, EventCx};
 use crate::entity::{AnyView, Render, View};
 use crate::image::ImageData;
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
@@ -208,6 +208,7 @@ pub enum PointerFilter {
 pub(crate) type PointerHandler = Rc<dyn Fn(&PointerEvent, &mut EventCx<'_>)>;
 pub(crate) type ClickHandler = Rc<dyn Fn(&ClickEvent, &mut EventCx<'_>)>;
 pub(crate) type DragHandler = Rc<dyn Fn(&DragEvent, &mut EventCx<'_>)>;
+pub(crate) type DragAtPress = Rc<dyn Fn(&App) -> bool>;
 pub(crate) type KeyHandler = Rc<dyn Fn(&KeyEvent, &mut EventCx<'_>)>;
 pub(crate) type TextHandler = Rc<dyn Fn(&str, &mut EventCx<'_>)>;
 pub(crate) type ImeHandler = Rc<dyn Fn(&ImeEvent, &mut EventCx<'_>)>;
@@ -219,6 +220,7 @@ pub(crate) struct Handlers {
     pub(crate) pointer: Vec<(PointerFilter, Phase, PointerHandler)>,
     pub(crate) click: Option<ClickHandler>,
     pub(crate) drag: Option<DragHandler>,
+    pub(crate) drag_at_press: Option<DragAtPress>,
     pub(crate) key: Vec<(Phase, KeyHandler)>,
     pub(crate) text: Option<TextHandler>,
     pub(crate) ime: Option<ImeHandler>,
@@ -922,6 +924,17 @@ impl Element {
     #[must_use]
     pub fn on_drag(mut self, f: impl Fn(&DragEvent, &mut EventCx<'_>) + 'static) -> Self {
         self.handlers_mut().drag = Some(Rc::new(f));
+        self
+    }
+
+    /// Start the drag of [`Self::on_drag`] with the press itself while `when`
+    /// says so, and not once the pointer went past the drag threshold: for
+    /// what moves by itself and is caught by the press. If the pointer never
+    /// goes that far the drag is cancelled at its release, and a click is
+    /// still a click.
+    #[must_use]
+    pub fn drag_at_press(mut self, when: impl Fn(&App) -> bool + 'static) -> Self {
+        self.handlers_mut().drag_at_press = Some(Rc::new(when));
         self
     }
 

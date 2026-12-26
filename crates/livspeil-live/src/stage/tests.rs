@@ -736,7 +736,7 @@ fn a_nudge_goes_out_about_eight_pixels_and_comes_back() {
     let w = f.open();
     f.settle();
     let home = x_of(&f, w);
-    f.stage.nudge(Vec2::new(-1.0, 0.0));
+    f.stage.nudge(Vec2::new(-1.0, 0.0), false);
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
     while f.step() {
         lo = lo.min(x_of(&f, w) - home);
@@ -746,10 +746,10 @@ fn a_nudge_goes_out_about_eight_pixels_and_comes_back() {
     assert_eq!(x_of(&f, w), home);
     // A switch in the middle of it still ends where it should.
     f.two_spaces();
-    f.stage.nudge(Vec2::new(0.0, 1.0));
+    f.stage.nudge(Vec2::new(0.0, 1.0), true);
     f.step();
     f.user(Command::ShowWorkspace(1));
-    f.stage.nudge(Vec2::new(0.0, 1.0));
+    f.stage.nudge(Vec2::new(0.0, 1.0), true);
     f.settle();
 }
 
@@ -782,7 +782,7 @@ fn reduce_motion_keeps_the_fades_and_moves_nothing() {
     let (at, opacity) = f.seen(w);
     assert_eq!(at, home);
     assert!(opacity > 0.0 && opacity < 1.0, "a crossfade: {opacity}");
-    f.stage.nudge(Vec2::new(1.0, 0.0));
+    f.stage.nudge(Vec2::new(1.0, 0.0), false);
     f.settle();
     f.close(w);
     f.step();
@@ -846,6 +846,13 @@ fn hostile_orders_end_as_the_desktop_has_it() {
                     f.close(w);
                     None
                 }
+                (3, Some(w)) if next(2) == 0 => {
+                    f.stage.hold_edge(w);
+                    if next(2) == 0 {
+                        f.stage.size(w, Rect::new(10.0, 20.0, 300.0, 200.0));
+                    }
+                    None
+                }
                 (3, Some(w)) => {
                     f.stage.hold(w, next(2) == 0);
                     f.stage.drag(w, Rect::new(10.0, 20.0, 300.0, 200.0));
@@ -857,7 +864,7 @@ fn hostile_orders_end_as_the_desktop_has_it() {
                     None
                 }
                 (6, _) => {
-                    f.stage.nudge(Vec2::new(1.0, 0.0));
+                    f.stage.nudge(Vec2::new(1.0, 0.0), next(2) == 0);
                     None
                 }
                 (7, _) => {
@@ -1324,16 +1331,17 @@ fn a_switch_slides_as_it_did() {
     assert!(step > 30, "{step}");
 }
 
-/// So is the nudge of a refused key: about 8 px in half the time, and it
+/// The nudge of a refused key goes about 8 px and takes the time of a move,
+/// three times as far for a window with no gaps around it to show it; it
 /// follows the settings of workspaces, not of windows.
 #[test]
-fn a_nudge_is_as_it_was_and_follows_the_workspaces() {
-    let nudged = |motion: &str| {
+fn a_nudge_is_seen_and_follows_the_workspaces() {
+    let nudged = |motion: &str, far: bool| {
         let mut f = fixture(motion);
         let w = f.open();
         f.settle();
         let home = f.at(w).x;
-        f.stage.nudge(Vec2::new(1.0, 0.0));
+        f.stage.nudge(Vec2::new(1.0, 0.0), far);
         let mut out = Vec::new();
         for _ in 0..80 {
             f.step();
@@ -1341,13 +1349,15 @@ fn a_nudge_is_as_it_was_and_follows_the_workspaces() {
         }
         out
     };
-    let omega = std::f32::consts::TAU / 0.12;
-    let push = 8.0 * omega * std::f32::consts::E;
-    for (step, out) in nudged("").iter().enumerate() {
-        let was = before(0.0, push, 0.5, step + 1);
-        assert!((out - was).abs() < 0.4, "step {step}: {out}, was {was}");
-    }
-    let most = |motion: &str| nudged(motion).into_iter().fold(0.0_f32, f32::max);
+    let most = |out: Vec<f32>| out.into_iter().fold(0.0_f32, f32::max);
+    // Seen: more than a third of the way out for a tenth of a second.
+    let steps = |far: bool, px: f32| nudged("", far).iter().filter(|x| **x > px).count();
+    let tenth = usize::try_from(100 / STEP.as_millis()).unwrap();
+    assert!(steps(false, 2.7) >= tenth, "{}", steps(false, 2.7));
+    assert!(steps(true, 8.0) >= tenth, "{}", steps(true, 8.0));
+    assert!((23.0..24.1).contains(&most(nudged("", true))));
+    let most = |motion: &str| most(nudged(motion, false));
+    assert!((7.7..8.1).contains(&most("")));
     assert!(most("[overrides.windows]\nspeed = 0\n") > 7.0);
     assert_eq!(most("[overrides.workspaces]\nspeed = 0\n"), 0.0);
     assert_eq!(most("[changes.nudge]\nspeed = 0\n"), 0.0);
@@ -1366,6 +1376,45 @@ fn a_nudge_is_as_it_was_and_follows_the_workspaces() {
     for window in [spring, "{ response = 0.3, damping = 4.0 }"] {
         let most = most(&custom(window));
         assert!((7.0..8.1).contains(&most), "{window}: {most}");
+    }
+}
+
+/// The screen does not go dark while one workspace fades into another, and it
+/// is over soon (the owner, Eden 0.1.15 candidate 1: flickery and slow).
+#[test]
+fn a_crossfade_does_not_go_dark_and_is_short() {
+    let (mut f, [a, b, _]) = three_spaces("reduce_motion = true");
+    f.user(Command::ShowWorkspace(0));
+    let mut steps = 0;
+    while f.step() {
+        steps += 1;
+        let (to, from) = (f.seen(a).1, f.seen(b).1);
+        let covered = 1.0 - (1.0 - to) * (1.0 - from);
+        assert!(covered > 0.95, "step {steps}: {to} over {from}");
+    }
+    let took = STEP * steps;
+    assert!(took < Duration::from_millis(400), "{took:?}");
+    assert_eq!((f.seen(a).1, f.seen(b).1), (1.0, 0.0));
+}
+
+/// Shown again half way, a workspace goes on from how it is seen: nothing
+/// flashes, whatever `interrupt` says.
+#[test]
+fn a_crossfade_turned_round_goes_on_from_what_is_seen() {
+    for rule in ["", "interrupt = \"finish\"\n", "interrupt = \"continue\"\n"] {
+        let (mut f, spaces) = three_spaces(&format!("reduce_motion = true\n{rule}"));
+        let seen = |f: &Fixture| spaces.map(|w| f.seen(w).1);
+        f.user(Command::ShowWorkspace(2));
+        for next in [1, 0, 2, 1] {
+            for _ in 0..9 {
+                f.step();
+            }
+            let before = seen(&f);
+            f.user(Command::ShowWorkspace(next));
+            assert_eq!(seen(&f), before, "{rule}to {next}");
+        }
+        f.settle();
+        assert_eq!(seen(&f), [0.0, 1.0, 0.0]);
     }
 }
 
@@ -1449,8 +1498,10 @@ fn a_crossfade_during_a_slide_is_of_two_workspaces() {
         let (to, other) = if back { (b, a) } else { (a, b) };
         assert_eq!(f.seen(other).1, 0.0, "back {back}: gone");
         assert!(f.seen(c).1 > 0.9, "back {back}: it starts to fade");
-        f.step();
-        f.step();
+        // It fades once the other one is over it.
+        for _ in 0..12 {
+            f.step();
+        }
         let fading = f.seen(c).1;
         assert!(fading > 0.1 && fading < 1.0, "back {back}: {fading}");
         f.settle();
@@ -1481,25 +1532,6 @@ fn a_crossfade_ends_when_the_workspace_that_leaves_is_removed() {
     assert!(!f.stage.is_still(f.node(c)), "nothing slides: in its group");
 }
 
-/// With `continue` a workspace that fades away goes on when a third is shown;
-/// as built in it has landed.
-#[test]
-fn a_second_crossfade_does_what_interrupt_says_to_the_first() {
-    for (rule, goes_on) in [("", false), ("interrupt = \"continue\"\n", true)] {
-        let (mut f, [a, b, c]) = three_spaces(&format!("reduce_motion = true\n{rule}"));
-        f.user(Command::ShowWorkspace(2));
-        for _ in 0..4 {
-            f.step();
-        }
-        let was = f.seen(b).1;
-        assert!(was > 0.1 && was < 1.0, "{was}");
-        f.user(Command::ShowWorkspace(0));
-        assert_eq!(f.seen(b).1, if goes_on { was } else { 0.0 }, "{rule}");
-        f.settle();
-        assert_eq!([a, b, c].map(|w| f.seen(w).1), [1.0, 0.0, 0.0]);
-    }
-}
-
 /// An edge is taken of a carried window that is still coming to its place:
 /// the pointer has it where the desktop has it.
 #[test]
@@ -1518,4 +1550,54 @@ fn an_edge_of_a_carried_window_is_taken_where_the_desktop_has_it() {
     f.stage.let_go(a, None, None);
     f.settle();
     assert_eq!((f.at(a), f.at(b)), (f.placed(a), f.placed(b)));
+}
+
+/// The shown workspace is removed under Reduce Motion: there is nothing left
+/// to fade away over the one that comes, so that is there at once, and the
+/// windows it takes over never go.
+#[test]
+fn a_removed_workspace_does_not_go_dark_without_motion() {
+    let (mut f, [a, b, c]) = three_spaces("reduce_motion = true");
+    f.user(Command::RemoveWorkspace);
+    loop {
+        assert_eq!(f.seen(b).1, 1.0, "the window that was looked at");
+        assert_eq!(f.seen(a).1.max(f.seen(c).1), 1.0, "and what it joins");
+        if !f.step() {
+            break;
+        }
+    }
+}
+
+/// Two switches before anything is drawn: the one that was only to come in is
+/// not seen, and cannot end the fade of the one that comes now.
+#[test]
+fn two_switches_at_once_still_fade() {
+    let (mut f, [a, b, _]) = three_spaces("reduce_motion = true");
+    f.user(Command::ShowWorkspace(2));
+    f.user(Command::ShowWorkspace(0));
+    let mut on_the_way = 0;
+    while f.step() {
+        let seen = f.seen(a).1;
+        on_the_way += usize::from(seen > 0.05 && seen < 0.95);
+        assert!(1.0 - (1.0 - seen) * (1.0 - f.seen(b).1) > 0.95, "no dark");
+    }
+    assert!(on_the_way > 3, "it fades: {on_the_way}");
+}
+
+/// An edge is held while windows of a removed workspace stand still: the
+/// slide does not wait, as it is what brings the rest beside them.
+#[test]
+fn a_slide_under_carried_windows_does_not_wait() {
+    for take_carried in [true, false] {
+        let (mut f, here, carried, _) = mid_carry("", 3);
+        let held = if take_carried { carried } else { here };
+        f.stage.hold_edge(held);
+        for _ in 0..100 {
+            f.step();
+        }
+        assert_eq!(f.at(here).x, f.placed(here).x, "it is there");
+        assert_eq!(f.at(carried).x, f.placed(carried).x);
+        f.stage.let_go(held, None, None);
+        f.settle();
+    }
 }

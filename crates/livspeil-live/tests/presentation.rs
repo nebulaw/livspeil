@@ -51,6 +51,8 @@ use livspeil_ui_widgets::Env;
 
 #[path = "presentation/faults.rs"]
 mod faults;
+#[path = "presentation/keys.rs"]
+mod keys;
 #[path = "presentation/pixels.rs"]
 mod pixels;
 #[path = "presentation/slideshow.rs"]
@@ -186,6 +188,8 @@ fn seat_file(dir: &Path, seat: &str) -> Settings {
 struct Display {
     size: (u32, u32),
     refresh_mhz: u32,
+    /// Keys pressed and released, by evdev code.
+    keys: Vec<(Duration, u32, bool)>,
     /// Called with each frame the screen shows, to read its pixels.
     on_flip: Option<FlipTap>,
     /// What the driver and the seat do wrong, and when.
@@ -201,12 +205,25 @@ impl Default for Display {
         Display {
             size: SIZE,
             refresh_mhz: 60_000,
+            keys: Vec::new(),
             on_flip: None,
             faults: Vec::new(),
             memory: Vec::new(),
             completions: None,
         }
     }
+}
+
+/// The keys at `codes` pressed together at `at` and released soon after.
+fn chord(at: Duration, codes: &[u32]) -> Vec<(Duration, u32, bool)> {
+    let step = Duration::from_millis(5);
+    let count = u32::try_from(codes.len()).unwrap_or(1);
+    let down = (0..)
+        .zip(codes)
+        .map(|(n, code)| (at + step * n, *code, true));
+    let up = (0..).zip(codes.iter().rev());
+    let up = up.map(|(n, code)| (at + step * (count + 4 + n), *code, false));
+    down.chain(up).collect()
 }
 
 /// A probe that cannot run says so and passes, unless the machine is known to
@@ -279,6 +296,7 @@ fn session_on(
         render_node: None,
         record: record.clone(),
         input,
+        keys: display.keys,
         faults: display.faults,
         on_flip: display.on_flip,
     };
@@ -297,7 +315,7 @@ fn session_on(
         &[command],
         settings,
         Output::Headless {
-            screen: options,
+            screen: Box::new(options),
             memory: display.memory,
             completions: display.completions,
         },

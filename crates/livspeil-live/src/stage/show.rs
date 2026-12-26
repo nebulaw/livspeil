@@ -126,10 +126,11 @@ impl Show {
     }
 
     /// The shown workspace goes a little `toward` (a unit vector) and comes
-    /// back: a key asked for what cannot be done.
-    pub(crate) fn nudge(&mut self, app: &mut App, toward: Vec2) {
+    /// back, further if nothing else would show it (`far`): a key asked for
+    /// what cannot be done.
+    pub(crate) fn nudge(&mut self, app: &mut App, toward: Vec2, far: bool) {
         self.stage.set_motion(app.motion());
-        self.stage.nudge(toward);
+        self.stage.nudge(toward, far);
         self.show_moved(app);
     }
 
@@ -138,6 +139,17 @@ impl Show {
     pub(crate) fn hold(&mut self, app: &mut App, id: SurfaceId, dim: bool) {
         self.taken = self.stage.hold(id, dim).map(|seen| (id, seen));
         self.show_moved(app);
+    }
+
+    /// Whether window `id` is seen moving: a press has to catch it, before it
+    /// is gone from under the pointer.
+    pub(crate) fn is_window_moving(&self, id: SurfaceId) -> bool {
+        self.stage.is_window_moving(id)
+    }
+
+    /// Whether workspaces are still on their way.
+    pub(crate) fn is_sliding(&self) -> bool {
+        self.stage.is_sliding()
     }
 
     /// The pointer takes an edge of window `id`, where it is seen.

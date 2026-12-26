@@ -1416,7 +1416,7 @@ pub enum Output {
     /// A screen with no monitor, on a render node (the presentation tests): no input, and nothing published outside the process.
     Headless {
         /// The screen: its mode, its run, its input and its driver's faults.
-        screen: livspeil_floor::session::HeadlessOptions,
+        screen: Box<livspeil_floor::session::HeadlessOptions>,
         /// Windows whose content gets no video memory, and when (D109).
         memory: Vec<crate::nested::MemoryFault>,
         /// When the GPU's completions are held back, as a GPU still busy with the work submitted then, if ever.

@@ -159,9 +159,9 @@ speed = 1.2
 | --------------------- | -------------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `profile`             | string                     | `"snappy"`          | The active profile. It must name a built-in or defined profile.                                                                                                                             |
 | `speed`               | number, 0 to 100           | `1.0`               | The active style's time is divided by `speed`. `0` makes every change instant.                                                                                                              |
-| `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots.                                                                         |
+| `reduce_motion`       | bool                       | `false`             | Movement (position, scale) changes instantly. Appearance (color, opacity) uses the Calm style and never overshoots; what would have moved fades in its `standard` length, not a window's.                                                                         |
 | `interrupt`           | `"continue"` or `"finish"` | per kind, see below | What a new change does to a motion still running on the same property, for every kind of change that has no setting of its own.                                                             |
-| `[changes.<kind>]`    | table                      | none                | `interrupt` and `speed` (0 to 100, times the global speed) for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace`, `nudge` (a key that can do nothing) or `fade`. `close` and `send` have the speed 1.18 unless you set it, so what leaves takes 0.85 of the time; `nudge` has 2, half the time of a move. `workspace` and `nudge` also follow `[overrides.workspaces]`, the others `[overrides.windows]`. An unknown kind is an error with its line.                                            |
+| `[changes.<kind>]`    | table                      | none                | `interrupt` and `speed` (0 to 100, times the global speed) for one kind of change: `open`, `close`, `send`, `move`, `resize`, `workspace`, `nudge` (a key that can do nothing) or `fade`. `close` and `send` have the speed 1.18 unless you set it, so what leaves takes 0.85 of the time. `workspace` and `nudge` also follow `[overrides.workspaces]`, the others `[overrides.windows]`. An unknown kind is an error with its line.                                            |
 | `[profiles.<name>]`   | table                      | built-ins           | `micro`, `standard`, `large` and, if you want, `window`, each an explicit spring `{ response, damping }` today. For a built-in name, a missing class keeps the built-in style, but windows follow a `large` of yours. A custom profile must define the first three. |
 | `[overrides.<scope>]` | table                      | none                | `profile`, `speed` (multiplies the global speed) and `reduce_motion` (replaces the global value) for elements in that motion scope.                                                         |
 
@@ -173,7 +173,8 @@ kind of the new change decides. The first rule that has a value wins: your
 default for the kind (`finish` for `workspace`), the built-in default for
 all (`continue`). A finger or pointer grabbing something in motion always
 continues, whatever is set. A node that takes no input while it leaves never
-jumps. Live Mode's windows and workspaces follow this.
+jumps. Live Mode's windows and workspaces follow this; a crossfade of
+workspaces (Reduce Motion) always continues, as one that landed would flash.
 
 Spring parameters:
 
@@ -203,7 +204,7 @@ Scopes in use:
 | Scope        | What it tunes                                                                                                                                              |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `windows`    | Live Mode's windows: moving, resizing, opening, closing, sending to another workspace.                                                                     |
-| `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion), and the nudge of a key that can do nothing. `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
+| `workspaces` | Live Mode's workspace switch: the slide (a crossfade under Reduce Motion), and the nudge of a key that can do nothing (about 8 px, 24 for a window that fills the screen). `[overrides.workspaces] speed = 0` turns it off without touching window motion. |
 | `picker`     | The launcher's opening and closing (124 and 111 ms at speed 1), its dimming, and every picker's height as the results change.                              |
 
 A scope without an override uses the global values; `[overrides.windows]`

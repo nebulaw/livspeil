@@ -604,6 +604,8 @@ impl Element {
         mut self,
         f: impl Fn(&DragEvent, &mut EventCx<'_>) + 'static,
     ) -> Self;
+    /// Start the drag of [`Self::on_drag`] with the press itself while `when` says so, and not once the pointer went past the drag threshold: for what moves by itself and is caught by the press.
+    pub fn drag_at_press(mut self, when: impl Fn(&App) -> bool + 'static) -> Self;
     /// Key handler in `phase` (focused path), before keymap actions.
     pub fn on_key(
         mut self,
@@ -969,6 +971,8 @@ pub struct DragEvent {
     pub delta: Vec2,
     /// Pointer velocity (px/s), from the last ~100 ms of samples.
     pub velocity: Vec2,
+    /// The pointer went past the drag threshold since the press: only a drag that began with the press (`drag_at_press`) may not have yet.
+    pub moved: bool,
 }
 impl DragEvent {
     /// Total movement since the start.
@@ -978,7 +982,7 @@ impl DragEvent {
 /// Drag gesture phase.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DragPhase {
-    /// Moved past the drag threshold.
+    /// Moved past the drag threshold, or pressed, where the element's `drag_at_press` says so.
     Start,
     /// Moved.
     Move,
