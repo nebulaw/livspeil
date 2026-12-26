@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The stage on the interface's layers: the one place that writes where a
-//! window is seen, how opaque it is and whether it takes input, and that asks
-//! its app for the size it is to draw for. What is drawn
+//! window is seen, how opaque it is and whether it takes input, and that says
+//! what size its app is to draw for. What is drawn
 //! and what the pointer meets both follow the layers, so they never differ.
 
 use std::cell::RefCell;
@@ -18,7 +18,8 @@ use livspeil_ui_core::{App, Layer, Render, View};
 use livspeil_ui_layout::{Transform2D, Vec2};
 
 use super::changes::Desk;
-use super::{Ask, Seen, Stage};
+use super::pace::Pace;
+use super::{Seen, Stage};
 use crate::motion::{Bump, Switch};
 
 /// The stage every window frame and the desktop's keys share.
@@ -30,6 +31,10 @@ struct Laid {
     id: SurfaceId,
     layer: Layer,
     rect: Rect,
+    /// How long its app takes to draw for a size.
+    pace: Pace,
+    /// The size it was said to be seen at last.
+    said: Option<Size>,
 }
 
 /// How the stage says what size a window is seen at: the window, the size of
@@ -90,21 +95,32 @@ impl Show {
     /// The element of window `id` is laid out at `rect` now, on `layer`.
     pub(crate) fn lay(&mut self, app: &mut App, id: SurfaceId, layer: Layer, rect: Rect) {
         if let Some(node) = self.stage.node(id) {
-            let laid = self
-                .laid
-                .entry(node)
-                .or_insert_with(|| Laid { id, layer, rect });
+            let laid = self.laid.entry(node).or_insert_with(|| Laid {
+                id,
+                layer,
+                rect,
+                pace: Pace::default(),
+                said: None,
+            });
             (laid.layer, laid.rect) = (layer, rect);
             self.show(app, node);
         }
     }
 
     /// The picture of window `id` that is there now was drawn for content of
-    /// the size `drawn_for`: a window on its way to another size is shown
-    /// where its app has drawn for.
-    pub(crate) fn drew(&mut self, app: &mut App, id: SurfaceId, drawn_for: Size) {
-        self.stage.drew(id, drawn_for);
-        self.show_moved(app);
+    /// the size `drawn_for`. While something moves, that says how long its app
+    /// takes to draw ([`Pace`]).
+    pub(crate) fn drew(&mut self, id: SurfaceId, drawn_for: Size) {
+        let (moving, now) = (self.is_moving(), self.now);
+        let laid = self
+            .stage
+            .node(id)
+            .and_then(|node| self.laid.get_mut(&node));
+        match laid {
+            Some(laid) if moving => laid.pace.drew(drawn_for, now),
+            Some(laid) => laid.pace.rests(drawn_for),
+            None => {}
+        }
     }
 
     /// The workspace window `id` is drawn in: the one it is on, or the one
@@ -237,20 +253,20 @@ impl Show {
         }
     }
 
-    /// Ask the app of `node` for what it is to draw, and set its layer to how
-    /// the stage has it now.
+    /// Set the layer of `node` to how the stage has it now, and say how large
+    /// it is seen.
     fn show(&mut self, app: &mut App, node: NodeId) {
         let Some(laid) = self.laid.get(&node) else {
             return;
         };
         let (id, layer, rect) = (laid.id, laid.layer, laid.rect);
-        self.ask(app, id);
         let Some(mut seen) = self.stage.seen(node) else {
             self.laid.remove(&node);
             self.gone.push(id);
             layer.set_opacity(app, 0.0);
             return;
         };
+        self.tell(app, node, &seen);
         if self.carried.contains(&node) {
             seen.frame.x -= self.switch.as_ref().map_or(0.0, Switch::offset);
         }
@@ -261,36 +277,17 @@ impl Show {
         layer.set_inert(app, seen.inert);
     }
 
-    /// Ask the app of window `id` for the size it is to draw for
-    /// ([`Stage::ask`]), and tell the stage what it heard: on its way to
-    /// another size the window is shown where its app has drawn for.
-    fn ask(&mut self, app: &mut App, id: SurfaceId) {
-        let Some(tell) = self.teller.0.clone() else {
+    /// Say how large the window of `node` is seen ([`Stage::ask`]): its app
+    /// draws for that.
+    fn tell(&mut self, app: &mut App, node: NodeId, seen: &Seen) {
+        let (Some(tell), Some(laid)) = (self.teller.0.clone(), self.laid.get_mut(&node)) else {
             return;
         };
-        let size = |rect: Rect| Size::new(rect.width, rect.height);
-        match self.stage.ask(id) {
-            Some(Ask::ByHand(size)) => {
-                tell(app, id, size, true);
-            }
-            Some(Ask::There(size)) => {
-                tell(app, id, size, false);
-            }
-            Some(Ask::OnTheWay(rect)) => {
-                if let Some(content) = tell(app, id, size(rect), true) {
-                    self.stage.asked(id, rect, content);
-                }
-            }
-            Some(Ask::Arriving(rect)) => {
-                if let Some(content) = tell(app, id, size(rect), true) {
-                    self.stage.asked(id, rect, content);
-                }
-                // Its picture may be for it already: then it is there.
-                if !self.stage.is_behind(id) {
-                    tell(app, id, size(rect), false);
-                }
-            }
-            None => {}
+        let ask = self.stage.ask(laid.id, seen, laid.pace.lead(), laid.said);
+        laid.said = Some(ask.size);
+        let asked = tell(app, laid.id, ask.size, ask.moving);
+        if let Some(asked) = asked.filter(|_| ask.ahead) {
+            laid.pace.asked(asked, self.now);
         }
     }
 }

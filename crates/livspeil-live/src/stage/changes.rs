@@ -186,12 +186,6 @@ fn frame(r: Rect) -> Prop {
     Prop::Frame(livspeil_ui_layout::Rect::new(r.x, r.y, r.width, r.height))
 }
 
-/// The window of `node` is at `rect` and goes nowhere: one that leaves while
-/// it is shown after its app stays where it is seen.
-pub(super) fn stay(node: NodeId, rect: Rect) -> Change {
-    now(node, frame(rect))
-}
-
 fn flags(node: NodeId, flags: NodeFlags) -> Change {
     Change::Flags { node, flags }
 }

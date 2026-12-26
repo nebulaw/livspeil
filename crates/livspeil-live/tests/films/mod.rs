@@ -181,20 +181,9 @@ impl Film {
     /// Everything comes to rest, and the app has drawn for the size it has.
     /// Nothing of it is kept.
     fn rest(&mut self) {
-        // The app answers each frame: a window waits for it.
-        let mut still = 0;
-        for _ in 0..2000 {
-            self.draw(self.told.get());
-            self.f.h.step();
-            still = if self.f.h.app.needs_frame() {
-                0
-            } else {
-                still + 1
-            };
-            if still == 3 {
-                break;
-            }
-        }
+        self.f.h.run_until_idle(2000);
+        self.draw(self.told.get());
+        self.f.h.run_until_idle(2000);
         self.waits = None;
     }
 

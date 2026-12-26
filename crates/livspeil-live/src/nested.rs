@@ -1461,11 +1461,10 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
 
 /// The window's content: its picture, taking the pointer. The picture is
 /// shown at its own size (`size`, logical pixels) from the top left, never
-/// stretched. While the desktop takes a window to another size, the window
-/// is shown where its app has drawn for, so the picture fills it (D118); by
-/// hand, and with an app that is slower than it is waited for, the last
-/// picture stays sharp and the rest of the content is empty, or the picture is
-/// cut off at the frame.
+/// stretched: while the window changes size faster than the app draws, its
+/// last picture stays sharp and the rest of the content is empty, or the
+/// picture is cut off at the frame. The app is asked for each size on the way
+/// (D117).
 fn content(
     window: WindowId,
     size: Option<(u32, u32)>,
