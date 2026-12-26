@@ -181,6 +181,7 @@ impl Fixture {
             assert_eq!(opacity, if here { 1.0 } else { 0.0 }, "{id}");
             assert_eq!(at, self.placed(id), "{id}");
             assert!(!self.inert(self.node(id)), "{id}");
+            assert!(!self.stage.is_still(self.node(id)), "{id} is in its group");
         }
     }
 }
@@ -1176,4 +1177,212 @@ fn a_window_taken_in_the_last_pixel_of_its_way_stays_as_it_is_seen() {
         from,
         "its app is asked for no other size"
     );
+}
+
+/// Whether two places are the same but for the rounding of sums.
+fn same(a: Rect, b: Rect) -> bool {
+    (a.x - b.x).abs() < 0.01 && (a.y - b.y).abs() < 0.01 && size_of(a) == size_of(b)
+}
+
+impl Fixture {
+    /// Where window `id` is seen on the screen.
+    fn at(&self, id: SurfaceId) -> Rect {
+        self.seen(id).0
+    }
+}
+
+/// Three workspaces with a window each; the middle one, which is shown, is
+/// removed and `steps` later its window is on its way over to a neighbour.
+/// Returns the neighbour's window, the carried one, and the one on the
+/// workspace that is still hidden.
+fn mid_carry(motion: &str, steps: usize) -> (Fixture, SurfaceId, SurfaceId, SurfaceId) {
+    let mut f = fixture(motion);
+    let first = f.open();
+    f.user(Command::AddWorkspace);
+    let middle = f.open();
+    f.user(Command::AddWorkspace);
+    let last = f.open();
+    f.user(Command::ShowWorkspace(1));
+    f.settle();
+    f.user(Command::RemoveWorkspace);
+    for _ in 0..steps {
+        f.step();
+    }
+    let (here, hidden) = if f.desktop.shown_workspace() == 0 {
+        (first, last)
+    } else {
+        (last, first)
+    };
+    (f, here, middle, hidden)
+}
+
+const RULES: [&str; 2] = ["", "interrupt = \"continue\""];
+
+/// The windows of a removed workspace stand still while the one they go to
+/// slides in under them, whatever `interrupt` says.
+#[test]
+fn a_carried_window_stands_still() {
+    for motion in RULES {
+        let (mut f, here, carried, _) = mid_carry(motion, 1);
+        let home = f.placed(carried);
+        let mut slid = 0.0_f32;
+        loop {
+            assert_eq!(f.at(carried), home, "{motion}");
+            slid = slid.max((f.at(here).x - f.placed(here).x).abs());
+            if !f.step() {
+                break;
+            }
+        }
+        assert!(slid > W / 2.0, "the other one slid: {slid}");
+        assert_eq!(f.at(here), f.placed(here));
+    }
+}
+
+/// A second switch takes the carried windows along with their new workspace,
+/// from where they are seen: they do not jump.
+#[test]
+fn a_carried_window_goes_along_with_a_second_switch() {
+    for motion in RULES {
+        let (mut f, here, carried, _) = mid_carry(motion, 3);
+        let home = f.placed(carried);
+        let other = 1 - f.desktop.shown_workspace();
+        f.user(Command::ShowWorkspace(other));
+        assert!(same(f.at(carried), home), "{motion}: no jump");
+        let apart = |f: &Fixture| {
+            let off = |id| f.at(id).x - f.placed(id).x;
+            (off(carried) - off(here)).abs()
+        };
+        let (mut last, mut x) = (apart(&f), home.x);
+        loop {
+            f.step();
+            let (seen, opacity) = f.seen(carried);
+            if opacity == 0.0 {
+                break; // Gone with its workspace, which is hidden now.
+            }
+            assert!(
+                (seen.x - x).abs() < W / 4.0,
+                "{motion}: {} after {x}",
+                seen.x
+            );
+            // It comes to its place in the workspace that leaves.
+            let now = apart(&f);
+            assert!(now <= last + 0.01, "{motion}: {now} after {last}");
+            (last, x) = (now, seen.x);
+        }
+        assert!(last < W / 100.0, "{motion}: it came to its place, {last}");
+    }
+}
+
+/// The pointer takes a window while workspaces slide, a carried one or one
+/// that comes in: it stays under the pointer, and goes to its place from there.
+#[test]
+fn a_window_taken_while_workspaces_slide_stays_under_the_pointer() {
+    for motion in RULES {
+        for take_carried in [true, false] {
+            let what = format!("{motion}, carried: {take_carried}");
+            let (mut f, here, carried, _) = mid_carry(motion, 3);
+            let w = if take_carried { carried } else { here };
+            let seen = f.at(w);
+            let taken = f.stage.hold(w, false).unwrap();
+            assert!(same(taken, seen), "{what}: {taken:?} at {seen:?}");
+            assert!(same(f.at(w), seen), "{what}: it stops where it is seen");
+            let to = Rect::new(seen.x + 40.0, seen.y + 25.0, seen.width, seen.height);
+            f.stage.drag(w, to);
+            for step in 0..200 {
+                f.step();
+                assert_eq!(f.at(w), to, "{what}, step {step}");
+            }
+            let home = f.placed(w);
+            f.stage.let_go(w, Some(home), None);
+            assert_eq!(f.at(w), to, "{what}: let go, it starts there");
+            f.settle();
+            assert_eq!(f.at(w), home, "{what}");
+            assert_eq!(f.at(carried), f.placed(carried), "{what}");
+        }
+    }
+}
+
+/// A slide is as it was before workspaces were on the scene.
+#[test]
+fn a_switch_slides_as_it_did() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w).x;
+    f.user(Command::ShowWorkspace(1));
+    let mut step = 0;
+    while f.step() {
+        step += 1;
+        let gone = f.at(w).x - home;
+        let was = before(W, 0.0, 1.0, step) - W;
+        assert!(
+            (gone - was).abs() < 0.01 * W,
+            "step {step}: {gone}, was {was}"
+        );
+    }
+    assert!(step > 30, "{step}");
+}
+
+/// So is the nudge of a refused key: about 8 px in half the time, and it
+/// follows the settings of workspaces, not of windows.
+#[test]
+fn a_nudge_is_as_it_was_and_follows_the_workspaces() {
+    let nudged = |motion: &str| {
+        let mut f = fixture(motion);
+        let w = f.open();
+        f.settle();
+        let home = f.at(w).x;
+        f.stage.nudge(Vec2::new(1.0, 0.0));
+        let mut out = Vec::new();
+        for _ in 0..80 {
+            f.step();
+            out.push(f.at(w).x - home);
+        }
+        out
+    };
+    let omega = std::f32::consts::TAU / 0.12;
+    let push = 8.0 * omega * std::f32::consts::E;
+    for (step, out) in nudged("").iter().enumerate() {
+        let was = before(0.0, push, 0.5, step + 1);
+        assert!((out - was).abs() < 0.4, "step {step}: {out}, was {was}");
+    }
+    let most = |motion: &str| nudged(motion).into_iter().fold(0.0_f32, f32::max);
+    assert!(most("[overrides.windows]\nspeed = 0\n") > 7.0);
+    assert_eq!(most("[overrides.workspaces]\nspeed = 0\n"), 0.0);
+    assert_eq!(most("[changes.nudge]\nspeed = 0\n"), 0.0);
+    // Whatever the style, it goes as far.
+    let spring = "{ response = 0.3, damping = 0.5 }";
+    let custom = |window: &str| {
+        format!(
+            "profile = \"mine\"\n[profiles.mine]\nmicro = {spring}\nstandard = {spring}\n\
+             large = {spring}\nwindow = {window}\n"
+        )
+    };
+    for window in [spring, "{ response = 0.3, damping = 4.0 }"] {
+        let most = most(&custom(window));
+        assert!((7.0..8.1).contains(&most), "{window}: {most}");
+    }
+}
+
+/// With the slide turned off the windows of a removed workspace still move to
+/// the places they get in the other one.
+#[test]
+fn without_a_slide_carried_windows_still_move_to_their_places() {
+    let mut f = fixture("[changes.workspace]\nspeed = 0\n");
+    f.open();
+    f.user(Command::SetLayout(Layout::Dwindle));
+    f.user(Command::AddWorkspace);
+    f.user(Command::SetLayout(Layout::Dwindle));
+    let w = f.open();
+    f.settle();
+    let from = f.at(w);
+    f.user(Command::RemoveWorkspace);
+    assert_ne!(f.placed(w), from, "it shares the room now");
+    assert_eq!(f.at(w), from, "it starts where it was");
+    f.step();
+    let on_its_way = f.at(w);
+    assert!(on_its_way != from && on_its_way != f.placed(w));
+    f.settle();
+    assert_eq!(f.at(w), f.placed(w));
 }

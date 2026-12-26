@@ -128,6 +128,13 @@ impl Tree {
         self.nodes.get(&node).map(|n| n.flags)
     }
 
+    /// The node this one is in; `None` for the root and for one that is not in
+    /// the tree.
+    #[must_use]
+    pub fn parent(&self, node: NodeId) -> Option<NodeId> {
+        self.nodes.get(&node)?.parent
+    }
+
     /// The velocity a property is moving at now, zero when it is at rest.
     #[must_use]
     pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity> {

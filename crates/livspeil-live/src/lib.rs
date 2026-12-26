@@ -53,6 +53,7 @@ pub mod apps;
 pub mod client;
 pub mod config;
 mod drawing;
+mod fade;
 #[cfg(target_os = "linux")]
 pub mod floor_report;
 mod frame;
@@ -61,7 +62,6 @@ pub mod launcher;
 pub mod live;
 pub mod log_ring;
 pub mod mode;
-mod motion;
 #[cfg(target_os = "linux")]
 pub mod nested;
 #[cfg(target_os = "linux")]

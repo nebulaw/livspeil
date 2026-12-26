@@ -8,18 +8,21 @@
 //! needs none here. A group's slot is its place on the strip in widths: the
 //! arriving one takes the slot beside the one it replaces. At rest only the
 //! shown group is seen, in slot 0.
+//!
+//! What has to stand still while the strip slides is not on it: see
+//! [`super::changes::Book`].
 
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 use livspeil_desk::WorkspaceId;
-use livspeil_ui_compositor::{Change, Content, NodeId, Prop, ROOT, Tag};
+use livspeil_ui_compositor::{
+    Change, Content, How, NodeId, Prop, PropKind, ROOT, Tag, Tree, Velocity,
+};
 use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::ChangeKind;
 
 use super::changes::{Moves, Names, animate, now, tagged};
-
-/// How far the workspace goes toward where a key could not take the window.
-const NUDGE: f32 = 8.0;
 
 #[derive(Clone, Copy, Debug)]
 struct Group {
@@ -37,8 +40,6 @@ pub(super) struct Strip {
     shown: Option<(WorkspaceId, usize)>,
     /// The switch that still runs.
     turning: Option<Tag>,
-    /// The way out of a nudge that still runs.
-    nudging: Option<Tag>,
 }
 
 fn across(x: f32) -> Prop {
@@ -46,6 +47,22 @@ fn across(x: f32) -> Prop {
 }
 
 impl Strip {
+    /// How far from its place the group of `space` is seen: where it is on the
+    /// strip, and where the strip is.
+    pub(super) fn offset(&self, space: WorkspaceId, tree: &Tree) -> Option<Vec2> {
+        let by = |node| match tree.shown(node, PropKind::Translate)? {
+            Prop::Translate(by) => Some(by),
+            _ => None,
+        };
+        let (strip, group) = (by(self.node?)?, by(self.group(space)?)?);
+        Some(Vec2::new(strip.x + group.x, strip.y + group.y))
+    }
+
+    /// Whether a switch still runs.
+    pub(super) fn is_turning(&self) -> bool {
+        self.turning.is_some()
+    }
+
     pub(super) fn shown(&self) -> Option<WorkspaceId> {
         self.shown.map(|(id, _)| id)
     }
@@ -55,8 +72,7 @@ impl Strip {
         self.groups.get(&space).map(|g| g.node)
     }
 
-    /// The workspaces are `order` and the one at `shown` is shown. Returns
-    /// how far the one shown before lies from it now, on the strip.
+    /// The workspaces are `order` and the one at `shown` is shown.
     pub(super) fn follow(
         &mut self,
         order: &[WorkspaceId],
@@ -65,7 +81,7 @@ impl Strip {
         moves: Moves,
         names: &mut Names,
         out: &mut Vec<Change>,
-    ) -> f32 {
+    ) {
         let strip = *self.node.get_or_insert_with(|| {
             let node = names.node();
             out.push(group_in(ROOT, node));
@@ -88,37 +104,32 @@ impl Strip {
             });
         }
         let before = self.shown.replace((order[shown], shown));
-        match before {
-            Some((from, at)) if from != order[shown] => {
-                // Two that exist by their order now, a removed one by where
-                // it was.
-                let to_right = order
-                    .iter()
-                    .position(|o| *o == from)
-                    .map_or(shown >= at, |a| shown > a);
-                let from_slot = self.groups.get(&from).map_or(0, |g| g.slot);
-                let slot = if moves.spaces {
-                    self.slide(
-                        strip,
-                        (from, from_slot),
-                        order[shown],
-                        to_right,
-                        moves.lands,
-                        width,
-                        names,
-                        out,
-                    )
-                } else {
-                    self.crossfade(strip, order[shown], names, out);
-                    from_slot
-                };
-                f32::from(from_slot - slot) * width
-            }
-            _ => 0.0,
+        let Some((from, at)) = before.filter(|(from, _)| *from != order[shown]) else {
+            return;
+        };
+        if !moves.spaces {
+            self.crossfade(strip, order[shown], names, out);
+            return;
         }
+        // Two that exist by their order now, a removed one by where it was.
+        let to_right = order
+            .iter()
+            .position(|o| *o == from)
+            .map_or(shown >= at, |a| shown > a);
+        let from_slot = self.groups.get(&from).map_or(0, |g| g.slot);
+        self.slide(
+            strip,
+            (from, from_slot),
+            order[shown],
+            to_right,
+            moves.lands,
+            width,
+            names,
+            out,
+        );
     }
 
-    /// Slide from the group `from` to `to`; returns the slot of `to`.
+    /// Slide from the group `from` to `to`.
     #[allow(clippy::too_many_arguments)] // one fact each, used together once
     fn slide(
         &mut self,
@@ -130,7 +141,7 @@ impl Strip {
         width: f32,
         names: &mut Names,
         out: &mut Vec<Change>,
-    ) -> i16 {
+    ) {
         let beside = from_slot.saturating_add(if to_right { 1 } else { -1 });
         let slot = match self.groups.get(&to) {
             // Still leaving: the strip goes back to it.
@@ -157,7 +168,6 @@ impl Strip {
         self.turning = Some(tag);
         let at = across(-f32::from(slot) * width);
         out.push(tagged(strip, at, ChangeKind::Workspace, tag));
-        slot
     }
 
     /// Nothing moves (Reduce Motion): the one fades in as the other fades.
@@ -170,7 +180,6 @@ impl Strip {
     ) {
         let tag = names.tag();
         self.turning = Some(tag);
-        self.nudging = None;
         out.push(now(strip, across(0.0)));
         for (id, g) in &mut self.groups {
             g.slot = 0;
@@ -202,47 +211,49 @@ impl Strip {
     }
 
     /// The shown workspace goes a little `toward` and comes back. Not during
-    /// a switch, and not when workspaces do not move.
-    pub(super) fn nudge(
-        &mut self,
-        toward: Vec2,
-        moves: Moves,
-        names: &mut Names,
-        out: &mut Vec<Change>,
-    ) {
+    /// a switch, and not when workspaces do not move. It is one motion to
+    /// where the workspace is already, begun at a speed.
+    pub(super) fn nudge(&mut self, toward: Vec2, moves: Moves, out: &mut Vec<Change>) {
         if !moves.spaces || self.turning.is_some() {
             return;
         }
+        let Some(speed) = moves.nudge else {
+            return;
+        };
         if let Some(node) = self.shown().and_then(|id| self.group(id)) {
-            let tag = names.tag();
-            self.nudging = Some(tag);
-            let to = Prop::Translate(Vec2::new(toward.x * NUDGE, toward.y * NUDGE));
-            out.push(tagged(node, to, ChangeKind::Move, tag));
+            let velocity = Velocity([toward.x * speed, toward.y * speed, 0.0, 0.0]);
+            out.push(Change::Set {
+                node,
+                prop: across(0.0),
+                how: How::Animate {
+                    kind: ChangeKind::Nudge,
+                    velocity: Some(velocity),
+                    delay: Duration::ZERO,
+                    tag: Tag::default(),
+                },
+            });
         }
     }
 
-    fn stop_nudge(&mut self, width: f32, out: &mut Vec<Change>) {
-        self.nudging = None;
+    /// Every group seen is in its slot, also one that a nudge has moved.
+    fn stop_nudge(&self, width: f32, out: &mut Vec<Change>) {
         for g in self.groups.values().filter(|g| g.seen) {
             out.push(now(g.node, across(f32::from(g.slot) * width)));
         }
     }
 
-    /// The motion `tag` has ended.
-    pub(super) fn settled(&mut self, tag: Tag, out: &mut Vec<Change>) {
-        if self.turning == Some(tag) {
+    /// The motion `tag` has ended. Returns whether that was the switch.
+    pub(super) fn settled(&mut self, tag: Tag, out: &mut Vec<Change>) -> bool {
+        let over = self.turning == Some(tag);
+        if over {
             self.settle(out);
-        } else if self.nudging == Some(tag) {
-            self.nudging = None;
-            if let Some(node) = self.shown().and_then(|id| self.group(id)) {
-                out.push(animate(node, across(0.0), ChangeKind::Move));
-            }
         }
+        over
     }
 
     /// The switch is over: the shown group is in slot 0, alone.
     pub(super) fn settle(&mut self, out: &mut Vec<Change>) {
-        (self.turning, self.nudging) = (None, None);
+        self.turning = None;
         let shown = self.shown();
         out.extend(self.node.map(|strip| now(strip, across(0.0))));
         for (id, g) in &mut self.groups {

@@ -284,7 +284,9 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J73 | Fill, with the built-in settings and with `[changes.resize] speed = 0.5` | It takes the time the settings say (A58) |
 | J74 | Resize a tile while its app goes; drag a tile and press mod+F | Every window goes to its place, fully opaque (A58) |
 | J75 | Send a window away; its app closes before it is gone | It goes on fading where it is seen (A58) |
+| J76 | Switch workspace and back half way, as built in and with `[changes.workspace] interrupt = "continue"` | The way back starts over; with `continue` it turns round where it is seen (A58) |
 | J77 | Films (`tests/films`, goldens `film-<story>-<quick or slow>.png` and `.txt`, a test each: `j77_<story>_<quick or slow>`): a window grows to fill, shrinks back, is turned round after 8 frames, and a tile is halved, with an app that draws in one frame and one that takes four (A112) | Every frame as a sheet of pictures and a table: content, what the app drew for, how it is seen, scale, bare and cut. No frame is scaled; the app draws two pictures in a film (three where it is turned round); nothing is bare but the first three frames of the slow app's window that grows. A change of the motion is a diff of the table |
+| J78 | Remove the shown workspace, at scale 1 and 1.5, as built in and with `interrupt = "continue"`; again, and take its window by the title bar half way (A58) | Its window stands still to the pixel while the neighbour slides in; taken, it stays under the pointer, and goes where it is let go |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was

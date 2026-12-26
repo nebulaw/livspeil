@@ -19,9 +19,9 @@ use livspeil_ui_widgets::{
     Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, press_look, shortcut_for_as,
 };
 
+use crate::fade::fade;
 use crate::keys;
 use crate::live::Live;
-use crate::motion::fade;
 use crate::stage::{SharedShow, drive};
 use crate::view::{DesktopView, window_view};
 

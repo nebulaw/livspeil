@@ -20,16 +20,16 @@ use livspeil_ui_core::{
     App, Element, EntityId, Model, Phase, PointerFilter, Render, Semantics, View, ViewContext, div,
     icon, text,
 };
-use livspeil_ui_layout::{Transform2D, Vec2};
+use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::{Color, MotionClass};
 use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
 
 use crate::client::Blank;
+use crate::fade::fade;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
 use crate::launcher::Launcher;
 use crate::live::{Live, Notice, Overlay, Topic, notice_for};
-use crate::motion::{Bump, Switch, fade};
 use crate::stage::{Desk, SharedShow, Show, drive};
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
@@ -85,13 +85,7 @@ pub(crate) struct DesktopView {
     windows: BTreeMap<SurfaceId, Win>,
     /// Closed windows that are still seen.
     closing: BTreeMap<SurfaceId, Closing>,
-    /// The shown workspace (and where it was in the list) and the focused
-    /// window as last drawn.
-    shown: Option<WorkspaceId>,
-    shown_at: Option<usize>,
-    /// Windows that came from a removed shown workspace, carried across
-    /// with the workspace that slides in.
-    carried: Vec<SurfaceId>,
+    /// The focused window as last drawn.
     focus: Option<SurfaceId>,
     started: bool,
     /// Windows opened with the launch key, for their titles.
@@ -127,9 +121,6 @@ impl DesktopView {
             ))),
             windows: BTreeMap::new(),
             closing: BTreeMap::new(),
-            shown: None,
-            shown_at: None,
-            carried: Vec::new(),
             focus: None,
             started: false,
             launched: Rc::new(Cell::new(1)),
@@ -313,23 +304,8 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
         let p = d.step(1.0);
         Vec2::new(p.x, p.y)
     });
-    // The whole shown workspace bumps, not during a switch.
-    let Some(shown) = keys.view.read(app).shown else {
-        return;
-    };
-    let layer = App::layer(app, keys.view.id(), &format!("ws-{shown:?}"));
-    let bumped = {
-        let mut stage = keys.stage.borrow_mut();
-        if stage.switch.is_some() {
-            return;
-        }
-        let running = stage.bump.take();
-        stage.bump = Bump::new(app, layer, toward, running);
-        stage.bump.is_some()
-    };
-    if bumped {
-        drive(app, keys.view, &keys.stage);
-    }
+    keys.stage.borrow_mut().nudge(app, toward);
+    drive(app, keys.view, &keys.stage);
 }
 
 /// Open another blank window.
@@ -361,17 +337,6 @@ impl DesktopView {
         let width = live.read(cx).screen(viewport, scale).0.width;
         let desk = Desk::of(live.read(cx).desktop(), width);
         self.stage.borrow_mut().follow(cx, &desk);
-        // The windows of a shown workspace that was removed stay where they
-        // are seen while the one they moved to comes in.
-        let gone = self
-            .shown
-            .filter(|s| desk.spaces.iter().all(|d| d.id != *s));
-        let carried = self
-            .windows
-            .iter()
-            .filter(|(_, w)| Some(w.look.workspace) == gone);
-        self.carried = carried.map(|(id, _)| *id).collect();
-
         let mut candidates = changed;
         candidates.extend(self.focus);
         candidates.extend(focus);
@@ -493,65 +458,6 @@ impl DesktopView {
             }
         }
     }
-
-    /// Show the workspace `to` (its group on `to_layer`), from the one
-    /// shown before, if it still exists: the groups slide (or crossfade),
-    /// and a switch still running ends at once.
-    fn switch(
-        &mut self,
-        cx: &mut ViewContext<'_, Self>,
-        workspaces: &Workspaces,
-        to: WorkspaceId,
-        width: f32,
-    ) {
-        let Some(from) = self.shown.filter(|&f| f != to) else {
-            return;
-        };
-        let index_of = |w: WorkspaceId| workspaces.iter().position(|x| x.0 == w);
-        let Some(b) = index_of(to) else {
-            return;
-        };
-        // From a workspace that was removed, the one shown now comes in
-        // from the side the removed one was on.
-        let side = match (index_of(from), self.shown_at) {
-            (Some(a), _) => {
-                if a < b {
-                    -1.0
-                } else {
-                    1.0
-                }
-            }
-            (None, Some(a)) => removed_side(a, b),
-            (None, None) => return,
-        } * width;
-        if let Some(s) = self.stage.borrow_mut().switch.take() {
-            s.finish(cx);
-        }
-        if let Some(b) = self.stage.borrow_mut().bump.take() {
-            b.finish(cx);
-        }
-        let (from, to) = (group_layer(cx, from), group_layer(cx, to));
-        match Switch::new(cx, from, to, side) {
-            Some(s) => {
-                s.show(cx);
-                self.stage.borrow_mut().switch = Some(s);
-            }
-            None => {
-                from.set_opacity(cx, 0.0);
-                to.set_opacity(cx, 1.0);
-            }
-        }
-        self.stage.borrow_mut().carry(cx, &self.carried);
-    }
-}
-
-/// The side of a switch from a removed shown workspace (it was at `gone`)
-/// to the one shown now (at `now`), in widths, as for a switch between two
-/// that exist: the one before slides in from the left, the one after from
-/// the right. The removed one's windows start that far the other way
-/// inside it, so they stay where they were seen.
-fn removed_side(gone: usize, now: usize) -> f32 {
-    if now < gone { 1.0 } else { -1.0 }
 }
 
 /// The layer of the group of workspace `id`.
@@ -652,7 +558,6 @@ impl DesktopView {
                 .collect();
             (workspaces, desktop.shown_workspace(), desktop.focus())
         };
-        let shown_id = workspaces[shown].0;
         let everything = !self.started || changes.workspaces;
         self.update_windows(cx, focus, everything, changes.surfaces);
         for id in changes.redraw {
@@ -662,15 +567,12 @@ impl DesktopView {
         }
         // The stage has said how each window that moves is seen.
         live.update(cx, |l, _| l.settle_sizes());
-        self.switch(cx, &workspaces, shown_id, viewport.width);
-        self.shown = Some(shown_id);
-        self.shown_at = Some(shown);
         (workspaces, shown)
     }
 
     /// The stage: a group per workspace, in its own layer, with its
     /// windows and those leaving it. At rest the shown group is in
-    /// place and the others are hidden; a switch or bump moves them.
+    /// place and the others are hidden; the stage moves them.
     fn stage_element(
         &self,
         cx: &mut ViewContext<'_, Self>,
@@ -690,20 +592,10 @@ impl DesktopView {
             .on_pointer(PointerFilter::Down, Phase::Bubble, move |_, cx| {
                 live.update(cx, |l, _| l.pointer_pressed());
             });
-        let switching: Option<(livspeil_ui_core::Layer, livspeil_ui_core::Layer)> =
-            self.stage.borrow().switch.as_ref().map(|s| (s.from, s.to));
-        let bumping = self.stage.borrow().bump.as_ref().map(|b| b.layer);
         for (index, (ws, _, stack)) in workspaces.iter().enumerate() {
             let layer = group_layer(cx, *ws);
             let here = *ws == shown_id;
-            if !switching.is_some_and(|(a, b)| layer == a || layer == b) {
-                // At rest: the shown group in place (unless it is bumping),
-                // the others hidden.
-                if bumping != Some(layer) {
-                    layer.set_transform(cx, Transform2D::IDENTITY);
-                }
-                layer.set_opacity(cx, if here { 1.0 } else { 0.0 });
-            }
+            self.stage.borrow_mut().lay_space(cx, *ws, layer);
             let mut group = div()
                 .key(format!("ws-{ws:?}"))
                 .name(format!("workspace:{}", index + 1))

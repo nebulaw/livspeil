@@ -553,8 +553,9 @@ base (F13) is not part of it.
 
 One Live process. The Floor has a protocol thread and the session backend
 its own; one main thread does policy, the UI frame, composition and window
-motion. App windows are views in the UI's tree (`view.rs`), moved by
-springs on that thread (`motion.rs`). So the compositor _is_ the shell's
+motion. Windows and workspaces move on the retained scene (stage 1, done
+December 26: `stage/`), but that thread still runs the scene and draws from
+the UI's layers, which follow it. So the compositor _is_ the shell's
 UI: a slow or failed UI stops frames, animations and input together.
 
 ### F7.5/S2 architecture review (2026-12-15)
@@ -653,7 +654,7 @@ Each stage leaves a working desktop and deletes what it replaces.
 
 | Stage | Work                                                                               | Deletes                                                     | Delivers     |
 | ----- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------- | ------------ |
-| 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, duplicated motion in `motion.rs` (future S6) | F2.6's model |
+| 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, `motion.rs` and its spring adapter (deleted, December 26) | F2.6's model |
 | 2     | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6)          | `Pacing`, `Refresh`'s decisions, the picture maps           | F2.1 to F2.5 |
 | 3     | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path                              | F2.6, F5.1   |
 | 4     | Transactions                                                                       | per-window resize handling                                  | F6.1, F6.3   |

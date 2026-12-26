@@ -701,6 +701,8 @@ impl Tree {
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
     /// The node's flags.
     pub fn flags(&self, node: NodeId) -> Option<NodeFlags>;
+    /// The node this one is in; `None` for the root and for one that is not in the tree.
+    pub fn parent(&self, node: NodeId) -> Option<NodeId>;
     /// The velocity a property is moving at now, zero when it is at rest.
     pub fn velocity(&self, node: NodeId, prop: PropKind) -> Option<Velocity>;
     /// Flatten the scene depth-first, with parents before children.

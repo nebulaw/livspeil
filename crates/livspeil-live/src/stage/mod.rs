@@ -15,10 +15,11 @@
 //!
 //! ```text
 //! root
-//! └── strip                    slides to the workspace that is shown
-//!     ├── group (a workspace)  side by side while the strip slides
-//!     │   └── window
-//!     └── group
+//! ├── strip                    slides to the workspace that is shown
+//! │   ├── group (a workspace)  side by side while the strip slides
+//! │   │   └── window
+//! │   └── group
+//! └── window                   one that stands still while the strip slides
 //! ```
 
 mod changes;
@@ -87,17 +88,16 @@ impl Stage {
 
     /// Bring the scene up to date with the desktop.
     pub(crate) fn follow(&mut self, desk: &Desk) {
-        let tree = &self.tree;
-        let shown_at = |node| changes::frame_seen(tree, node).map(|(frame, _)| frame);
-        let changes = self.book.follow(desk, self.moves, &shown_at);
+        let changes = self.book.follow(desk, self.moves, &self.tree);
         self.apply(changes);
     }
 
     /// The pointer takes window `id`: it stops where it is seen. Returns
-    /// where that is. With `dim` it lets what is behind it show through.
+    /// where that is on the screen. With `dim` it lets what is behind it show
+    /// through.
     pub(crate) fn hold(&mut self, id: SurfaceId, dim: bool) -> Option<Rect> {
         let seen = self.book.node(id).and_then(|n| self.seen(n))?.frame;
-        let changes = self.book.hold(id, seen, dim);
+        let (seen, changes) = self.book.hold(id, seen, dim, &self.tree)?;
         self.apply(changes);
         Some(seen)
     }
@@ -131,7 +131,6 @@ impl Stage {
 
     /// Something the person asked for cannot be done: the workspace that is
     /// shown goes a little `toward` (a unit vector) and comes back.
-    #[cfg_attr(not(test), expect(dead_code, reason = "the keys use it in S6"))]
     pub(crate) fn nudge(&mut self, toward: Vec2) {
         let changes = self.book.nudge(toward, self.moves);
         self.apply(changes);
@@ -212,10 +211,16 @@ impl Stage {
         })
     }
 
-    /// Workspaces still move by themselves (S6 ends that): here they only
-    /// change places.
-    fn keep_spaces_still(&mut self) {
-        self.moves.spaces = false;
+    /// How far from its place the group of workspace `id` is seen, and how
+    /// opaque; `None` when there is none.
+    fn seen_space(&self, id: WorkspaceId) -> Option<(Vec2, f32)> {
+        self.book.group_seen(id, &self.tree)
+    }
+
+    /// Whether the window of `node` stands still whatever workspaces do: it is
+    /// seen where it is on the screen, not in its workspace.
+    fn is_still(&self, node: NodeId) -> bool {
+        changes::is_still(&self.tree, node)
     }
 
     /// What the app of window `id`, seen as `seen`, is asked to draw for now.
@@ -290,7 +295,7 @@ impl Stage {
                 self.settle_all();
                 continue;
             }
-            let changes = self.book.settled(&events.events);
+            let changes = self.book.settled(&events.events, &self.tree);
             for part in changes.chunks(MAX_CHANGES) {
                 if self.tree.apply(part.iter().copied()).is_err() {
                     debug_assert!(false, "what follows a motion does not fit the scene");
@@ -301,7 +306,7 @@ impl Stage {
 
     /// Nothing waits for a motion any more.
     fn settle_all(&mut self) {
-        let changes = self.book.settle_all();
+        let changes = self.book.settle_all(&self.tree);
         for part in changes.chunks(MAX_CHANGES) {
             if self.tree.apply(part.iter().copied()).is_err() {
                 debug_assert!(false, "what waited does not fit the scene");

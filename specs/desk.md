@@ -287,7 +287,17 @@ How motion behaves (owner's decisions, 2026-12-03):
   `[overrides.workspaces]` tunes or turns off the slide without touching
   window motion. Windows of a workspace that changed while hidden arrive
   where they belong; they move only with their group. A second switch
-  during a slide starts the new slide from the start (see "Later").
+  during a slide lands it and starts from there, or with
+  `[changes.workspace] interrupt = "continue"` goes on from what is seen.
+- **What stands still is not on the strip.** Workspaces slide together, on
+  one strip of the scene (`stage/strip.rs`). A window that has to stand still
+  meanwhile is taken off it, into the root of the scene, where nothing moves
+  it (`Book::lift`): the windows of a workspace that was removed while it was
+  shown, as the one they go to slides in under them, and a window the
+  pointer takes during a slide, which stays under the pointer. When the
+  switch is over they join their workspace, which is where they are then
+  (`Book::join`); a second switch takes them along with it. So no motion runs
+  against the slide to hold them in place.
 - **Drawing only what changed.** Each window is a view of its own, drawn
   again only when its place, state, title, marks or focus change (known
   from the desktop's change events); opening, closing and focus changes
@@ -383,8 +393,9 @@ press, so holding mod+F or mod+Q does not flip or close again and again.
 A key whose action is refused, or that should move the focused window and
 leaves it where it was (a tile with nothing that way, an edge at its
 limit), bumps the whole shown workspace about 8 px toward the key's
-direction (sideways when it has none) and springs back without overshoot,
-on the `workspaces` scope: not on a repeat, not during a switch, not
+direction (sideways when it has none) and comes back without overshoot, in
+half the time of a move (`ChangeKind::Nudge`, `[changes.nudge]`), on the
+`workspaces` scope: not on a repeat, not during a switch, not
 under Reduce Motion, and not when the refusal is told in words.
 
 ## 9. The window frame
@@ -1080,8 +1091,7 @@ these slices make visible.
   off.
 - `interrupt` (D106, replacing the "Motion Jump" setting): per kind of
   motion, what a new input does to a running one, `continue` or `finish`.
-  Windows follow it; a workspace switch still always finishes, through
-  Live's own path, until S6 (board A58).
+  Windows and workspaces follow it (board A58).
 - Config errors (a broken `rules.toml`) are printed in the terminal and
   shown as a notice in Live (section 9); they will take the Shell's style
   when the Shell exists.

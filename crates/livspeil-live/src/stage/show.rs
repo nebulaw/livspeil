@@ -2,12 +2,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The stage on the interface's layers: the one place that writes where a
-//! window is seen, how opaque it is and whether it takes input, and that says
-//! what size its app is to draw for. What is drawn
+//! window or a workspace is seen, how opaque it is and whether it takes input,
+//! and that says what size an app is to draw for. What is drawn
 //! and what the pointer meets both follow the layers, so they never differ.
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::rc::Rc;
 use std::time::Duration;
@@ -19,7 +19,6 @@ use livspeil_ui_layout::{Transform2D, Vec2};
 
 use super::changes::Desk;
 use super::{Seen, Stage};
-use crate::motion::{Bump, Switch};
 
 /// The stage every window frame and the desktop's keys share.
 pub(crate) type SharedShow = Rc<RefCell<Show>>;
@@ -30,6 +29,8 @@ struct Laid {
     id: SurfaceId,
     layer: Layer,
     rect: Rect,
+    /// The workspace whose group its element is in.
+    space: Option<WorkspaceId>,
     /// The size its app was asked to draw for last.
     said: Option<Size>,
 }
@@ -58,12 +59,8 @@ pub(crate) struct Show {
     taken: Option<(SurfaceId, Rect)>,
     /// Closed windows that are gone since the view last looked.
     gone: Vec<SurfaceId>,
-    /// The switch and the bump still move by themselves (S6 ends that), and
-    /// these windows stay where they are seen while their new workspace
-    /// slides in under them.
-    pub(crate) switch: Option<Switch>,
-    pub(crate) bump: Option<Bump>,
-    carried: BTreeSet<NodeId>,
+    /// The layer of each workspace's group.
+    spaces: BTreeMap<WorkspaceId, Layer>,
     teller: Teller,
 }
 
@@ -81,7 +78,6 @@ impl Show {
     /// their places are shown there with [`Self::lay`].
     pub(crate) fn follow(&mut self, app: &mut App, desk: &Desk) {
         self.stage.set_motion(app.motion());
-        self.stage.keep_spaces_still();
         self.stage.follow(desk);
         self.show_moved(app);
     }
@@ -93,6 +89,7 @@ impl Show {
                 id,
                 layer,
                 rect,
+                space: None,
                 said: None,
             });
             (laid.layer, laid.rect) = (layer, rect);
@@ -121,14 +118,19 @@ impl Show {
         std::mem::take(&mut self.gone)
     }
 
-    /// `windows` stay where they are seen while the switch that starts now
-    /// brings their workspace in.
-    pub(crate) fn carry(&mut self, app: &mut App, windows: &[SurfaceId]) {
-        let nodes = windows.iter().filter_map(|id| self.stage.node(*id));
-        let before = std::mem::replace(&mut self.carried, nodes.collect());
-        for node in before.union(&self.carried.clone()) {
-            self.show(app, *node);
+    /// The group of workspace `id` is on `layer`.
+    pub(crate) fn lay_space(&mut self, app: &mut App, id: WorkspaceId, layer: Layer) {
+        if self.spaces.insert(id, layer) != Some(layer) {
+            self.show_spaces(app);
         }
+    }
+
+    /// The shown workspace goes a little `toward` (a unit vector) and comes
+    /// back: a key asked for what cannot be done.
+    pub(crate) fn nudge(&mut self, app: &mut App, toward: Vec2) {
+        self.stage.set_motion(app.motion());
+        self.stage.nudge(toward);
+        self.show_moved(app);
     }
 
     /// The pointer takes window `id` where it is seen; a tile (`dim`) lets
@@ -182,7 +184,7 @@ impl Show {
 
     /// Whether anything still moves.
     pub(crate) fn is_moving(&self) -> bool {
-        self.stage.is_moving() || self.switch.is_some() || self.bump.is_some()
+        self.stage.is_moving()
     }
 
     /// Move everything on by `dt` seconds. Returns whether the view has to
@@ -192,51 +194,60 @@ impl Show {
         // A time that is no time moves nothing.
         self.now += Duration::try_from_secs_f32(dt).unwrap_or_default();
         self.stage.tick(self.now);
-        self.step_spaces(app, dt);
         let arrived = self.stage.take_arrived();
         self.show_moved(app);
         arrived || !self.gone.is_empty()
     }
 
-    fn step_spaces(&mut self, app: &mut App, dt: f32) {
-        if let Some(mut s) = self.switch.take() {
-            if s.step(dt) {
-                s.show(app);
-                self.switch = Some(s);
-            } else {
-                s.finish(app);
-            }
-            let carried = self.carried.clone();
-            for node in &carried {
-                self.show(app, *node);
-            }
-            if self.switch.is_none() {
-                self.carried.clear();
-            }
+    fn show_moved(&mut self, app: &mut App) {
+        let mut moved = self.stage.take_moved();
+        if moved.iter().any(|node| !self.laid.contains_key(node)) {
+            self.show_spaces(app);
+            // Their elements are in groups that may have moved.
+            let still = self.laid.keys().filter(|node| self.stage.is_still(**node));
+            moved.extend(still);
         }
-        if let Some(mut b) = self.bump.take() {
-            if b.step(dt) {
-                b.show(app);
-                self.bump = Some(b);
-            } else {
-                b.finish(app);
-            }
+        for node in moved {
+            self.show(app, node);
         }
     }
 
-    fn show_moved(&mut self, app: &mut App) {
-        for node in self.stage.take_moved() {
-            self.show(app, node);
-        }
+    /// Where the layer of the group of workspace `id` is, in whole device
+    /// pixels, and how opaque. One that is not seen is in its place.
+    fn group_at(&self, app: &App, id: WorkspaceId) -> Option<(Vec2, f32)> {
+        let (by, opacity) = self.stage.seen_space(id)?;
+        let at = if opacity > 0.0 {
+            Vec2::new(app.snap_to_pixels(by.x), app.snap_to_pixels(by.y))
+        } else {
+            Vec2::ZERO
+        };
+        Some((at, opacity))
+    }
+
+    /// Set the layers of the workspaces' groups. There are 32 at most.
+    fn show_spaces(&mut self, app: &mut App) {
+        let mut spaces = std::mem::take(&mut self.spaces);
+        spaces.retain(|id, layer| {
+            let Some((by, opacity)) = self.group_at(app, *id) else {
+                return false;
+            };
+            layer.set_transform(app, Transform2D::translate(by));
+            layer.set_opacity(app, opacity);
+            true
+        });
+        self.spaces = spaces;
     }
 
     /// Set the layer of `node` to how the stage has it now, and say what size
     /// its app is to draw for.
     fn show(&mut self, app: &mut App, node: NodeId) {
-        let Some(laid) = self.laid.get(&node) else {
+        let Some(laid) = self.laid.get_mut(&node) else {
             return;
         };
         let (id, layer, rect) = (laid.id, laid.layer, laid.rect);
+        // A closed one stays in the group it was in.
+        laid.space = self.stage.space(id).or(laid.space);
+        let space = laid.space;
         let Some(mut seen) = self.stage.seen(node) else {
             self.laid.remove(&node);
             self.gone.push(id);
@@ -244,8 +255,11 @@ impl Show {
             return;
         };
         self.tell(app, node, &seen);
-        if self.carried.contains(&node) {
-            seen.frame.x -= self.switch.as_ref().map_or(0.0, Switch::offset);
+        if self.stage.is_still(node)
+            && let Some((by, _)) = space.and_then(|space| self.group_at(app, space))
+        {
+            // Its element is in the group, which moves; the window does not.
+            (seen.frame.x, seen.frame.y) = (seen.frame.x - by.x, seen.frame.y - by.y);
         }
         let (frame, transform) = place(app, rect, &seen);
         layer.set_frame(app, frame);

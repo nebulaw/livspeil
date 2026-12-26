@@ -2892,3 +2892,105 @@ fn j75_a_window_closed_while_it_is_sent_away_fades_where_it_is_seen() {
     f.settle();
     assert!(f.h.app.find("leaving:Window 1").is_none());
 }
+
+/// A switch reversed half way does what `interrupt` says: as Livspeil comes
+/// the running slide lands and the way back starts over; with `continue` it
+/// turns round where it is seen (A58, S6).
+#[test]
+fn j76_a_switch_reversed_mid_slide_follows_interrupt() {
+    for (motion, turns) in [
+        ("", false),
+        ("[changes.workspace]\ninterrupt = \"continue\"\n", true),
+    ] {
+        let mut f = fx();
+        f.h.app.set_motion(MotionConfig::parse(motion).unwrap());
+        f.key("n");
+        f.key("1");
+        f.h.key(&format!("{MOD}-2"));
+        for _ in 0..5 {
+            f.h.step();
+        }
+        let before = f.seen(f.el("workspace:1")).x;
+        assert!(before < -W * 0.1 && before > -W * 0.9, "{before}");
+        f.h.key(&format!("{MOD}-1"));
+        f.h.step();
+        let after = f.seen(f.el("workspace:1")).x;
+        if turns {
+            assert!((after - before).abs() < W * 0.15, "{after} from {before}");
+        } else {
+            assert!(after < -W * 0.9, "it starts over: {after}");
+        }
+        f.settle();
+        assert_eq!(f.seen(f.el("workspace:1")).x, 0.0);
+        assert_eq!(f.opacity("workspace:2"), 0.0);
+    }
+}
+
+/// The shown workspace is removed: its window stands still on the screen, to
+/// the pixel, while its neighbour slides in under it, also at a fractional
+/// scale; and the pointer that takes it on the way has it from there.
+#[test]
+fn j78_the_window_of_a_removed_workspace_stands_still() {
+    for (scale, motion) in [
+        (1.0, ""),
+        (1.5, ""),
+        (1.0, "interrupt = \"continue\""),
+        (1.5, "interrupt = \"continue\""),
+    ] {
+        let what = format!("scale {scale}, {motion:?}");
+        let mut f = fx();
+        f.h.app.set_motion(MotionConfig::parse(motion).unwrap());
+        f.h.app.set_scale_factor(scale);
+        f.key("n");
+        f.key("enter");
+        let before = f.seen(f.el("window:Window 2"));
+        f.h.key(&format!("{MOD}-shift-n"));
+        let mut slid = 0.0_f32;
+        for _ in 0..400 {
+            f.h.step();
+            let seen = f.seen(f.el("window:Window 2"));
+            let off = (seen.x - before.x).abs().max((seen.y - before.y).abs());
+            assert!(off < 0.01, "{what}: {seen:?}, was {before:?}");
+            slid = slid.min(f.seen(f.el("workspace:1")).x);
+            if !f.h.app.needs_frame() {
+                break;
+            }
+        }
+        assert!(slid < -W / 2.0, "{what}: the other one came in: {slid}");
+        assert_eq!(f.seen(f.el("workspace:1")).x, 0.0, "{what}");
+
+        // Again, and the pointer takes it half way.
+        f.key("n");
+        f.key("enter");
+        let before = f.seen(f.el("window:Window 3"));
+        f.h.key(&format!("{MOD}-shift-n"));
+        for _ in 0..3 {
+            f.h.step();
+        }
+        assert!(f.seen(f.el("workspace:1")).x < -1.0, "{what}: on its way");
+        let (x, y) = (before.x + 60.0, before.y + 18.0);
+        f.h.pointer_move(x, y);
+        f.h.pointer_down(x, y);
+        for k in 1..=30_u8 {
+            let by = f32::from(k) * 3.0;
+            f.h.pointer_move(x + by, y + by);
+            f.h.step();
+            let seen = f.seen(f.el("window:Window 3"));
+            let off = (seen.x - before.x - by)
+                .abs()
+                .max((seen.y - before.y - by).abs());
+            assert!(
+                off <= 1.0 / scale + 0.01,
+                "{what}, move {k}: {off} off the pointer"
+            );
+        }
+        f.h.pointer_up(x + 90.0, y + 90.0);
+        f.settle();
+        let seen = f.seen(f.el("window:Window 3"));
+        assert_eq!(seen, as_view(f.rect("Window 3")), "{what}");
+        assert!(
+            (seen.x - before.x - 90.0).abs() <= 1.0,
+            "{what}: where it was let go"
+        );
+    }
+}
