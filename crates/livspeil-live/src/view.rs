@@ -120,9 +120,11 @@ impl DesktopView {
             drawing,
             inset,
             hover: Rc::default(),
-            stage: Rc::new(RefCell::new(Show::telling(move |app, id, size, moving| {
-                live.update(app, |l, _| l.seen(id, size, moving))
-            }))),
+            stage: Rc::new(RefCell::new(Show::telling(
+                move |app, id, size, by_hand| {
+                    live.update(app, |l, _| l.ask(id, size, by_hand));
+                },
+            ))),
             windows: BTreeMap::new(),
             closing: BTreeMap::new(),
             shown: None,
@@ -243,13 +245,7 @@ impl Render for WindowView {
         let id = self.surface.id();
         let rect = self.surface.rect();
         // An app's window that has closed has no content any more.
-        let (content, drawn_for) = self
-            .shared
-            .live
-            .update(cx, |l, _| (l.content(id, &theme), l.drawn_for(id)));
-        if let Some(drawn_for) = drawn_for {
-            self.shared.stage.borrow_mut().drew(id, drawn_for);
-        }
+        let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
         let drawing = *self.shared.drawing.read(cx);
         let (surface, focused, interactive) = (&self.surface, self.focused, !self.leaving);
         drawing::window(drawing, surface, rect, layers, content, &theme, |content| {

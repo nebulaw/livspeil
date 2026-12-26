@@ -200,7 +200,7 @@ pub struct Configure {
     pub filled: bool,
     /// It is a tile of a tiling layout.
     pub tiled: bool,
-    /// It is being resized, by hand or by the desktop: `size` is what it is seen at now or in a moment, and more sizes follow until one without this.
+    /// It is being resized by hand: `size` is where the pointer has it now, and more sizes follow until one without this.
     pub resizing: bool,
     /// It covers the whole output without a frame.
     pub fullscreen: bool,
@@ -223,8 +223,6 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
-    /// The size of content that [`Client::content`] of `surface` was drawn for, if it is a picture drawn for one size: the stage learns from it how long the client takes to draw, to ask it that much ahead while its window changes size (D117).
-    fn drawn_for(&self, _surface: SurfaceId) -> Option<Size>;
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
     fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;
     /// Messages for it arrived from outside (another thread or process): send what they ask for.

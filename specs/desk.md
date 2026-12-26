@@ -212,9 +212,8 @@ only the stage writes the windows' layers (frame pipeline 4.1): a window
 that only moves is moved by whole device pixels, and one whose size changes
 is laid out at each step at the size it has then (its own subtree only, through the layer's frame), so its title
 bar and buttons keep their size; opening and closing zoom it evenly. A
-step of a motion renders no view. A window whose size changes has its app
-draw for the sizes on the way (D117, below), and each picture of a new size
-lays that window out again. (First
+step of a motion renders no view, and a window whose size changes has its
+app draw once (D119, below). (First
 built with a stretched picture; the owner saw title bars squash and
 balloon, 2026-12-03.)
 
@@ -246,41 +245,39 @@ How motion behaves (owner's decisions, 2026-12-03):
   round.
 - **What leaves takes no input.** The pointer goes through a window that is
   closing or sent away and meets what is under it.
-- **An app is resized for real while its window changes size** (owner,
-  2026-12-26, D117). A picture is never scaled: it is shown at its own size
-  from the top left, cut off at the frame, by the desktop as by hand. While
-  the desktop takes a window from one size to another, the stage says each
-  frame how large the window is seen (`Stage::ask`, `Show::telling`), and Live
-  asks its app for that size with `resizing`, then for the size it is placed
-  at without it, when the window is there (`Live::seen`); the Floor sends the
-  newest only once the app answered the last.
-  - *Growing*, each way, a window's app is asked for the size the window will
-    have when the picture after this one is there: twice as long ahead as the
-    app took to draw of late (`stage/pace.rs`; 100 ms before it ever answered,
-    and never more than 250 ms). A quick app follows its window closely, and a
-    slow one is asked for nearly the last size at once. It is never asked for
-    less than before, also when its app turns out quicker than was thought.
-  - *Shrinking*, it is asked for the whole size that covers what the window
-    has, down to the last part of a pixel.
-  - So on the way a picture is as large as its window or larger. Where it is
-    smaller (a slow app's first frames, an app of a fixed size) the window's
-    background shows (A108). At rest an app is asked for the nearest whole
-    size, which at a fractional scale can be part of a pixel less (A109).
-  - An app that draws for none of the sizes it is asked in a quarter of a
-    second counts as the slowest.
-  - The time an app takes is measured only while something moves, from a size
-    it was asked for to the picture drawn for it (`Client::drawn_for`); a
-    picture that was there before does not count.
-  - A slow or silent app holds nothing up, and no frame is drawn for it once
-    the window is there. Placed at once (Reduce Motion), an app is asked for
-    the last size only.
-  - A window held by its title bar, or leaving for another workspace, keeps
-    the size it has, also one that leaves on its way to another, and its app
-    hears of its new place when it is there.
+- **A change of size is one redraw** (owner, 2026-12-26, D119). A picture
+  is never scaled: it is shown at its own size from the top left, cut off at
+  the frame. While the desktop takes a window from one size to another, the
+  frame goes by the clock alone and the window's app draws once
+  (`Stage::ask`, `Show::telling`, `Live::ask`):
+  - On the way the app is asked for the larger, each way, of what it was
+    asked last and where its window goes. A window that *grows* has its app
+    draw for its place at once, and the frame comes to that picture. One that
+    *shrinks* keeps its picture, cut off at the frame, and its app draws for
+    its place when the window is there. One that grows one way and shrinks
+    the other is asked for a size that covers both ends, then for its place.
+  - So a picture covers its window all the way and no part of a window is
+    bare, but for the frames the app of a window that grows takes to draw
+    (the window's background shows there, A108).
+  - A window is there within a pixel of its size: the last pixel of a way is
+    taken at once, and the picture drawn for the place fills it from then on.
+    Its edge that is nearer to where it goes stays where the clock has it, so
+    no edge moves by a pixel for it and a window that only moves is as the
+    clock has it. Everything that asks where a window is seen asks the same
+    (`changes::frame_seen`): what is drawn, the pointer taking a window, and
+    a window that leaves.
+  - Turned round on its way, a window keeps the picture it has, which covers
+    it, and its app draws again when it is where it goes now.
+  - By hand an app is asked for each size the pointer gives, with
+    `resizing`, as before; a window held by its title bar keeps the size it
+    is seen at, and its app is asked for that; one that leaves or closes
+    keeps the picture it has. Placed at once (Reduce Motion), an app is asked
+    for its place.
   - In the frame the desktop gives a window another size its app is told
-    once, after the stage has followed (`Live::settle_sizes`). A change of the
-    keyboard focus reaches a window on its way at once, with the size it is
-    seen at (A99).
+    once, after the stage has followed (`Live::settle_sizes`); what else
+    changed of it (that it is tiled, where it is) it hears at once, at the
+    size it has. A change of the keyboard focus reaches a window on its way
+    at once (A99).
 - **Reduce Motion keeps fades**: windows are placed at once, but opening,
   closing and sending fade; a workspace switch is a crossfade.
 - **Workspaces are groups**, one per workspace, always mounted and placed
@@ -475,14 +472,13 @@ One piece of work each, on `main` when the checks pass.
   newest kept back until a frame shows it. In Live each Wayland client is
   a `Client` (`nested.rs`) sending the same requests as a sample client;
   clients now hear `Configure` (content size, focus, filled, tiled, and
-  `resizing` with each size its window is seen at while it is resized, by
-  hand or by the desktop, then the size it is placed at without it), may
+  `resizing` with each size the pointer gives while a window is resized
+  by hand, then the size it is placed at without it), may
   be polled for outside messages, see the answers to their requests, and
   may take keys and follow the pointer. The content is
   `Element::surface` at the picture's own size from the top left, clipped
-  to the content, and never scaled (D117; a picture of a new size lays its
-  window out again, `Live::redraw`; `Client::drawn_for` says which size it
-  was drawn for), uploaded by a `SurfaceSource` with
+  to the content, and never scaled (D119; a picture of a new size lays its
+  window out again, `Live::redraw`), uploaded by a `SurfaceSource` with
   `queue.write_texture`; the host is woken by `Waker`. Keys go to the
   client unless they are one of Live's desktop bindings; key events carry
   the evdev scancode. Modifier keys and other keys with no name in the UI

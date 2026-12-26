@@ -8,9 +8,10 @@
 //! alone knows where everything is seen. A window or a workspace moves in no
 //! other way.
 //!
-//! The stage also says what size each window is seen at, a little ahead while
-//! the desktop takes it to another, and its app draws for that
-//! ([`Show::telling`], D117): a picture is never scaled.
+//! The stage also says what size each window's app is to draw for
+//! ([`Stage::ask`], [`Show::telling`], D119): once for a change of size, a size
+//! that covers the window all the way, so a picture is never scaled and no
+//! part of a window is bare.
 //!
 //! ```text
 //! root
@@ -21,7 +22,6 @@
 //! ```
 
 mod changes;
-mod pace;
 mod show;
 mod strip;
 #[cfg(test)]
@@ -40,41 +40,13 @@ pub(crate) use changes::Desk;
 use changes::{Book, Moves};
 pub(crate) use show::{SharedShow, Show, drive};
 
-/// What an app is asked to draw for (D117).
+/// What an app is asked to draw for (D119).
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Ask {
     /// The size of its whole window.
     size: Size,
-    /// Whether the window is on its way to another size.
-    moving: bool,
-    /// Whether the desktop takes it there: `size` is one it will have.
-    ahead: bool,
-}
-
-impl Ask {
-    fn by_hand(size: Size) -> Self {
-        Ask {
-            size,
-            moving: true,
-            ahead: false,
-        }
-    }
-
-    fn at_rest(size: Size) -> Self {
-        Ask {
-            size,
-            moving: false,
-            ahead: false,
-        }
-    }
-
-    fn on_the_way(size: Size) -> Self {
-        Ask {
-            size,
-            moving: true,
-            ahead: true,
-        }
-    }
+    /// Whether the pointer has the window at this size, and more sizes follow.
+    by_hand: bool,
 }
 
 /// How a window is seen now, in its workspace.
@@ -88,7 +60,7 @@ struct Seen {
     opacity: f32,
     /// The pointer goes through it.
     inert: bool,
-    /// It is on its way to another size, however little is left of the way.
+    /// It is on its way to another size, more than a pixel from it.
     resizing: bool,
 }
 
@@ -116,10 +88,7 @@ impl Stage {
     /// Bring the scene up to date with the desktop.
     pub(crate) fn follow(&mut self, desk: &Desk) {
         let tree = &self.tree;
-        let shown_at = |node| match tree.shown(node, PropKind::Frame) {
-            Some(Prop::Frame(r)) => Some(Rect::new(r.x, r.y, r.width, r.height)),
-            _ => None,
-        };
+        let shown_at = |node| changes::frame_seen(tree, node).map(|(frame, _)| frame);
         let changes = self.book.follow(desk, self.moves, &shown_at);
         self.apply(changes);
     }
@@ -127,10 +96,7 @@ impl Stage {
     /// The pointer takes window `id`: it stops where it is seen. Returns
     /// where that is. With `dim` it lets what is behind it show through.
     pub(crate) fn hold(&mut self, id: SurfaceId, dim: bool) -> Option<Rect> {
-        let seen = self
-            .book
-            .node(id)
-            .and_then(|n| changes::seen(&self.tree, n))?;
+        let seen = self.book.node(id).and_then(|n| self.seen(n))?.frame;
         let changes = self.book.hold(id, seen, dim);
         self.apply(changes);
         Some(seen)
@@ -154,13 +120,10 @@ impl Stage {
     /// Thrown at `velocity` (pixels per second) it goes on from that, and a
     /// spring the person set keeps its bounce; put down (`None`) it settles.
     pub(crate) fn let_go(&mut self, id: SurfaceId, rect: Option<Rect>, velocity: Option<Vec2>) {
-        let Some(seen) = self
-            .book
-            .node(id)
-            .and_then(|n| changes::seen(&self.tree, n))
-        else {
+        let Some(seen) = self.book.node(id).and_then(|n| self.seen(n)) else {
             return;
         };
+        let seen = seen.frame;
         let velocity = velocity.map(|v| Velocity([v.x, v.y, 0.0, 0.0]));
         let changes = self.book.let_go(id, seen, rect, velocity);
         self.apply(changes);
@@ -220,24 +183,31 @@ impl Stage {
         self.book.take_arrived()
     }
 
-    /// How `node` is seen now; `None` once it is gone.
+    /// How the window of `node` is seen now.
     fn seen(&self, node: NodeId) -> Option<Seen> {
-        let frame = changes::seen(&self.tree, node)?;
-        let (Prop::Scale(scale), Prop::Opacity(opacity), Prop::Dim(dim), Prop::Frame(to)) = (
+        let (frame, there) = changes::frame_seen(&self.tree, node)?;
+        let (
+            Prop::Frame(to),
+            Prop::Translate(by),
+            Prop::Scale(scale),
+            Prop::Opacity(opacity),
+            Prop::Dim(dim),
+        ) = (
+            self.tree.model(node, PropKind::Frame)?,
+            self.tree.shown(node, PropKind::Translate)?,
             self.tree.shown(node, PropKind::Scale)?,
             self.tree.shown(node, PropKind::Opacity)?,
             self.tree.shown(node, PropKind::Dim)?,
-            self.tree.model(node, PropKind::Frame)?,
-        ) else {
+        )
+        else {
             return None;
         };
-        let far = |now: f32, then: f32| (now - then).abs() > pace::SAME;
         Some(Seen {
-            frame,
+            frame: Rect::new(frame.x + by.x, frame.y + by.y, frame.width, frame.height),
             scale,
             to: Size::new(to.width, to.height),
             opacity: opacity * (1.0 - dim),
-            resizing: far(frame.width, to.width) || far(frame.height, to.height),
+            resizing: !there,
             inert: self.tree.flags(node)?.contains(NodeFlags::INERT),
         })
     }
@@ -249,38 +219,33 @@ impl Stage {
     }
 
     /// What the app of window `id`, seen as `seen`, is asked to draw for now.
-    /// `lead` is how long it takes to draw, `said` the size it was asked for
-    /// last.
+    /// `said` is the size it was asked for last.
     ///
-    /// By hand, and where the window is not on its way to another size, that
-    /// is the size it has; one that leaves or closes keeps the size it had
-    /// then. While the desktop takes it to another it is one that
-    /// covers the window when the app has drawn ([`pace::length`]): a picture
-    /// larger than its window is cut off at the frame, and a smaller one would
-    /// leave part of the window bare.
-    fn ask(&self, id: SurfaceId, seen: &Seen, lead: Duration, said: Option<Size>) -> Ask {
+    /// By hand it is the size the pointer has the window at. Where the window
+    /// is, it is the size it has there; one that is held keeps the size it had
+    /// then, and one that leaves or closes what it was asked last. While the
+    /// desktop takes it to another size
+    /// the app is asked once, for the larger each way of what it was asked
+    /// last and where the window goes: its picture then covers the window all
+    /// the way and is cut off at the frame. So a window that grows has its
+    /// app draw for its place at once, and one that shrinks keeps its picture
+    /// until it is there.
+    fn ask(&self, id: SurfaceId, seen: &Seen, said: Option<Size>) -> Ask {
         let now = Size::new(seen.frame.width, seen.frame.height);
-        if self.is_sized(id) {
-            return Ask::by_hand(now);
-        }
-        // One that leaves keeps the size it had, while its speed runs out.
-        if !seen.resizing || seen.inert {
-            return Ask::at_rest(seen.to);
-        }
-        let (to, ahead) = (seen.to, self.size_in(id, lead).unwrap_or(seen.to));
-        Ask::on_the_way(Size::new(
-            pace::length(now.width, ahead.width, to.width, said.map(|s| s.width)),
-            pace::length(now.height, ahead.height, to.height, said.map(|s| s.height)),
-        ))
-    }
-
-    /// How large window `id` will be seen `ahead` from now, if nothing changes
-    /// until then.
-    fn size_in(&self, id: SurfaceId, ahead: Duration) -> Option<Size> {
-        match self.tree.shown_in(self.node(id)?, PropKind::Frame, ahead)? {
-            Prop::Frame(frame) => Some(Size::new(frame.width, frame.height)),
-            _ => None,
-        }
+        let by_hand = self.is_sized(id);
+        let size = if by_hand {
+            now
+        } else if seen.inert {
+            // Its speed runs out past where it stops: the picture it has
+            // covers that.
+            said.unwrap_or(seen.to)
+        } else if !seen.resizing {
+            seen.to
+        } else {
+            let has = said.unwrap_or(now);
+            Size::new(has.width.max(seen.to.width), has.height.max(seen.to.height))
+        };
+        Ask { size, by_hand }
     }
 
     /// The nodes seen differently since the last call.

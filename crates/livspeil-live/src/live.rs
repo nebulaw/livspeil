@@ -40,8 +40,8 @@ pub struct Live {
     notices: Vec<Notice>,
     /// What each window's client was last told of how it is shown.
     configured: HashMap<SurfaceId, Configure>,
-    /// How each window on a stage is seen there ([`Live::seen`]).
-    shown: HashMap<SurfaceId, Shown>,
+    /// What each window on a stage is asked to draw for ([`Live::ask`]).
+    asked: HashMap<SurfaceId, Asked>,
     /// Windows on a stage that the desktop gave another size, whose clients
     /// have not been told: the stage follows the desktop in this turn, and
     /// then says how they are seen.
@@ -284,26 +284,26 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
     }
 }
 
-/// How a window is seen on a stage: the size of its whole rect, and whether
-/// that is on its way to another.
+/// What a stage asks a window's app to draw for: the size of its whole rect,
+/// and whether the pointer has it at that size.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Shown {
+struct Asked {
     size: Size,
-    moving: bool,
+    by_hand: bool,
 }
 
 /// How `surface` is shown, for its client: as the desktop has it, and where a
-/// stage shows it (`shown`) at another size than it is placed at, at that one.
-fn configure_as(surface: &Surface, focused: bool, shown: Option<Shown>) -> Configure {
+/// stage asks for another size than it is placed at (`asked`), at that one.
+fn configure_as(surface: &Surface, focused: bool, asked: Option<Asked>) -> Configure {
     let mut configure = configure_of(surface, focused);
-    let Some(shown) = shown else {
+    let Some(asked) = asked else {
         return configure;
     };
     let rect = surface.rect();
-    if shown.size != Size::new(rect.width, rect.height) {
-        configure.size = frame::content_size(shown.size, frame::title_bar(surface));
+    if asked.size != Size::new(rect.width, rect.height) {
+        configure.size = frame::content_size(asked.size, frame::title_bar(surface));
     }
-    configure.resizing = shown.moving;
+    configure.resizing = asked.by_hand;
     configure
 }
 
@@ -342,7 +342,7 @@ impl Live {
             changes: Changes::default(),
             notices: Vec::new(),
             configured: HashMap::new(),
-            shown: HashMap::new(),
+            asked: HashMap::new(),
             untold: BTreeSet::new(),
             focus: None,
             quit: false,
@@ -848,26 +848,24 @@ impl Live {
         }
     }
 
-    /// The stage shows `surface` at `size` (its frame included), `moving`
-    /// while that changes, by hand or by the desktop: its client is told, so
-    /// that it draws for the size its window is seen at and not only for the
-    /// one it is placed at (D117). A window on no stage is seen where it is
-    /// placed.
+    /// The stage says that the client of `surface` is to draw for a window of
+    /// `size` (its frame included), which is not always the size it is placed
+    /// at (D119): one that covers the window on its way to another size, or,
+    /// `by_hand`, the size the pointer has it at, with more to follow. A
+    /// window on no stage is asked for the size it is placed at.
     ///
     /// One the desktop has just given another size is told by
     /// [`Self::settle_sizes`], when the stage has followed the desktop: what
     /// it says before that is of where the window was going.
-    ///
-    /// Returns the size of content its client is asked for.
-    pub(crate) fn seen(&mut self, surface: SurfaceId, size: Size, moving: bool) -> Option<Size> {
-        let s = self.desktop.surface(surface)?;
-        let shown = Shown { size, moving };
-        let asked = configure_as(s, false, Some(shown)).size;
-        let new = self.shown.insert(surface, shown) != Some(shown);
+    pub(crate) fn ask(&mut self, surface: SurfaceId, size: Size, by_hand: bool) {
+        if self.desktop.surface(surface).is_none() {
+            return;
+        }
+        let asked = Asked { size, by_hand };
+        let new = self.asked.insert(surface, asked) != Some(asked);
         if new && !self.untold.contains(&surface) {
             self.tell(surface);
         }
-        Some(asked)
     }
 
     /// The stage has followed the desktop: the clients of the windows that
@@ -877,22 +875,6 @@ impl Live {
         for surface in std::mem::take(&mut self.untold) {
             self.tell(surface);
         }
-    }
-
-    /// The size the content of `surface` was drawn for, if it is a picture
-    /// ([`Client::drawn_for`]).
-    pub(crate) fn drawn_for(&mut self, surface: SurfaceId) -> Option<Size> {
-        let owner = self.desktop.surface(surface)?.owner();
-        let slot = self.clients.get_mut(&owner)?;
-        // One that failed shows Live's own words.
-        if slot.failed.is_some() {
-            return None;
-        }
-        let client = &slot.client;
-        catch_unwind(AssertUnwindSafe(|| client.drawn_for(surface))).unwrap_or_else(|_| {
-            slot.failed = Some("it stopped while drawing".to_owned());
-            None
-        })
     }
 
     /// The content of `surface` changed shape (a client's picture of
@@ -907,8 +889,8 @@ impl Live {
     /// turn how it is seen: one message then carries both.
     fn reconfigure(&mut self, surface: SurfaceId) {
         let placed = self.desktop.surface(surface).map(|s| s.rect());
-        let seen = self.shown.get(&surface).map(|shown| shown.size);
-        match (placed, seen) {
+        let asked = self.asked.get(&surface).map(|asked| asked.size);
+        match (placed, asked) {
             (Some(rect), Some(size)) if size != Size::new(rect.width, rect.height) => {
                 self.untold.insert(surface);
             }
@@ -925,8 +907,8 @@ impl Live {
             return;
         };
         let owner = s.owner();
-        let shown = self.shown.get(&surface).copied();
-        let configure = configure_as(s, focus == Some(surface), shown);
+        let asked = self.asked.get(&surface).copied();
+        let configure = configure_as(s, focus == Some(surface), asked);
         if self.configured.get(&surface) == Some(&configure) {
             return;
         }
@@ -978,7 +960,7 @@ impl Live {
             }
             Event::Closed { surface, .. } => {
                 self.configured.remove(&surface);
-                self.shown.remove(&surface);
+                self.asked.remove(&surface);
                 self.untold.remove(&surface);
                 self.save_places();
             }
@@ -1026,7 +1008,7 @@ impl Live {
 }
 
 #[cfg(test)]
-mod seen_tests;
+mod ask_tests;
 
 #[cfg(test)]
 mod overlay_tests {

@@ -185,9 +185,6 @@ pub struct Store {
     gone: Vec<WindowId>,
     /// The logical size of each window's latest picture.
     sizes: HashMap<WindowId, (u32, u32)>,
-    /// The size each window's latest picture was drawn for
-    /// ([`Store::drawn_for`]).
-    drawn_for: HashMap<WindowId, (u32, u32)>,
     /// The desktop's surface of each window.
     surfaces: HashMap<WindowId, SurfaceId>,
     /// The frame waiting for each window, root-only or a tree: at most

@@ -699,13 +699,6 @@ impl Tree {
     pub fn model(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
     /// Read the property currently seen by the presenter and hit tester.
     pub fn shown(&self, node: NodeId, prop: PropKind) -> Option<Prop>;
-    /// Where the property will be seen `ahead` from now, if nothing changes until then: its motion, sampled there.
-    pub fn shown_in(
-        &self,
-        node: NodeId,
-        prop: PropKind,
-        ahead: Duration,
-    ) -> Option<Prop>;
     /// The node's flags.
     pub fn flags(&self, node: NodeId) -> Option<NodeFlags>;
     /// The velocity a property is moving at now, zero when it is at rest.

@@ -199,15 +199,53 @@ fn change_of_place(from: Rect, to: Rect) -> ChangeKind {
     }
 }
 
-/// Where the scene has window `node` now, in its workspace.
-pub(super) fn seen(tree: &Tree, node: NodeId) -> Option<Rect> {
-    let (Some(Prop::Frame(r)), Some(Prop::Translate(by))) = (
+/// Less than this from the size it goes to, a window is there: the last
+/// pixel of a way is taken at once, so that the picture drawn for the place
+/// fills it from then on.
+const LAST: f32 = 1.0;
+
+/// One way of a frame that the clock has `length` long from `start`, and that
+/// goes to `to_length` from `to_start`: as it is seen, and whether its length
+/// is there. Within the last pixel it has the length it goes to. Of its two
+/// edges the one that is nearer to where it goes stays where the clock has
+/// it, and the other takes the difference: no edge moves by a pixel for it,
+/// and a frame that only moves is as the clock has it.
+pub(super) fn last_pixel(
+    start: f32,
+    length: f32,
+    to_start: f32,
+    to_length: f32,
+) -> (f32, f32, bool) {
+    let off = length - to_length;
+    if off.abs() >= LAST {
+        return (start, length, false);
+    }
+    let (end, to_end) = (start + length, to_start + to_length);
+    let far_is_nearer = (end - to_end).abs() < (start - to_start).abs();
+    let start = if far_is_nearer { start + off } else { start };
+    (start, to_length, true)
+}
+
+/// Where the frame of `node` is seen, before its translation, and whether
+/// its size is there: where the clock has it, and within the last pixel of a
+/// change of size at the size it goes to ([`last_pixel`]). Everything that
+/// asks where a window is seen asks this.
+pub(super) fn frame_seen(tree: &Tree, node: NodeId) -> Option<(Rect, bool)> {
+    let (Some(Prop::Frame(at)), Some(Prop::Frame(to))) = (
         tree.shown(node, PropKind::Frame),
-        tree.shown(node, PropKind::Translate),
+        tree.model(node, PropKind::Frame),
     ) else {
         return None;
     };
-    Some(Rect::new(r.x + by.x, r.y + by.y, r.width, r.height))
+    let (x, wide, there_x) = last_pixel(at.x, at.width, to.x, to.width);
+    let (y, high, there_y) = last_pixel(at.y, at.height, to.y, to.height);
+    let there = there_x && there_y;
+    let frame = if there {
+        Rect::new(x, y, wide, high)
+    } else {
+        Rect::new(at.x, at.y, at.width, at.height)
+    };
+    Some((frame, there))
 }
 
 /// The switch that a change of the desktop brings with it, if any.

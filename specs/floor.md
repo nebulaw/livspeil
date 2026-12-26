@@ -724,19 +724,11 @@ buffer, however little of it shows, on each surface that shows it.
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
 means nothing). A picture is shown at its own size from the top left and is
 never scaled, also while its window changes size, by hand or by the desktop
-(D117). Each frame says which size its content was drawn for
-(`SurfaceFrame::answers`), the one its client had acknowledged as it committed
-the root's buffer; Live learns from it how long the app takes to draw for a
-size, and asks it that much ahead while the desktop changes its window's size.
-That is part of the commit, so a picture that waits for its GPU keeps it. An app
-that draws on another thread may acknowledge a size and still commit the picture
-it had begun: one with a size it acknowledged before, or with that of its last
-picture, is for that, if the app's limits allow the new size
-(`state/drawn_for.rs`).
+(D119).
 
-Sizes: Live sends a configure for every size a window is seen at while it
-is resized, by hand or by the desktop; the Floor sends the newest only once
-the app answered the last
+Sizes: Live sends a configure for every size the pointer gives while a
+window is resized by hand, and one size for a change the desktop makes
+(D119); the Floor sends the newest only once the app answered the last
 one (acked it and committed), or after 100 ms. Focus and state changes go
 at once and are not to be answered: many apps draw nothing for them, and a
 size that follows (a window that gets the keyboard and more room at once)
@@ -777,7 +769,7 @@ Source read at tag `v0.57.2` (the version installed here).
 |---|---|---|
 | Resize updates | Throttled to the fastest monitor's refresh (`layout/supplementary/DragController.cpp`, around line 362) | Paced by the app's own answers, 100 ms at most: a slow app is never sent sizes faster than it draws, a fast one gets every frame, and the last size always goes |
 | Same size twice | Not sent again (`desktop/view/window/WaylandBackend.cpp:311`); acked sizes tracked per serial | Not sent again (Smithay's pending state); acks tracked per window |
-| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); a window whose size is animated is told the last size once, and its picture is cut off or its edge repeated (`ElementRenderer.cpp`, `calculateUVForSurface`) | At its own size, never scaled; while the desktop changes a window's size its app is asked for each size on the way (D117) |
+| A smaller picture during a resize | Drawn at its own size from the top left (`render/pass/SurfacePassElement.cpp`, around line 37); a window whose size is animated is told the last size once, and its picture is cut off or its edge repeated (`ElementRenderer.cpp`, `calculateUVForSurface`) | At its own size, never scaled; for a change the desktop makes the app draws once, for a size that covers the window all the way: at once where it grows, at the end where it shrinks, so that nothing is bare (D119) |
 | Shared memory | Mapped (`protocols/core/Shm.cpp`), no `SIGBUS` guard: an app that shrinks its file can crash it | Never mapped: `pread` of the damaged rows; a bad file disconnects the app |
 | Upload | Texture kept while the size stays, only damaged rectangles uploaded (`protocols/types/SurfaceState.cpp:59`, `render/gl/GLTexture.cpp:144`) | The same, with one bounding rectangle per frame |
 | Byte order | GL formats take B, G, R, A as it is; XRGB marked opaque | `Bgra8Unorm`; XRGB through an opaque pipeline |

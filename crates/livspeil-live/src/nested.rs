@@ -1353,13 +1353,6 @@ impl Client for Wayland {
         content(window, size, &self.pointer, &self.floor)
     }
 
-    fn drawn_for(&self, surface: SurfaceId) -> Option<Size> {
-        let window = self.surfaces.get(&surface)?;
-        let (width, height) = self.store.borrow().drawn_for(*window)?;
-        #[allow(clippy::cast_precision_loss)]
-        Some(Size::new(width as f32, height as f32))
-    }
-
     fn overlay(&mut self, key: u64, _theme: &Theme) -> Element {
         // An overlay is a Floor window too: drawn and given the pointer
         // as a window's content is.
@@ -1461,10 +1454,10 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
 
 /// The window's content: its picture, taking the pointer. The picture is
 /// shown at its own size (`size`, logical pixels) from the top left, never
-/// stretched: while the window changes size faster than the app draws, its
-/// last picture stays sharp and the rest of the content is empty, or the
-/// picture is cut off at the frame. The app is asked for each size on the way
-/// (D117).
+/// stretched, and cut off at the frame. While the desktop takes a window to
+/// another size its app is asked once for a size that covers the window all
+/// the way (D119); resized by hand faster than the app draws, its last
+/// picture stays sharp and the rest of the content is empty.
 fn content(
     window: WindowId,
     size: Option<(u32, u32)>,

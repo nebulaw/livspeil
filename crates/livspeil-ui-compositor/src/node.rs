@@ -165,23 +165,6 @@ impl Node {
         }
     }
 
-    /// The seen value of `kind` at `at`, a time that is not before now.
-    pub(crate) fn shown_at(&self, kind: PropKind, at: Duration) -> Prop {
-        let running = self.motions[kind.index()].filter(|_| self.frozen_at.is_none());
-        let Some(motion) = running else {
-            return self.shown.get(kind);
-        };
-        let target = self.model.get(kind).values();
-        let elapsed = at.saturating_sub(motion.started);
-        let t = elapsed.saturating_sub(motion.delay).as_secs_f32();
-        let sample = motion.origin.sample(target, t, REST);
-        if sample.done {
-            self.model.get(kind)
-        } else {
-            Prop::from_values(kind, clamp_values(kind, sample.value))
-        }
-    }
-
     /// Stop or restart this node's clock. Thawing moves every motion's start
     /// forward by the time spent frozen, so it continues where it stopped.
     pub(crate) fn freeze(&mut self, now: Duration, frozen: bool) {

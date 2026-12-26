@@ -17,7 +17,6 @@ impl Store {
             generations: HashMap::new(),
             gone: Vec::new(),
             sizes: HashMap::new(),
-            drawn_for: HashMap::new(),
             surfaces: HashMap::new(),
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
@@ -310,13 +309,11 @@ impl Store {
             }
             self.give_back(window, previous);
         }
-        let drawn_for = frame.answers.or(logical);
         self.frames.insert(window, frame);
-        let (Some(logical), Some(drawn_for)) = (logical, drawn_for) else {
+        let Some(logical) = logical else {
             return false;
         };
-        let resized = self.sizes.insert(window, logical) != Some(logical);
-        self.drawn_for.insert(window, drawn_for) != Some(drawn_for) || resized
+        self.sizes.insert(window, logical) != Some(logical)
     }
 
     pub(super) fn stash_frame_planes(&mut self, frame: &mut SurfaceFrame) {
@@ -347,14 +344,6 @@ impl Store {
     #[must_use]
     pub fn size(&self, window: WindowId) -> Option<(u32, u32)> {
         self.sizes.get(&window).copied()
-    }
-
-    /// The size of content the latest picture of `window` was drawn for, in
-    /// logical pixels: the one its app was asked for, or without that the size
-    /// it has.
-    #[must_use]
-    pub(crate) fn drawn_for(&self, window: WindowId) -> Option<(u32, u32)> {
-        self.drawn_for.get(&window).copied()
     }
 
     /// Record what this composition holds (where each part was placed
@@ -404,7 +393,6 @@ impl Store {
     pub(crate) fn remove(&mut self, window: WindowId) {
         self.composed.remove(&window);
         self.sizes.remove(&window);
-        self.drawn_for.remove(&window);
         self.generations.remove(&window);
         self.surfaces.remove(&window);
         self.tree_windows.remove(&window);

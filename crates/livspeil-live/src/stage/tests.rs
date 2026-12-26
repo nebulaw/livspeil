@@ -22,6 +22,18 @@ struct Fixture {
     now: Duration,
 }
 
+/// Where the clock has `node`, with its translation: before the last pixel
+/// of a change of size is taken.
+fn clock(tree: &Tree, node: NodeId) -> Option<Rect> {
+    let (Some(Prop::Frame(r)), Some(Prop::Translate(by))) = (
+        tree.shown(node, PropKind::Frame),
+        tree.shown(node, PropKind::Translate),
+    ) else {
+        return None;
+    };
+    Some(Rect::new(r.x + by.x, r.y + by.y, r.width, r.height))
+}
+
 fn fixture(motion: &str) -> Fixture {
     let mut desktop = Desktop::new(Rect::new(0.0, 0.0, W, 800.0));
     let client = desktop.connect(Launch::User).unwrap();
@@ -108,7 +120,7 @@ impl Fixture {
     /// Where `node` is seen on the screen, and how opaque.
     fn on_screen(&self, node: NodeId) -> (Rect, f32) {
         let tree = &self.stage.tree;
-        let mut at = changes::seen(tree, node).expect("seen");
+        let mut at = clock(tree, node).expect("seen");
         let mut opacity = 1.0;
         let flat = tree.flatten();
         let mut next = Some(node);
@@ -338,8 +350,11 @@ fn a_window_that_leaves_on_its_way_stays_where_it_is_seen() {
             if sent {
                 // Its app is asked for the size it left with, and no other.
                 let size = Size::new(seen.width, seen.height);
-                let ask = f.ask(w, Duration::from_millis(100), None).0;
-                assert_eq!(ask, Ask::at_rest(size), "it keeps its size");
+                // With no picture it is asked for the size it left with; with
+                // one that covers it, for nothing else.
+                assert_eq!(f.ask(w, None).0.size, size, "it keeps its size");
+                let covering = Size::new(W, 800.0);
+                assert_eq!(f.ask(w, Some(covering)).0.size, covering);
             }
             let at = f.on_screen(node).0;
             // Its speed runs out, and a sent one goes 48 px to the side.
@@ -364,7 +379,7 @@ fn a_workspace_shown_again_brings_its_windows_in_their_places() {
     f.user(Command::ShowWorkspace(1));
     f.step();
     f.user(Command::ShowWorkspace(0));
-    let own = |f: &Fixture| changes::seen(&f.stage.tree, f.node(w)).unwrap();
+    let own = |f: &Fixture| clock(&f.stage.tree, f.node(w)).unwrap();
     assert_eq!(own(&f), f.placed(w));
     f.settle();
 }
@@ -881,35 +896,28 @@ fn hostile_orders_end_as_the_desktop_has_it() {
     }
 }
 
-/// How far ahead an app is asked before it has answered, and once it is known
-/// to draw within a frame.
-const UNKNOWN: Duration = Duration::from_millis(100);
-const QUICK: Duration = Duration::from_millis(16);
-
 impl Fixture {
-    /// What the app of `id` is asked to draw for now, and how large its window
-    /// is seen.
-    fn ask(&self, id: SurfaceId, lead: Duration, said: Option<Size>) -> (Ask, Size) {
+    /// What the app of `id` is asked to draw for now, having been asked for
+    /// `said` last, and how large its window is seen.
+    fn ask(&self, id: SurfaceId, said: Option<Size>) -> (Ask, Size) {
         let seen = self.stage.seen(self.node(id)).expect("seen");
         let now = Size::new(seen.frame.width, seen.frame.height);
-        (self.stage.ask(id, &seen, lead, said), now)
+        (self.stage.ask(id, &seen, said), now)
     }
 
-    /// What it is asked for in each step until rest, with the size it is seen
-    /// at then. Its app is found to be quick after `unknown` steps; with
-    /// `remember` the stage is told what it asked last, as it is in use.
-    fn asks(&mut self, id: SurfaceId, unknown: usize, remember: bool) -> Vec<(Ask, Size)> {
-        let mut said = None;
+    /// What it is asked for in each step until it is there, with the size it
+    /// is seen at then; the stage is told what it asked last, as it is in use.
+    fn asks(&mut self, id: SurfaceId, mut said: Size) -> Vec<(Size, Size)> {
         let mut all = Vec::new();
-        for step in 0..1000 {
-            let lead = if step < unknown { UNKNOWN } else { QUICK };
-            let (ask, now) = self.ask(id, lead, said.filter(|_| remember));
-            said = Some(ask.size);
-            all.push((ask, now));
-            if !ask.moving {
+        for _ in 0..1000 {
+            let (ask, now) = self.ask(id, Some(said));
+            assert!(!ask.by_hand);
+            said = ask.size;
+            all.push((ask.size, now));
+            if !self.step() {
+                all.push((self.ask(id, Some(said)).0.size, now));
                 return all;
             }
-            self.step();
         }
         panic!("it never comes to rest");
     }
@@ -919,110 +927,103 @@ fn size_of(rect: Rect) -> Size {
     Size::new(rect.width, rect.height)
 }
 
-fn grows(a: Size, b: Size) -> bool {
-    a.width <= b.width && a.height <= b.height
+/// Whether a picture of size `picture` covers a window of size `window`.
+fn covers(picture: Size, window: Size) -> bool {
+    picture.width >= window.width && picture.height >= window.height
 }
 
-/// A floating window, and the size it has when it fills the screen.
-fn to_fill(f: &mut Fixture) -> (SurfaceId, Size) {
+/// A floating window, the size it has, and the one it has when it fills the
+/// screen, which it is told to do.
+fn to_fill(f: &mut Fixture) -> (SurfaceId, Size, Size) {
     let id = f.open();
     f.settle();
+    let from = size_of(f.placed(id));
     f.user(Command::Fill(id));
-    (id, size_of(f.placed(id)))
+    (id, from, size_of(f.placed(id)))
 }
 
+/// D119: a window that grows has its app draw for its place at once, and no
+/// other size on the way.
 #[test]
-fn a_window_that_grows_is_asked_for_sizes_that_cover_it_and_never_for_less() {
+fn a_window_that_grows_has_its_app_draw_for_its_place_at_once() {
     let mut f = fixture("");
-    let (id, to) = to_fill(&mut f);
-    let all = f.asks(id, 4, true);
-    let (last, way) = all.split_last().unwrap();
-    assert_eq!(last.0, Ask::at_rest(to), "then where it is");
-    assert!(way.len() > 10, "sizes on the way: {}", way.len());
-    for (n, (ask, now)) in way.iter().enumerate() {
-        assert!(ask.moving && ask.ahead, "step {n}: {ask:?}");
-        assert!(
-            grows(*now, ask.size),
-            "step {n}: it covers, {ask:?} {now:?}"
-        );
-        assert!(grows(ask.size, to), "step {n}: no further, {ask:?}");
-        assert!(is_whole(ask.size) || ask.size == to, "step {n}: {ask:?}");
+    let (id, from, to) = to_fill(&mut f);
+    let all = f.asks(id, from);
+    assert!(all.len() > 20, "steps: {}", all.len());
+    for (n, (asked, now)) in all.iter().enumerate() {
+        assert_eq!(*asked, to, "step {n}");
+        assert!(covers(to, *now), "step {n}: {now:?}");
     }
-    assert!(is_there(last.1, to), "told where it is when it is there");
-    assert!(
-        way[0].0.size.width > way[0].1.width + 100.0,
-        "ahead at first"
-    );
-    let sizes: Vec<Size> = way.iter().map(|(ask, _)| ask.size).collect();
-    assert!(sizes.is_sorted_by(|a, b| grows(*a, *b)), "{sizes:?}");
-
-    // Without what it asked last, the stage would ask for less in the step
-    // its app is found to be quick: this is what that rule is for.
-    let mut f = fixture("");
-    let (id, _) = to_fill(&mut f);
-    let sizes: Vec<Size> = f.asks(id, 4, false).iter().map(|a| a.0.size).collect();
-    assert!(!sizes.is_sorted_by(|a, b| grows(*a, *b)), "{sizes:?}");
 }
 
-/// Whether a window seen at `now` is where it goes, as far as anyone sees.
-fn is_there(now: Size, to: Size) -> bool {
-    (now.width - to.width).abs() <= 0.01 && (now.height - to.height).abs() <= 0.01
-}
-
-/// Whether both lengths are whole pixels: a picture is.
-fn is_whole(size: Size) -> bool {
-    size.width.fract() == 0.0 && size.height.fract() == 0.0
-}
-
+/// One that shrinks keeps its picture, which covers it all the way, and its
+/// app draws for its place when it is there: nothing of it is ever bare.
 #[test]
-fn a_window_that_shrinks_is_asked_for_the_whole_size_that_covers_it() {
+fn a_window_that_shrinks_keeps_its_picture_until_it_is_there() {
     let mut f = fixture("");
-    let (id, _) = to_fill(&mut f);
+    let (id, from, to) = to_fill(&mut f);
     f.settle();
     f.user(Command::Restore(id));
-    let to = size_of(f.placed(id));
-    let all = f.asks(id, 4, true);
-    let (last, way) = all.split_last().unwrap();
-    assert_eq!(last.0, Ask::at_rest(to));
-    assert!(is_there(last.1, to), "told where it is when it is there");
-    assert!(way.len() > 10, "sizes on the way: {}", way.len());
-    for (n, (ask, now)) in way.iter().enumerate() {
-        assert!(ask.moving && ask.ahead, "step {n}: {ask:?}");
-        assert!(
-            grows(*now, ask.size),
-            "step {n}: it covers, {ask:?} {now:?}"
-        );
-        assert!(is_whole(ask.size), "step {n}: {ask:?}");
-        let over = (ask.size.width - now.width).max(ask.size.height - now.height);
-        assert!(over < 1.0, "step {n}: no more than it has, {ask:?} {now:?}");
+    let all = f.asks(id, to);
+    let there = all.iter().position(|(asked, _)| *asked == from).unwrap();
+    assert!(there > 10, "kept on the way: {there} of {}", all.len());
+    for (n, (asked, now)) in all.iter().enumerate() {
+        assert!(*asked == to || *asked == from, "step {n}: {asked:?}");
+        assert!(covers(*asked, *now), "step {n}: {asked:?} {now:?}");
+        // Asked for its place, it is seen at exactly that size.
+        assert!(n < there || *now == from, "step {n}: {now:?}");
     }
+    // It is there within a pixel of the clock, long before the clock rests.
+    assert!(there + 10 < all.len(), "{there} of {}", all.len());
 }
 
+/// Wider and less high: one size that covers both ends, then its place.
 #[test]
-fn a_window_turned_round_is_asked_from_where_it_is_seen() {
+fn a_window_that_grows_one_way_and_shrinks_the_other_is_asked_twice() {
     let mut f = fixture("");
-    let (id, filled) = to_fill(&mut f);
-    let mut said = None;
+    let id = f.open();
+    f.settle();
+    let from = f.placed(id);
+    let to = Rect::new(from.x, from.y, from.width + 300.0, from.height - 150.0);
+    f.user(Command::Place {
+        surface: id,
+        rect: to,
+    });
+    let covering = Size::new(to.width, from.height);
+    let all = f.asks(id, size_of(from));
+    let mut asked: Vec<Size> = all.iter().map(|(asked, _)| *asked).collect();
+    asked.dedup();
+    assert_eq!(asked, [covering, size_of(to)]);
+    assert!(all.iter().all(|(asked, now)| covers(*asked, *now)));
+}
+
+/// Turned round half way, a window keeps the picture it has: its app draws
+/// again when it is where it goes now.
+#[test]
+fn a_window_turned_round_keeps_its_picture() {
+    let mut f = fixture("");
+    let (id, from, to) = to_fill(&mut f);
+    let mut said = from;
     for _ in 0..12 {
-        said = Some(f.ask(id, QUICK, said).0.size);
+        said = f.ask(id, Some(said)).0.size;
         f.step();
     }
-    let out = said.unwrap();
+    assert_eq!(said, to);
     f.user(Command::Restore(id));
-    let (ask, now) = f.ask(id, QUICK, said);
-    assert!(
-        grows(now, ask.size) && grows(ask.size, out),
-        "{ask:?} {now:?}"
-    );
-    assert!(ask.size.width < filled.width - 1.0, "{ask:?}");
-    // And round again: it grows from there, asked no less than it has.
-    f.step();
+    let all = f.asks(id, said);
+    let mut asked: Vec<Size> = all.iter().map(|(asked, _)| *asked).collect();
+    asked.dedup();
+    assert_eq!(asked, [to, from]);
+    assert!(all.iter().all(|(asked, now)| covers(*asked, *now)));
+    // And round again before it is there: its picture still covers.
     f.user(Command::Fill(id));
-    let all = f.asks(id, 0, true);
-    let sizes: Vec<Size> = all.iter().map(|(ask, _)| ask.size).collect();
-    assert!(sizes.is_sorted_by(|a, b| grows(*a, *b)), "{sizes:?}");
-    assert!(all.iter().all(|(ask, now)| grows(*now, ask.size)));
-    assert_eq!(all.last().unwrap().0, Ask::at_rest(filled));
+    for _ in 0..6 {
+        f.step();
+    }
+    f.user(Command::Restore(id));
+    let all = f.asks(id, to);
+    assert!(all.iter().all(|(asked, now)| covers(*asked, *now)));
+    assert_eq!(all.last().unwrap().0, from);
 }
 
 #[test]
@@ -1033,14 +1034,19 @@ fn by_hand_and_in_the_hand_a_window_is_asked_for_the_size_it_has() {
     let home = f.placed(id);
     let wide = Rect::new(home.x, home.y, home.width + 200.0, home.height + 50.0);
     f.stage.size(id, wide);
-    assert_eq!(f.ask(id, UNKNOWN, None).0, Ask::by_hand(size_of(wide)));
-    // Let go where the desktop has it, it goes back, asked on the way.
+    let by_hand = Ask {
+        size: size_of(wide),
+        by_hand: true,
+    };
+    assert_eq!(f.ask(id, None).0, by_hand);
+    // Let go where the desktop has it, it goes back with the picture it has.
     f.stage.let_go(id, None, None);
     f.step();
-    let (ask, now) = f.ask(id, UNKNOWN, Some(size_of(wide)));
-    let covering = Size::new(now.width.ceil(), now.height.ceil());
-    assert_eq!(ask, Ask::on_the_way(covering));
-    // Caught by its title bar on the way, it keeps the size it has.
+    let (ask, now) = f.ask(id, Some(size_of(wide)));
+    assert_eq!(ask.size, size_of(wide));
+    assert!(!ask.by_hand && covers(ask.size, now));
+    // Caught by its title bar on the way, it keeps the size it has, and its
+    // app draws for that.
     let held = size_of(f.stage.hold(id, false).unwrap());
     assert!(
         held.width > home.width + 1.0 && held.width < wide.width,
@@ -1049,14 +1055,125 @@ fn by_hand_and_in_the_hand_a_window_is_asked_for_the_size_it_has() {
     f.stage
         .drag(id, Rect::new(300.0, 200.0, held.width, held.height));
     f.step();
-    assert_eq!(f.ask(id, UNKNOWN, Some(now)).0, Ask::at_rest(held));
+    assert_eq!(f.ask(id, Some(size_of(wide))).0.size, held);
 }
 
 #[test]
 fn placed_at_once_a_window_is_asked_for_its_place_only() {
     for motion in ["reduce_motion = true", "speed = 0"] {
         let mut f = fixture(motion);
-        let (id, to) = to_fill(&mut f);
-        assert_eq!(f.ask(id, UNKNOWN, None).0, Ask::at_rest(to), "{motion}");
+        let (id, from, to) = to_fill(&mut f);
+        assert_eq!(f.ask(id, Some(from)).0.size, to, "{motion}");
     }
+}
+
+/// The last pixel of a change of size is taken at once, and the edge that is
+/// where it goes stays there.
+#[test]
+fn the_last_pixel_of_a_way_is_taken_at_once() {
+    // More than a pixel to go: as the clock has it.
+    assert_eq!(
+        changes::last_pixel(100.0, 250.0, 100.0, 400.0),
+        (100.0, 250.0, false)
+    );
+    // Growing to the right, within the last pixel.
+    assert_eq!(
+        changes::last_pixel(100.0, 399.4, 100.0, 400.0),
+        (100.0, 400.0, true)
+    );
+    // Growing to the left: the right edge at 500 stays.
+    assert_eq!(
+        changes::last_pixel(100.5, 399.5, 100.0, 400.0),
+        (100.0, 400.0, true)
+    );
+    // Still far from its place, at nearly its size: it goes on moving, the
+    // edge that is nearer to where it goes where the clock has it.
+    assert_eq!(
+        changes::last_pixel(300.0, 400.25, 100.0, 400.0),
+        (300.0, 400.0, true)
+    );
+    assert_eq!(
+        changes::last_pixel(300.0, 399.75, 100.0, 400.0),
+        (299.75, 400.0, true)
+    );
+    // A length that does not change is there.
+    assert_eq!(
+        changes::last_pixel(40.0, 400.0, 100.0, 400.0),
+        (40.0, 400.0, true)
+    );
+}
+
+/// A window that only moves is seen where the clock has it, in every step.
+#[test]
+fn a_window_that_only_moves_is_seen_where_the_clock_has_it() {
+    let mut f = fixture("");
+    let id = f.open();
+    f.settle();
+    let home = f.placed(id);
+    let node = f.node(id);
+    for to in [(home.x + 437.0, home.y + 91.0), (3.0, 7.0), (511.3, 5.7)] {
+        let rect = Rect::new(to.0, to.1, home.width, home.height);
+        f.user(Command::Place { surface: id, rect });
+        let mut steps = 0;
+        while f.step() {
+            let clock = clock(&f.stage.tree, node).unwrap();
+            assert_eq!(f.stage.seen(node).unwrap().frame, clock, "step {steps}");
+            steps += 1;
+        }
+        assert!(steps > 10, "{steps}");
+    }
+}
+
+/// A tile that moves far and changes its size a little is not seen where it
+/// goes before it is there: within the last pixel of its size its place is
+/// still the clock's, to a pixel.
+#[test]
+fn a_window_that_moves_far_and_changes_size_a_little_stays_on_its_way() {
+    let mut f = fixture("");
+    let id = f.open();
+    f.settle();
+    let home = f.placed(id);
+    let node = f.node(id);
+    for wider in [-6.0, 6.0] {
+        let from = f.placed(id);
+        let far = if from.x > 300.0 { 20.0 } else { 520.0 };
+        let rect = Rect::new(far, home.y, from.width + wider, home.height);
+        f.user(Command::Place { surface: id, rect });
+        while f.step() {
+            let clock = clock(&f.stage.tree, node).unwrap();
+            let seen = f.stage.seen(node).unwrap().frame;
+            assert!((seen.x - clock.x).abs() <= 1.0, "{seen:?} for {clock:?}");
+            assert!(
+                (seen.width - clock.width).abs() <= 1.0,
+                "{seen:?} for {clock:?}"
+            );
+        }
+    }
+}
+
+/// Taken by its title bar in the last pixel of its way, a window stays where
+/// it is seen, at the size its app drew for.
+#[test]
+fn a_window_taken_in_the_last_pixel_of_its_way_stays_as_it_is_seen() {
+    let mut f = fixture("");
+    let (id, from, to) = to_fill(&mut f);
+    f.settle();
+    f.user(Command::Restore(id));
+    let node = f.node(id);
+    while f.step() {
+        let clock = size_of(clock(&f.stage.tree, node).unwrap());
+        if clock != from && (clock.width - from.width).abs() < 0.9 {
+            break;
+        }
+    }
+    let seen = f.stage.seen(node).unwrap().frame;
+    assert_eq!(size_of(seen), from, "within the last pixel");
+    assert_ne!(size_of(clock(&f.stage.tree, node).unwrap()), from);
+    assert_eq!(f.stage.hold(id, false), Some(seen), "nothing jumps");
+    f.step();
+    assert_eq!(
+        f.ask(id, Some(to)).0.size,
+        from,
+        "its app is asked for no other size"
+    );
 }

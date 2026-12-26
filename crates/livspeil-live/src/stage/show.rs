@@ -18,7 +18,6 @@ use livspeil_ui_core::{App, Layer, Render, View};
 use livspeil_ui_layout::{Transform2D, Vec2};
 
 use super::changes::Desk;
-use super::pace::Pace;
 use super::{Seen, Stage};
 use crate::motion::{Bump, Switch};
 
@@ -31,16 +30,13 @@ struct Laid {
     id: SurfaceId,
     layer: Layer,
     rect: Rect,
-    /// How long its app takes to draw for a size.
-    pace: Pace,
-    /// The size it was said to be seen at last.
+    /// The size its app was asked to draw for last.
     said: Option<Size>,
 }
 
-/// How the stage says what size a window is seen at: the window, the size of
-/// its whole rect, and whether that is on its way to another. The answer is
-/// the size of content its app is asked for.
-type Tell = Rc<dyn Fn(&mut App, SurfaceId, Size, bool) -> Option<Size>>;
+/// How the stage says what size a window's app is to draw for: the window,
+/// the size of its whole rect, and whether the pointer has it at that size.
+type Tell = Rc<dyn Fn(&mut App, SurfaceId, Size, bool)>;
 
 /// Who hears it, if anyone does.
 #[derive(Clone, Default)]
@@ -72,11 +68,9 @@ pub(crate) struct Show {
 }
 
 impl Show {
-    /// A stage that says with `tell` what size each window is seen at, so that
-    /// its app draws for that size (D117).
-    pub(crate) fn telling(
-        tell: impl Fn(&mut App, SurfaceId, Size, bool) -> Option<Size> + 'static,
-    ) -> Self {
+    /// A stage that says with `tell` what size each window's app is to draw
+    /// for (D119).
+    pub(crate) fn telling(tell: impl Fn(&mut App, SurfaceId, Size, bool) + 'static) -> Self {
         Show {
             teller: Teller(Some(Rc::new(tell))),
             ..Show::default()
@@ -99,27 +93,10 @@ impl Show {
                 id,
                 layer,
                 rect,
-                pace: Pace::default(),
                 said: None,
             });
             (laid.layer, laid.rect) = (layer, rect);
             self.show(app, node);
-        }
-    }
-
-    /// The picture of window `id` that is there now was drawn for content of
-    /// the size `drawn_for`. While something moves, that says how long its app
-    /// takes to draw ([`Pace`]).
-    pub(crate) fn drew(&mut self, id: SurfaceId, drawn_for: Size) {
-        let (moving, now) = (self.is_moving(), self.now);
-        let laid = self
-            .stage
-            .node(id)
-            .and_then(|node| self.laid.get_mut(&node));
-        match laid {
-            Some(laid) if moving => laid.pace.drew(drawn_for, now),
-            Some(laid) => laid.pace.rests(drawn_for),
-            None => {}
         }
     }
 
@@ -253,8 +230,8 @@ impl Show {
         }
     }
 
-    /// Set the layer of `node` to how the stage has it now, and say how large
-    /// it is seen.
+    /// Set the layer of `node` to how the stage has it now, and say what size
+    /// its app is to draw for.
     fn show(&mut self, app: &mut App, node: NodeId) {
         let Some(laid) = self.laid.get(&node) else {
             return;
@@ -277,18 +254,14 @@ impl Show {
         layer.set_inert(app, seen.inert);
     }
 
-    /// Say how large the window of `node` is seen ([`Stage::ask`]): its app
-    /// draws for that.
+    /// Say what size the app of `node` is to draw for ([`Stage::ask`]).
     fn tell(&mut self, app: &mut App, node: NodeId, seen: &Seen) {
         let (Some(tell), Some(laid)) = (self.teller.0.clone(), self.laid.get_mut(&node)) else {
             return;
         };
-        let ask = self.stage.ask(laid.id, seen, laid.pace.lead(), laid.said);
+        let ask = self.stage.ask(laid.id, seen, laid.said);
         laid.said = Some(ask.size);
-        let asked = tell(app, laid.id, ask.size, ask.moving);
-        if let Some(asked) = asked.filter(|_| ask.ahead) {
-            laid.pace.asked(asked, self.now);
-        }
+        tell(app, laid.id, ask.size, ask.by_hand);
     }
 }
 

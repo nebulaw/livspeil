@@ -10,7 +10,7 @@
 //!   frames one by one, then the rest evenly;
 //! - `goldens/film-<name>.txt`, a table for reading and comparing: for each
 //!   frame how large the window's content is seen, the size the app drew for,
-//!   the size that is seen at, whether it is scaled (it never is, D117), and
+//!   the size that is seen at, whether it is scaled (it never is, D119), and
 //!   how much of the content it leaves bare or has cut off.
 //!
 //! A change of a motion shows as a diff of the table. `FILM_FRAMES=1` also
@@ -84,10 +84,6 @@ impl Client for Terminal {
             );
         }
         div().key("app").w_full().h_full().clip().child(rows)
-    }
-
-    fn drawn_for(&self, _: SurfaceId) -> Option<Size> {
-        Some(self.drawn.get())
     }
 }
 
@@ -381,8 +377,8 @@ impl Story {
     }
 }
 
-/// A window changes size, and its app is asked for each size on the way
-/// (A107, D117): one that draws in a frame, and one that takes four.
+/// A window changes size, and its app draws once for it (A112, D119): one
+/// that draws in a frame, and one that takes four.
 #[test]
 fn j77_films_of_a_window_changing_size() {
     for story in Story::ALL {
