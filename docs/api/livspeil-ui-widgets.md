@@ -475,7 +475,7 @@ impl MenuBar {
     /// Element name (default `menubar`).
     pub fn name(mut self, n: impl Into<SharedString>) -> Self;
     /// Part of a bar that is `height` high: no surface of its own, and as wide as its titles.
-    pub fn plain(mut self, height: f32) -> Self;
+    pub fn plain(mut self, height: f32, space: f32) -> Self;
     /// Have these menus from now on.
     pub fn set_menus(&mut self, menus: Vec<(SharedString, Menu)>);
     /// Replace menu `index` (for example to update check marks after a choice); an open popup keeps showing the old menu until reopened.

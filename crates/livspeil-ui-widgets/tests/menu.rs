@@ -454,3 +454,133 @@ fn items_show_their_icon_in_the_mark_column_unless_checkable() {
     assert!(icons[0].rect.x >= row.x && icons[0].rect.right() <= row.x + 40.0);
     assert!((icons[0].rect.center().y - row.center().y).abs() <= 0.5);
 }
+
+/// The fill of what lights up in the bar's title `name`.
+fn lit(f: &Fx, name: &str) -> f32 {
+    let title = find(&f.h, name).child("lit");
+    f.h.app.background(title).map_or(0.0, |c| c.alpha)
+}
+
+/// As on a Mac: a title says nothing to a pointer that passes by.
+#[test]
+fn a_title_lights_up_only_with_its_menu() {
+    let mut f = fixture();
+    let (edit, view) = ("menubar:Edit", "menubar:View");
+    let at = center(&f.h, edit);
+    f.h.pointer_move(at.x, at.y);
+    f.h.run_until_idle(100);
+    assert_eq!(lit(&f, edit), 0.0);
+    f.h.click(at.x, at.y);
+    f.h.step();
+    let as_a_row = f.h.app.theme().colors().row_highlight.alpha;
+    assert_eq!(lit(&f, edit), as_a_row, "at once");
+    let level = find(&f.h, "menu-level-0");
+    assert_eq!(f.h.app.opacity_of(level), Some(1.0), "and so is the menu");
+    let next = center(&f.h, view);
+    f.h.pointer_move(next.x, next.y);
+    f.h.step();
+    assert_eq!(lit(&f, edit), 0.0);
+    assert!(lit(&f, view) > 0.0);
+    f.key("escape");
+    assert_eq!(lit(&f, view), 0.0);
+}
+
+/// The whole height of the bar is the title's: the top edge of the screen
+/// stops the pointer there.
+#[test]
+fn a_title_is_pressed_at_the_very_edge_of_the_bar() {
+    let mut f = fixture();
+    let title = f.h.app.bounds(find(&f.h, "menubar:Edit")).unwrap();
+    let bar = f.h.app.bounds(find(&f.h, "menubar")).unwrap();
+    assert_eq!((title.y, title.height), (bar.y, bar.height));
+    for y in [title.y, title.bottom() - 0.5] {
+        f.h.click(title.x + 4.0, y);
+        f.h.run_until_idle(100);
+        assert_eq!(f.bar.read(&f.h.app).open_menu(), Some(1), "{y}");
+        f.key("escape");
+    }
+    // No gap between two of them.
+    let next = f.h.app.bounds(find(&f.h, "menubar:View")).unwrap();
+    assert_eq!(title.right(), next.x);
+}
+
+#[test]
+fn a_press_on_a_title_is_dragged_to_an_item() {
+    let mut f = fixture();
+    let (edit, view) = (center(&f.h, "menubar:Edit"), center(&f.h, "menubar:View"));
+    let press = |f: &mut Fx, at: Point| {
+        f.h.pointer_down(at.x, at.y);
+        f.h.run_until_idle(100);
+    };
+    let drag = |f: &mut Fx, to: Point| {
+        f.h.pointer_move(to.x, to.y);
+        f.h.run_until_idle(100);
+    };
+    // Over the other menus, and onto a row, which is chosen by letting go.
+    press(&mut f, view);
+    drag(&mut f, edit);
+    assert_eq!(f.bar.read(&f.h.app).open_menu(), Some(1));
+    let grid = center(&f.h, "menuitem:Show Grid");
+    drag(&mut f, grid);
+    assert_eq!(f.hl(), [Some(3)]);
+    assert!(f.log.borrow().is_empty(), "nothing is done before");
+    f.h.pointer_up(grid.x, grid.y);
+    f.h.run_until_idle(100);
+    assert_eq!(f.depth(), 0);
+    assert_eq!(*f.log.borrow(), ["grid"]);
+    // Off the menus nothing is done, and they close.
+    press(&mut f, edit);
+    drag(&mut f, grid);
+    let off = Point::new(390.0, 290.0);
+    drag(&mut f, off);
+    assert_eq!(f.hl(), [None]);
+    f.h.pointer_up(off.x, off.y);
+    f.h.run_until_idle(100);
+    assert_eq!(f.depth(), 0);
+    assert_eq!(f.log.borrow().len(), 1);
+    // On a disabled row nothing is done either.
+    press(&mut f, edit);
+    let redo = center(&f.h, "menuitem:Redo");
+    drag(&mut f, redo);
+    f.h.pointer_up(redo.x, redo.y);
+    f.h.run_until_idle(100);
+    assert_eq!(f.log.borrow().len(), 1);
+}
+
+/// It is done at once, the row blinks, and what is pressed meanwhile is heard.
+#[test]
+fn a_chosen_item_blinks_and_holds_nothing_up() {
+    let mut f = fixture();
+    let edit = center(&f.h, "menubar:Edit");
+    f.h.click(edit.x, edit.y);
+    f.h.run_until_idle(100);
+    let grid = center(&f.h, "menuitem:Show Grid");
+    f.h.click(grid.x, grid.y);
+    assert_eq!(*f.log.borrow(), ["grid"], "before the next frame");
+    assert_eq!(f.depth(), 0);
+    // Unlit, lit again, and only then the menu fades.
+    let level = find(&f.h, "menu-popup").child("level-0");
+    let mut seen = Vec::new();
+    while f.h.app.opacity_of(level) == Some(1.0) {
+        let row = f.h.app.background(level.child("item-3")).unwrap();
+        if seen.last() != Some(&(row.alpha > 0.0)) {
+            seen.push(row.alpha > 0.0);
+        }
+        f.h.step().expect("it goes on");
+    }
+    assert_eq!(seen, [false, true]);
+    f.h.run_until_idle(100);
+    f.h.click(edit.x, edit.y);
+    f.h.run_until_idle(100);
+    f.h.click(grid.x, grid.y);
+    f.h.step();
+    f.h.click(edit.x, edit.y);
+    f.h.run_until_idle(100);
+    assert_eq!(f.bar.read(&f.h.app).open_menu(), Some(1), "again at once");
+    let level = find(&f.h, "menu-level-0");
+    assert_eq!(
+        f.h.app.opacity_of(level),
+        Some(1.0),
+        "the blink does not close it"
+    );
+}

@@ -33,6 +33,17 @@ components.
   <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
   <!-- 2026-12-24: "accent color on the selected item in the launcher / no hover bg change or other events / double click opens, a single click selects" -->
 
+- **A menubar behaves as the Mac's. Its titles do not react to the pointer
+  passing over them; one is lit while its menu is open. The menu is there with
+  the press, not faded in; moving to another title changes it; an item can be
+  chosen by a click or by dragging to it and letting go; and it blinks once.
+  A title takes a press up to the edge of the screen.**
+  What the item does is done at once: the blink holds nothing up, and there is
+  none under Reduce Motion.
+  Why: the bar is always there, and passing over it on the way to a window
+  should not make it flicker.
+  <!-- 2026-12-26: "I would remove hover effects on the menubar items, so explore how macos menubar behaves and have actions on it" -->
+
 ## Icons
 
 - **No dot stands for a status or a kind of notification, and no other

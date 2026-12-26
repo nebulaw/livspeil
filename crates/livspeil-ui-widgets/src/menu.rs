@@ -23,6 +23,13 @@ use crate::scroll::ScrollView;
 use crate::semantics::{Role, SemanticAction, Semantics};
 use crate::style::{self, metrics};
 
+/// The space between two titles of a bar, which is the first one's.
+const GAP: f32 = 2.0;
+
+/// How long a chosen item of a menu bar's menu is unlit, and then lit again,
+/// before the menu fades: it blinks once. What it does is done at once.
+const BLINK: f32 = 0.05;
+
 /// Delay before hovering an item opens its submenu (or closes another).
 pub const SUBMENU_DELAY: f32 = 0.2;
 /// Padding inside a menu.
@@ -525,6 +532,8 @@ pub struct MenuPopup {
     levels: Vec<Level>,
     /// The levels of a menu that closed, shown inert while they fade out.
     closing: Vec<Level>,
+    /// The chosen item of `closing` blinks: they do not fade yet.
+    blinks: bool,
     /// The scroll view of each level depth (made when a level first needs
     /// one, then reused).
     scrolls: Vec<View<ScrollView>>,
@@ -627,6 +636,7 @@ fn popup_view(env: &Env, app: &mut App) -> View<MenuPopup> {
         env: env.clone(),
         levels: Vec::new(),
         closing: Vec::new(),
+        blinks: false,
         scrolls: Vec::new(),
         intent: None,
         restore: None,
@@ -662,7 +672,7 @@ fn open_with(
     highlight_first: Option<bool>,
 ) -> View<MenuPopup> {
     let view = popup_view(env, app);
-    let level = new_level(
+    let mut level = new_level(
         env,
         app,
         menu,
@@ -670,12 +680,16 @@ fn open_with(
         None,
         highlight_first == Some(true),
     );
+    // A bar's menu is there with the press, and changes with the title.
+    level.appearing &= bar.is_none();
+    app.stop_animation(view.id(), "blink");
     let was_open = view.read(app).is_open();
     let focused = app.focused();
     let restore_prev = view.read(app).restore;
     view.update(app, |p, cx| {
         p.levels = vec![level];
         p.closing.clear();
+        p.blinks = false;
         p.intent = None;
         p.bar = bar;
         // Keep the original focus when switching between open menus.
@@ -694,6 +708,12 @@ fn open_with(
 
 /// Close every level; with `refocus`, focus returns to where it was.
 pub fn close_menu(env: &Env, app: &mut App, refocus: bool) {
+    close(env, app, refocus, None);
+}
+
+/// Close every level, for the choice of item `chosen` (its level and index)
+/// if it is for one.
+fn close(env: &Env, app: &mut App, refocus: bool, chosen: Option<(usize, usize)>) {
     let Some(view) = env.menu_popup() else {
         return;
     };
@@ -710,7 +730,12 @@ pub fn close_menu(env: &Env, app: &mut App, refocus: bool) {
         cx.notify();
         (p.restore.take(), p.bar.take())
     });
-    env.leave_overlay(app, OverlayKey::Popup(view.id()));
+    match chosen {
+        Some(item) if bar.is_some() && !app.motion().reduce_motion(None) => {
+            blink(env, app, view, item);
+        }
+        _ => env.leave_overlay(app, OverlayKey::Popup(view.id())),
+    }
     if let Some((bar, _)) = bar {
         bar.update(app, |b, cx| {
             b.open = None;
@@ -726,6 +751,37 @@ pub fn close_menu(env: &Env, app: &mut App, refocus: bool) {
             }
         }
     }
+}
+
+/// Blink the chosen item of the closed menu once, and then let it fade.
+fn blink(env: &Env, app: &mut App, view: View<MenuPopup>, (level, index): (usize, usize)) {
+    let show = move |app: &mut App, lit: bool| {
+        view.update(app, |p, cx| {
+            let new = lit.then_some(index);
+            if let Some(l) = p.closing.get_mut(level)
+                && l.highlighted != new
+            {
+                l.highlighted = new;
+                cx.notify();
+            }
+        });
+    };
+    view.update(app, |p, _| p.blinks = true);
+    show(app, false);
+    let (env, mut time) = (env.clone(), 0.0);
+    app.animate(view.id(), "blink", move |app, dt| {
+        time += dt.max(0.0);
+        if time < 2.0 * BLINK {
+            show(app, time >= BLINK);
+            return true;
+        }
+        view.update(app, |p, cx| {
+            p.blinks = false;
+            cx.notify();
+        });
+        env.leave_overlay(app, OverlayKey::Popup(view.id()));
+        false
+    });
 }
 
 fn choose(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
@@ -750,7 +806,7 @@ fn choose(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
             open_submenu(view, app, level, index, item_rect, menu, true);
         }
         MenuEntry::Item(item) => {
-            close_menu(&env, app, true);
+            close(&env, app, true, Some((level, index)));
             if let Some(f) = &item.on_select {
                 f(app);
             }
@@ -771,7 +827,7 @@ fn open_submenu(
     keyboard: bool,
 ) {
     let env = view.read(app).env.clone();
-    let sub = new_level(
+    let mut sub = new_level(
         &env,
         app,
         menu,
@@ -780,6 +836,7 @@ fn open_submenu(
         keyboard,
     );
     view.update(app, |p, cx| {
+        sub.appearing &= p.bar.is_none();
         p.levels.truncate(level + 1);
         if let Some(l) = p.levels.get_mut(level) {
             l.highlighted = Some(index);
@@ -875,6 +932,51 @@ fn hover(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
             cx.notify();
         }
     });
+}
+
+/// The pointer is at `at`, on a menu or off them all.
+fn point(view: View<MenuPopup>, app: &mut App, at: Point) {
+    match view.read(app).under(app, at) {
+        Some((level, Some(index))) => hover(view, app, level, index),
+        Some((_, None)) => {}
+        None => point_off(view, app, at),
+    }
+}
+
+/// The pointer is at `at`, off the menus: over another title of the bar it
+/// opens that menu, and elsewhere nothing is highlighted in the deepest one.
+fn point_off(view: View<MenuPopup>, app: &mut App, at: Point) {
+    if let Some((bar, open)) = view.read(app).bar
+        && let Some(i) = bar.read(app).title_at(app, at)
+        && i != open
+    {
+        MenuBar::open_index(bar, app, i, false);
+        return;
+    }
+    view.update(app, |p, cx| {
+        if let Some(l) = p.levels.last_mut()
+            && l.highlighted.take().is_some()
+        {
+            p.intent = None;
+            cx.notify();
+        }
+    });
+}
+
+/// The press that opened a bar's menu ended at `at`. On an item it chooses
+/// that; on the title the menu stays, for a click; elsewhere it closes and
+/// nothing is done.
+fn let_go(view: View<MenuPopup>, app: &mut App, at: Point) {
+    let (env, bar) = {
+        let p = view.read(app);
+        (p.env.clone(), p.bar)
+    };
+    match view.read(app).under(app, at) {
+        Some((level, Some(index))) => choose(view, app, level, index),
+        Some((_, None)) => {}
+        None if bar.is_some_and(|(bar, _)| bar.read(app).title_at(app, at).is_some()) => {}
+        None => close_menu(&env, app, true),
+    }
 }
 
 fn step(
@@ -1119,6 +1221,13 @@ impl MenuPopup {
         }
     }
 
+    /// The deepest level at `at`, and its item there.
+    fn under(&self, app: &App, at: Point) -> Option<(usize, Option<usize>)> {
+        let li = self.levels.iter().rposition(|l| l.rect.contains(at))?;
+        let on = |i: &usize| self.item_rect(app, li, *i).is_some_and(|r| r.contains(at));
+        Some((li, (0..self.levels[li].menu.entries.len()).find(on)))
+    }
+
     /// Item `i` of level `li` in window coordinates, after scrolling.
     fn item_rect(&self, app: &App, li: usize, i: usize) -> Option<Rect> {
         let l = self.levels.get(li)?;
@@ -1160,7 +1269,7 @@ impl Render for MenuPopup {
                         ..
                     }) = l.menu.entries.get(it.index)
                     {
-                        let sub = new_level(
+                        let mut sub = new_level(
                             &self.env,
                             cx,
                             menu.clone(),
@@ -1168,6 +1277,7 @@ impl Render for MenuPopup {
                             Some(it.index),
                             false,
                         );
+                        sub.appearing &= self.bar.is_none();
                         let scrolls = sub.scrolls;
                         self.levels.push(sub);
                         let li = self.levels.len() - 1;
@@ -1185,6 +1295,7 @@ impl Render for MenuPopup {
         }
 
         let inert = self.levels.is_empty();
+        let blinks = self.blinks;
         let mut root = div()
             .name("menu-popup")
             .absolute(Rect::new(0.0, 0.0, vp.width, vp.height));
@@ -1212,7 +1323,11 @@ impl Render for MenuPopup {
                 .p(PAD)
                 .rounded(theme.tokens.radii.sm + 2.0)
                 .material(Material::Glass)
-                .opacity(if appearing || inert { 0.0 } else { 1.0 })
+                .opacity(if appearing || (inert && !blinks) {
+                    0.0
+                } else {
+                    1.0
+                })
                 .transition(MotionClass::Standard);
             level = if inert {
                 level.hit_test(false)
@@ -1257,27 +1372,7 @@ impl Render for MenuPopup {
             if cx.target() != cx.element_id() {
                 return;
             }
-            let (bar, pos) = (view.read(cx).bar, ev.position);
-            if let Some((bar, at)) = bar
-                && let Some(i) = bar.read(cx).title_at(cx, pos)
-                && i != at
-            {
-                MenuBar::open_index(bar, cx, i, false);
-                return;
-            }
-            // Off the menus: clear the deepest highlight unless it opened
-            // a submenu.
-            view.update(cx, |p, vcx| {
-                let depth = p.levels.len();
-                if let Some(l) = p.levels.last_mut()
-                    && l.highlighted.is_some()
-                    && depth > 0
-                {
-                    l.highlighted = None;
-                    p.intent = None;
-                    vcx.notify();
-                }
-            });
+            point_off(view, cx, ev.position);
         })
         .on_action(actions::NEXT, move |cx| {
             step(view, cx, |e, h| style::step_enabled(e, h, 1, true));
@@ -1317,8 +1412,14 @@ impl Render for MenuPopup {
 
 /// A horizontal menu bar (Frost) with one title per menu.
 ///
-/// - Press a title to open its menu; while one is open, moving over
-///   another title switches to it; pressing the open title closes it.
+/// - Titles do not react to the pointer passing over them. Press one to
+///   open its menu; while one is open, moving over another title switches
+///   to it; pressing the open title closes it.
+/// - Or press a title, drag to an item and let go there to choose it; let
+///   go off the menu and nothing is done.
+/// - A title takes a press over the whole height of the bar.
+/// - A menu is there at once. The chosen item blinks once as it closes,
+///   while what it does is done already.
 /// - F10 (`menu.focus_bar`, via [`crate::WidgetRoot`]) focuses the bar:
 ///   Left/Right move between titles, Down/Enter/Space open the menu with
 ///   its first item highlighted, Escape returns focus. Alt+letter opens
@@ -1331,8 +1432,9 @@ pub struct MenuBar {
     open: Option<usize>,
     highlighted: Option<usize>,
     name: Option<SharedString>,
-    /// Inside another bar, this high ([`MenuBar::plain`]).
-    plain: Option<f32>,
+    /// Inside another bar, this high and with this space before the first
+    /// title ([`MenuBar::plain`]).
+    plain: Option<(f32, f32)>,
     restore: Option<ElementId>,
 }
 
@@ -1376,10 +1478,11 @@ impl MenuBar {
     }
 
     /// Part of a bar that is `height` high: no surface of its own, and as
-    /// wide as its titles.
+    /// wide as its titles. The `space` before the first one is that title's,
+    /// so a press in the corner of the screen is on it.
     #[must_use]
-    pub fn plain(mut self, height: f32) -> Self {
-        self.plain = Some(height);
+    pub fn plain(mut self, height: f32, space: f32) -> Self {
+        self.plain = Some((height, space));
         self
     }
 
@@ -1419,17 +1522,31 @@ impl MenuBar {
         self.highlighted
     }
 
+    /// The popup, while it shows a menu of this bar.
+    fn popup(&self, app: &App) -> Option<View<MenuPopup>> {
+        let popup = self.env.menu_popup()?;
+        (self.open.is_some() && popup.read(app).is_open()).then_some(popup)
+    }
+
     fn element_name(&self) -> &str {
         self.name.as_deref().unwrap_or("menubar")
     }
 
+    /// Where the menu of title `i` hangs from: as wide as what lights up,
+    /// and as high as the bar.
     fn title_rect(&self, app: &App, i: usize) -> Option<Rect> {
-        let bar = app.find(self.element_name())?;
-        app.visual_bounds(bar.child(&format!("title-{i}")))
+        let title = app.find(self.element_name())?.child(&format!("title-{i}"));
+        let (all, lit) = (
+            app.visual_bounds(title)?,
+            app.visual_bounds(title.child("lit"))?,
+        );
+        Some(Rect::new(lit.x, all.y, lit.width, all.height))
     }
 
     fn title_at(&self, app: &App, p: Point) -> Option<usize> {
-        (0..self.menus.len()).find(|&i| self.title_rect(app, i).is_some_and(|r| r.contains(p)))
+        let bar = app.find(self.element_name())?;
+        let title = |i: &usize| app.visual_bounds(bar.child(&format!("title-{i}")));
+        (0..self.menus.len()).find(|i| title(i).is_some_and(|r| r.contains(p)))
     }
 
     /// Open menu `i` (wrapping); `keyboard` highlights its first item.
@@ -1525,13 +1642,11 @@ impl Render for MenuBar {
         let c = theme.colors();
         let focused = self.env.is_focused(cx, self.element_name());
         let sem = self.semantics();
-        let height = self.plain.unwrap_or(m.height);
+        let (height, space) = self.plain.unwrap_or((m.height, 0.0));
         let bar = div()
             .name(self.element_name().to_owned())
             .h(height)
-            .flex_row()
-            .items_center()
-            .gap(2.0);
+            .flex_row();
         let bar = match self.plain {
             Some(_) => bar,
             None => bar.w_full().px(4.0).material(Material::Frost),
@@ -1540,9 +1655,8 @@ impl Render for MenuBar {
         let mut bar = bar.tab_index(-1).keeps_focus().key_context("MenuBar");
         for (i, (title, _)) in self.menus.iter().enumerate() {
             let on = self.open == Some(i) || (focused && self.highlighted == Some(i));
-            let el = div()
-                .key(format!("title-{i}"))
-                .name(format!("menubar:{title}"))
+            let lit = div()
+                .key("lit")
                 .h(height - 6.0)
                 .px(m.pad_x - 2.0)
                 .items_center()
@@ -1552,15 +1666,23 @@ impl Render for MenuBar {
                 } else {
                     style::row_highlight(&theme).with_alpha(0.0)
                 })
-                .hover(|r| r.bg(c.surface[3].with_alpha(0.6)))
-                .transition(MotionClass::Micro)
+                .hit_test(false)
                 .child(
                     text(title.clone())
                         .font_size(m.font)
                         .font_weight(if i == 0 { 600.0 } else { 400.0 })
-                        .text_color(c.text_primary)
-                        .hit_test(false),
-                )
+                        .text_color(c.text_primary),
+                );
+            // All of the bar's height is the title's, up to the next one.
+            let el = div()
+                .key(format!("title-{i}"))
+                .name(format!("menubar:{title}"))
+                .h_full()
+                .flex_row()
+                .items_center()
+                .child(div().key("space").w(if i == 0 { space } else { 0.0 }))
+                .child(lit)
+                .child(div().key("gap").w(GAP))
                 .on_pointer_down(move |ev, cx| {
                     if ev.kind != PointerKind::Down(MouseButton::Left) {
                         return;
@@ -1573,6 +1695,19 @@ impl Render for MenuBar {
                         MenuBar::open_index(view, cx, i, false);
                     }
                     cx.stop_propagation();
+                })
+                // The press holds the pointer: it goes on to the menu here.
+                .on_pointer_move(move |ev, cx| {
+                    if let Some(popup) = view.read(cx).popup(cx) {
+                        point(popup, cx, ev.position);
+                    }
+                })
+                .on_pointer_up(move |ev, cx| {
+                    if ev.kind == PointerKind::Up(MouseButton::Left)
+                        && let Some(popup) = view.read(cx).popup(cx)
+                    {
+                        let_go(popup, cx, ev.position);
+                    }
                 });
             let el = match sem.children.get(i) {
                 Some(p) => p.apply(el),

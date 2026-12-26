@@ -178,7 +178,7 @@ impl Menubar {
     ) -> View<Menubar> {
         let menus = MenuBar::new(env)
             .name("menubar-menus")
-            .plain(f32::from(HEIGHT));
+            .plain(f32::from(HEIGHT), END);
         let menus = app.new_view(menus);
         let bar = app.new_view(Menubar {
             core,
@@ -311,7 +311,6 @@ impl Render for Menubar {
             .layer(layer)
             .w_full()
             .h(f32::from(HEIGHT))
-            .px(END)
             .flex_row()
             .items_center()
             .bg(theme.colors().surface[0])
@@ -335,7 +334,8 @@ impl Render for Menubar {
                             .font_size(theme.metrics().body)
                             .font_feature(FontFeature::TNUM)
                             .text_color(theme.colors().text_primary),
-                    ),
+                    )
+                    .child(div().key("edge").w(END)),
             )
     }
 }

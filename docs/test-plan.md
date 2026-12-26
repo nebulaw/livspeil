@@ -303,6 +303,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J91 | Golden: the menubar with its Window menu open | The picture matches |
 | J92 | With a client's menu open, press a title of the menubar, its empty part, and a dot | The client hears of each press once, and closes its menu |
 | J93 | The clock looks again within the same minute, then in the next | Nothing is drawn; the new minute is |
+| J94 | Pass over a title; press the corner of the screen; press a title at the top edge, drag to Fill, let go | Nothing lights up; the app's menu opens; the window fills when the button is let go, not before |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was

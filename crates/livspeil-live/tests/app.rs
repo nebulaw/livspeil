@@ -1576,7 +1576,7 @@ fn j45_the_workspace_dots_stay_put_and_give_way_to_a_count() {
     f.key("n");
     let dots = f.seen(f.el("dots"));
     assert!(dots.x >= 80.0, "clear of the traffic lights: {dots:?}");
-    let name = f.seen(f.el("menubar:Livspeil"));
+    let name = f.seen(f.el("menubar:Livspeil").child("lit"));
     assert!(name.x >= 80.0, "so is the app: {name:?}");
     for _ in 3..32 {
         f.key("n");
@@ -3589,4 +3589,41 @@ fn j93_only_a_new_minute_draws() {
     assert!(f.h.app.needs_frame());
     f.settle();
     assert!(f.text().contains("14:06"), "{}", f.text());
+}
+
+/// As on a Mac: the corner of the screen is the app's menu, a title is pressed
+/// and dragged to what it should do, and nothing lights up on the way past.
+#[test]
+fn j94_the_menubar_is_used_at_the_edge_and_by_dragging() {
+    let mut f = fx();
+    let bar = f.el("menubar");
+    let lit = |f: &Fx| {
+        let title = f.el("menubar:Window").child("lit");
+        f.h.app.background(title).unwrap().alpha > 0.0
+    };
+    let title = on_bar(&f, "menubar:Window");
+    f.h.pointer_move(title.x, title.y);
+    f.settle();
+    assert!(!lit(&f));
+    press(&mut f, Point::new(0.0, 0.0));
+    assert!(
+        f.h.app.find("menuitem:Quit Blank").is_some(),
+        "{}",
+        f.text()
+    );
+    f.h.key("escape");
+    f.settle();
+    // Along the top edge to the Window menu, down to Fill, and let go.
+    f.h.pointer_down(title.x, 0.0);
+    f.settle();
+    assert!(lit(&f));
+    let fill = f.seen(f.el("menuitem:Fill")).center();
+    f.h.pointer_move(fill.x, fill.y);
+    f.settle();
+    assert_ne!(f.rect("Window 1"), full());
+    f.h.pointer_up(fill.x, fill.y);
+    f.settle();
+    assert_eq!(f.rect("Window 1"), full());
+    assert!(!lit(&f));
+    assert_eq!(f.seen(bar).y, 0.0);
 }

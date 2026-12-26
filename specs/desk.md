@@ -495,7 +495,8 @@ another's frame and every window looks alike.
     the arrange button's (`window_entries`), with fullscreen and close; force
     close is left to its key. With no window it says Livspeil and offers Log
     out, which in a window closes that. A press on the bar closes the apps'
-    menus and leaves the keyboard where it is. The apps' own menus come next (A115).
+    menus and leaves the keyboard where it is. Titles light up only with their
+    menu, and take a click or a drag to an item (`MenuBar`, `DESIGN.md`). The apps' own menus come next (A115).
   - In the middle the workspace dots, centred on their own, never moved by the
     layout's name beside them; a press on one shows its workspace. When they
     take more than two fifths of the bar it says "3 / 32" instead.
