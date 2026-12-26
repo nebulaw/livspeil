@@ -328,7 +328,13 @@ impl MotionConfig {
             .copied()
             .unwrap_or_else(|| kind.builtin_speed());
         match self.resolve(Some(kind.scope()), kind.class(), property) {
-            MotionSpec::Run(style) if speed > 0.0 => MotionSpec::Run(style.at_speed(speed)),
+            MotionSpec::Run(style) if speed > 0.0 => {
+                let style = match kind {
+                    ChangeKind::Nudge => style.out_and_back(),
+                    _ => style,
+                };
+                MotionSpec::Run(style.at_speed(speed))
+            }
             _ => MotionSpec::Instant,
         }
     }

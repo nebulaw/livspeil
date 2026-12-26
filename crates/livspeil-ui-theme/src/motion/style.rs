@@ -76,6 +76,9 @@ fn settling(t: f32) -> f32 {
     1.0 - (1.0 + SETTLE * t) * (-SETTLE * t).exp()
 }
 
+/// The least part of its length that a curve takes to continue a motion.
+pub(super) const LEAST: f32 = 0.25;
+
 /// What a speed of 1 at the start adds to [`Easing::Settle`] at `t`, and how
 /// fast that changes: it goes out, turns and is nothing at the end. With it
 /// the curve is what a critically damped spring does from that speed.
@@ -268,6 +271,20 @@ impl Style {
                 easing: easing.without_overshoot(),
             },
             Style::Spring(s) => Style::Spring(s.without_overshoot()),
+        }
+    }
+
+    /// The style for a motion that starts where it ends, at a speed, and so
+    /// only goes out and back. Without a distance to go a curve takes the
+    /// least part of its length ([`LEAST`]); in this one that part is the
+    /// whole. A spring takes its time either way.
+    pub(super) fn out_and_back(self) -> Self {
+        match self {
+            Style::Curve { duration, easing } => Style::Curve {
+                duration: duration / LEAST,
+                easing,
+            },
+            spring @ Style::Spring(_) => spring,
         }
     }
 

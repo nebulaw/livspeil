@@ -596,6 +596,47 @@ fn what_leaves_is_a_little_faster_unless_a_person_says_otherwise() {
     assert_eq!(change_seconds(src, ChangeKind::Open), 0.0);
 }
 
+/// A nudge ends where it starts, begun at a speed: it takes half the time of
+/// a move, whether that is a curve or a spring.
+#[test]
+fn a_nudge_takes_half_the_time_of_a_move() {
+    let out_and_back = |src: &str| {
+        let config = MotionConfig::parse(src).unwrap();
+        let spec = config.resolve_change(ChangeKind::Nudge, PropertyKind::Movement);
+        let MotionSpec::Run(style) = spec else {
+            panic!("it moves");
+        };
+        let motion = livspeil_ui_theme::Motion {
+            from: [0.0],
+            velocity: [400.0],
+            style,
+        };
+        let there = |step: &u16| {
+            let at = motion.sample(
+                [0.0],
+                f32::from(*step) / 1000.0,
+                livspeil_ui_theme::Rest::of(0.05),
+            );
+            at.done
+        };
+        f32::from((1..5000).find(there).expect("it ends")) / 1000.0
+    };
+    let took = out_and_back("");
+    let half = change_seconds("", ChangeKind::Move) / 2.0;
+    assert!(
+        took <= half + 0.001 && took > half * 0.6,
+        "{took} of {half}"
+    );
+    let spring = "{ response = 0.4, damping = 1.0 }";
+    let mine = format!(
+        "profile = \"mine\"\n[profiles.mine]\nmicro = {spring}\nstandard = {spring}\n\
+         large = {spring}\nwindow = {spring}\n"
+    );
+    let quick = out_and_back(&mine);
+    let slow = out_and_back(&format!("{mine}[changes.nudge]\nspeed = 1.0\n"));
+    assert!((slow / quick - 2.0).abs() < 0.3, "{quick} and {slow}");
+}
+
 #[test]
 fn a_kind_of_change_follows_the_overrides_of_its_scope() {
     let src = "[overrides.workspaces]\nspeed = 0\n";
@@ -604,10 +645,12 @@ fn a_kind_of_change_follows_the_overrides_of_its_scope() {
     let src = "[overrides.windows]\nspeed = 0\n";
     assert!(change_seconds(src, ChangeKind::Workspace) > 0.0);
     for kind in ChangeKind::ALL {
-        if kind != ChangeKind::Workspace {
-            assert_eq!(change_seconds(src, kind), 0.0, "{kind:?}");
-        }
+        let windows = kind.scope() == "windows";
+        assert_eq!(change_seconds(src, kind) == 0.0, windows, "{kind:?}");
     }
+    // What moves all of a workspace is of the workspaces.
+    let spaces = [ChangeKind::Workspace, ChangeKind::Nudge];
+    assert!(spaces.iter().all(|kind| kind.scope() == "workspaces"));
     let reduced = MotionConfig::parse("[overrides.windows]\nreduce_motion = true\n").unwrap();
     assert_eq!(
         reduced.resolve_change(ChangeKind::Close, PropertyKind::Movement),

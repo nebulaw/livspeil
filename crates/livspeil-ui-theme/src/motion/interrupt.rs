@@ -23,19 +23,23 @@ pub enum ChangeKind {
     Resize,
     /// The shown workspace changed.
     Workspace,
+    /// What a key asked for cannot be done: the shown workspace goes a little
+    /// that way and comes back.
+    Nudge,
     /// Appearance changed.
     Fade,
 }
 
 impl ChangeKind {
     /// Every kind, in the order `motion.toml` documents them.
-    pub const ALL: [ChangeKind; 7] = [
+    pub const ALL: [ChangeKind; 8] = [
         Self::Open,
         Self::Close,
         Self::Send,
         Self::Move,
         Self::Resize,
         Self::Workspace,
+        Self::Nudge,
         Self::Fade,
     ];
 
@@ -44,9 +48,13 @@ impl ChangeKind {
     pub fn class(self) -> MotionClass {
         match self {
             Self::Fade => MotionClass::Micro,
-            Self::Open | Self::Close | Self::Send | Self::Move | Self::Resize | Self::Workspace => {
-                MotionClass::Window
-            }
+            Self::Open
+            | Self::Close
+            | Self::Send
+            | Self::Move
+            | Self::Resize
+            | Self::Workspace
+            | Self::Nudge => MotionClass::Window,
         }
     }
 
@@ -54,18 +62,20 @@ impl ChangeKind {
     #[must_use]
     pub fn scope(self) -> &'static str {
         match self {
-            Self::Workspace => "workspaces",
+            Self::Workspace | Self::Nudge => "workspaces",
             _ => "windows",
         }
     }
 
     /// How fast this kind moves next to the others of its class when no
     /// person's setting says otherwise: what leaves, closed or sent away,
-    /// takes 0.85 of the time (`specs/desk.md`, "How motion behaves").
+    /// takes 0.85 of the time, and a nudge half of it (`specs/desk.md`, "How
+    /// motion behaves").
     #[must_use]
     pub fn builtin_speed(self) -> f32 {
         match self {
             Self::Close | Self::Send => 1.0 / 0.85,
+            Self::Nudge => 2.0,
             _ => 1.0,
         }
     }
@@ -80,6 +90,7 @@ impl ChangeKind {
             Self::Move => "move",
             Self::Resize => "resize",
             Self::Workspace => "workspace",
+            Self::Nudge => "nudge",
             Self::Fade => "fade",
         }
     }

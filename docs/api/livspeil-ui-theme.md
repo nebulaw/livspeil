@@ -425,25 +425,28 @@ pub enum ChangeKind {
     Resize,
     /// The shown workspace changed.
     Workspace,
+    /// What a key asked for cannot be done: the shown workspace goes a little that way and comes back.
+    Nudge,
     /// Appearance changed.
     Fade,
 }
 impl ChangeKind {
     /// Every kind, in the order `motion.toml` documents them.
-    pub const ALL: [ChangeKind; 7] = [
+    pub const ALL: [ChangeKind; 8] = [
         Self::Open,
         Self::Close,
         Self::Send,
         Self::Move,
         Self::Resize,
         Self::Workspace,
+        Self::Nudge,
         Self::Fade,
     ];
     /// The motion class whose style this kind uses.
     pub fn class(self) -> MotionClass;
     /// The motion scope whose `[overrides.<scope>]` this kind follows.
     pub fn scope(self) -> &'static str;
-    /// How fast this kind moves next to the others of its class when no person's setting says otherwise: what leaves, closed or sent away, takes 0.85 of the time (`specs/desk.md`, "How motion behaves").
+    /// How fast this kind moves next to the others of its class when no person's setting says otherwise: what leaves, closed or sent away, takes 0.85 of the time, and a nudge half of it (`specs/desk.md`, "How motion behaves").
     pub fn builtin_speed(self) -> f32;
     /// The name used in `motion.toml` (`[changes.<name>]`).
     pub fn name(self) -> &'static str;

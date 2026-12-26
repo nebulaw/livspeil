@@ -25,7 +25,7 @@
 //! A spring moves each component by itself. Every input is untrusted: a
 //! number that is not finite ends the motion at its target.
 
-use super::style::{Easing, SETTLE, Style, settling_speed};
+use super::style::{Easing, LEAST, SETTLE, Style, settling_speed};
 
 /// The longest any motion runs, in seconds: a curve's duration is clamped
 /// to it and a spring still moving then is at its target.
@@ -202,10 +202,10 @@ impl<R: Copy + AsRef<[f32]> + AsMut<[f32]>> Motion<R> {
             speed += part.1 * weight;
         }
         // `min` first: a quotient that is not a number becomes `full`.
-        let release_bonus = if away { full * 0.25 } else { 0.0 };
+        let release_bonus = if away { full * LEAST } else { 0.0 };
         (pace * distance / speed + release_bonus)
             .min(full)
-            .max(full * 0.25)
+            .max(full * LEAST)
     }
 }
 
