@@ -5,13 +5,14 @@
 //! pure geometry over the workspace.
 
 use crate::geometry::{Point, Rect};
+use serde::{Deserialize, Serialize};
 
 /// Space between arranged windows, and between them and the workspace's
 /// edges.
 pub const GAP: f32 = 8.0;
 
 /// A place on the workspace the arrange menu and its keys offer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Arrangement {
     /// The left half.
     LeftHalf,

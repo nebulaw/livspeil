@@ -3,8 +3,10 @@
 
 //! Points, sizes and rectangles in logical pixels of the output.
 
+use serde::{Deserialize, Serialize};
+
 /// A position.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Point {
     /// Rightwards.
     pub x: f32,
@@ -27,7 +29,7 @@ impl Point {
 }
 
 /// A width and a height.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Size {
     /// Width.
     pub width: f32,
@@ -50,7 +52,7 @@ impl Size {
 }
 
 /// An axis-aligned rectangle.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Rect {
     /// Left edge.
     pub x: f32,

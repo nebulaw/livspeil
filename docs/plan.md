@@ -438,9 +438,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   app, through one typed store, a `postcard` file with TOML export and
   import (D113); no file is edited by hand.
 - Today: none of it, apart from the launcher (L2) and settings as files
-  (D100, which D113 replaces). Next, after S6 (December 26). It opens with
-  the messages between core and shell (D121), so that its parts are built
-  once, then with F14.1's review.
+  (D100, which D113 replaces). Next, after S6 (December 26). The messages
+  between core and shell (D121) are built (December 26, `specs/desk.md` 5a);
+  the menubar is being built on them, its direction approved the same day.
 
 ### Track L: Livspeil
 

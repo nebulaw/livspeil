@@ -191,6 +191,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
 | `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/desk.md`) |
+| `crates/livspeil-shell-messages` | What the core and the shell tell each other: typed messages, the shell's copy of the desktop, bounded queues (D121) |
 | `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
 | `crates/livspeil-log` | Shared numbered session-log paths, retention and stderr capture |
 | `crates/livspeil-gpu-interop` | GPU interop the safe APIs cannot do: DMA-BUF import, render targets, explicit sync; the one crate allowed `unsafe` (D88) |

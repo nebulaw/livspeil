@@ -6,13 +6,14 @@
 
 use crate::dwindle::Dwindle;
 use crate::id::SurfaceId;
+use serde::{Deserialize, Serialize};
 
 /// A workspace, stable for the life of the desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WorkspaceId(pub(crate) u32);
 
 /// How a workspace places its windows (desk spec, section 6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Layout {
     /// Where they are put, at their own size (macOS).
     #[default]

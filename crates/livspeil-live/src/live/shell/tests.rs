@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+use livspeil_desk::{Arrangement, Direction, Launch, Layout, Point, Rect, Refused, Request, Size};
+use livspeil_shell_messages::Heard;
+use livspeil_ui_core::{Element, div};
+use livspeil_ui_theme::Theme;
+
+use super::*;
+use crate::client::{Client, ClientEvent, Outbox};
+
+/// An app with `0` windows, which closes one when it is asked to.
+struct Opens(usize);
+
+impl Client for Opens {
+    fn start(&mut self, out: &mut Outbox) {
+        for i in 0..self.0 {
+            out.send(Request::OpenWindow {
+                title: format!("window {i}"),
+                app_id: "test.opens".into(),
+                size: Size::new(400.0, 300.0),
+            });
+        }
+    }
+
+    fn event(&mut self, event: ClientEvent, out: &mut Outbox) {
+        if let ClientEvent::CloseRequested(id) = event {
+            out.send(Request::Destroy(id));
+        }
+    }
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div()
+    }
+}
+
+/// A desktop with three windows on the first of two workspaces, and a shell
+/// that has heard of them.
+fn fixture() -> (Live, ShellEnd, Vec<SurfaceId>) {
+    let mut live = Live::new(Rect::new(0.0, 28.0, 1200.0, 772.0));
+    live.launch(Launch::User, Box::new(Opens(3))).unwrap();
+    live.command(Command::AddWorkspace).unwrap();
+    live.command(Command::ShowWorkspace(0)).unwrap();
+    let mut shell = live.connect_shell();
+    let _ = shell.poll();
+    let windows = shell.state().unwrap().windows.iter().map(|w| w.id);
+    let windows = windows.collect();
+    (live, shell, windows)
+}
+
+/// Ask for `ask`, and what the shell hears.
+fn asked(live: &mut Live, shell: &mut ShellEnd, ask: Ask) -> Result<(), Refusal> {
+    let id = shell.ask(ask).unwrap();
+    live.hear_shell();
+    let Heard { answers, .. } = shell.poll();
+    let [(answered, result)] = &answers[..] else {
+        panic!("one answer: {answers:?}");
+    };
+    assert_eq!(*answered, id);
+    result.clone()
+}
+
+/// The desktop as a state, made anew.
+fn as_it_is(live: &Live) -> State {
+    let (_, mut shell) = Port::connect(live.desktop());
+    let _ = shell.poll();
+    sorted(shell.state().unwrap())
+}
+
+fn sorted(state: &State) -> State {
+    let mut state = state.clone();
+    state.windows.sort_by_key(|w| w.id);
+    state
+}
+
+#[test]
+fn a_window_is_sent_away_and_the_shell_knows_when_it_reads_done() {
+    let (mut live, mut shell, windows) = fixture();
+    let to = shell.state().unwrap().workspaces[1].id;
+    let send = Ask::Window(windows[2], WindowAsk::SendTo(to));
+    assert_eq!(asked(&mut live, &mut shell, send), Ok(()));
+    let state = shell.state().unwrap();
+    assert_eq!(state.window(windows[2]).unwrap().workspace, to);
+    assert_ne!(state.focus, Some(windows[2]), "the focus went on");
+    assert_eq!(sorted(state), as_it_is(&live));
+    let last = live.desktop().journal().last().unwrap();
+    assert_eq!(last.origin, livspeil_desk::Origin::Actor(Actor::Shell));
+}
+
+/// The shell's copy is a moment old: what it asks is about what is gone.
+#[test]
+fn what_is_gone_is_refused_and_changes_nothing() {
+    let (mut live, mut shell, windows) = fixture();
+    let second = shell.state().unwrap().workspaces[1].id;
+    live.command(Command::Close(windows[0])).unwrap();
+    let fill = Ask::Window(windows[0], WindowAsk::Fill(true));
+    assert_eq!(asked(&mut live, &mut shell, fill), Err(Refusal::Gone));
+
+    // Another workspace is shown by a key: this one is not removed for it.
+    let first = shell.state().unwrap().shown;
+    live.command(Command::ShowWorkspace(1)).unwrap();
+    for ask in [
+        Ask::RemoveWorkspace(first),
+        Ask::SetLayout(first, Layout::Dwindle),
+    ] {
+        assert_eq!(asked(&mut live, &mut shell, ask), Err(Refusal::NotShown));
+    }
+    assert_eq!(live.desktop().workspaces().len(), 2);
+
+    live.command(Command::RemoveWorkspace).unwrap();
+    for ask in [
+        Ask::ShowWorkspace(second),
+        Ask::RemoveWorkspace(second),
+        Ask::Window(windows[1], WindowAsk::SendTo(second)),
+    ] {
+        assert_eq!(asked(&mut live, &mut shell, ask), Err(Refusal::Gone));
+    }
+    assert_eq!(sorted(shell.state().unwrap()), as_it_is(&live));
+}
+
+/// Asked twice, a thing is as it was asked, not the other way round.
+#[test]
+fn asking_for_what_is_so_does_nothing() {
+    let (mut live, mut shell, windows) = fixture();
+    let id = windows[2];
+    let shown = shell.state().unwrap().shown;
+    let place = |shell: &ShellEnd| shell.state().unwrap().window(id).unwrap().place;
+    let tiled = Ask::SetLayout(shown, Layout::Dwindle);
+    assert_eq!(asked(&mut live, &mut shell, tiled), Ok(()));
+    for (ask, then) in [
+        (WindowAsk::Float(false), WindowPlace::Tiled),
+        (WindowAsk::Float(true), WindowPlace::Floating),
+        (WindowAsk::Fill(true), WindowPlace::Filled),
+        (WindowAsk::Fill(false), WindowPlace::Floating),
+        (WindowAsk::Fullscreen(true), WindowPlace::Fullscreen),
+        (WindowAsk::Fullscreen(false), WindowPlace::Floating),
+    ] {
+        for _ in 0..2 {
+            let ask = Ask::Window(id, ask);
+            assert_eq!(asked(&mut live, &mut shell, ask), Ok(()), "{ask:?}");
+            assert_eq!(place(&shell), then, "{ask:?}");
+        }
+    }
+    let fill = Ask::Window(id, WindowAsk::Fill(true));
+    assert_eq!(asked(&mut live, &mut shell, fill), Ok(()));
+    let float = Ask::Window(id, WindowAsk::Float(false));
+    let refused = Err(Refusal::Desk(Refused::Filled(id)));
+    assert_eq!(asked(&mut live, &mut shell, float), refused);
+}
+
+#[test]
+fn a_drag_tells_nothing() {
+    let (mut live, mut shell, windows) = fixture();
+    let _ = shell.poll();
+    for i in 0..100u8 {
+        let to = Point::new(100.0 + f32::from(i), 100.0);
+        let surface = windows[2];
+        live.command(Command::Move { surface, to }).unwrap();
+        assert_eq!(shell.poll(), Heard::default());
+    }
+}
+
+#[test]
+fn the_screen_is_told_also_without_a_window() {
+    let mut live = Live::new(Rect::new(0.0, 0.0, 1200.0, 800.0));
+    let mut shell = live.connect_shell();
+    let _ = shell.poll();
+    let area = Rect::new(0.0, 28.0, 1200.0, 772.0);
+    live.set_area(area);
+    assert!(shell.poll().changed);
+    assert_eq!(shell.state().unwrap().screen.area, area);
+}
+
+/// Whatever the person, the apps and the shell do, in any order, and however
+/// seldom the shell looks: its copy is the desktop.
+#[test]
+fn the_shells_copy_is_the_desktop() {
+    for seed in 1..=60u64 {
+        let mut random = seed;
+        let mut next = |n: usize| {
+            random = random
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((random >> 33) as usize) % n
+        };
+        let (mut live, mut shell, mut windows) = fixture();
+        let mut places: Vec<WorkspaceId> = Vec::new();
+        for step in 0..300 {
+            // Also handles of what is gone.
+            let window = windows[next(windows.len())];
+            if let Some(state) = shell.state() {
+                places.extend(state.workspaces.iter().map(|w| w.id));
+                places.sort_unstable();
+                places.dedup();
+            }
+            let place = places[next(places.len())];
+            let on = next(2) == 0;
+            let ask = match next(12) {
+                0 => Ask::ShowWorkspace(place),
+                1 => Ask::AddWorkspace,
+                2 => Ask::RemoveWorkspace(place),
+                3 if on => Ask::SetLayout(place, Layout::Dwindle),
+                3 => Ask::SetLayout(place, Layout::Floating),
+                4 => Ask::Window(window, WindowAsk::Focus),
+                5 => Ask::Window(window, WindowAsk::Fill(on)),
+                6 => Ask::Window(window, WindowAsk::Float(on)),
+                7 => Ask::Window(window, WindowAsk::Fullscreen(on)),
+                8 => Ask::Window(window, WindowAsk::Arrange(Arrangement::LeftHalf)),
+                9 => Ask::Window(window, WindowAsk::SendTo(place)),
+                10 if on => Ask::Window(window, WindowAsk::Close),
+                10 => {
+                    let _ = live.launch(Launch::Background, Box::new(Opens(1)));
+                    continue;
+                }
+                _ => {
+                    let direction = [Direction::Left, Direction::Down][next(2)];
+                    let _ = live.command(match next(5) {
+                        0 => Command::RemoveWorkspace,
+                        1 => Command::ForceClose(window),
+                        2 => Command::Nudge {
+                            surface: window,
+                            direction,
+                        },
+                        3 => Command::StepWorkspace { back: on },
+                        _ => Command::Cycle { back: on },
+                    });
+                    live.set_area(Rect::new(0.0, 28.0, 900.0 + next(300) as f32, 772.0));
+                    continue;
+                }
+            };
+            let _ = shell.ask(ask);
+            if next(3) == 0 {
+                live.hear_shell();
+            }
+            if next(4) == 0 {
+                live.hear_shell();
+                let _ = shell.poll();
+                let state = shell.state().unwrap();
+                assert_eq!(sorted(state), as_it_is(&live), "seed {seed}, step {step}");
+                windows.extend(state.windows.iter().map(|w| w.id));
+                windows.sort_unstable();
+                windows.dedup();
+            }
+        }
+    }
+}

@@ -3,12 +3,13 @@
 
 //! Why the desktop refused a change.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 use crate::id::{ClientId, SurfaceId};
 
 /// A refused command or request. The desktop is unchanged.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refused {
     /// The client is not connected (or its handle is stale).
     UnknownClient(ClientId),

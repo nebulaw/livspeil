@@ -448,6 +448,12 @@ impl Live {
     /// The content of `surface` changed shape (a client's picture of another size): its window builds it again on the next frame.
     pub fn redraw(&mut self, surface: SurfaceId);
 }
+impl Live {
+    /// Connect the shell: it hears of the desktop as it is now, and then of what changes.
+    pub fn connect_shell(&mut self) -> ShellEnd;
+    /// Do what the shell asked, each answered after what it changed is told.
+    pub fn hear_shell(&mut self);
+}
 // impl Debug
 
 /// Where Live keeps where each app's windows last floated: `livspeil/places.toml` under `$XDG_STATE_HOME` (default `~/.local/state`).

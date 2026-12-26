@@ -167,6 +167,34 @@ Every change is a command with an origin: `user`, `shell`, `client(id)`,
   code in process; their boundary is message-shaped so they can move out of
   process unchanged.
 
+## 5a. The messages between core and shell
+
+Built 2026-12-26 (D121): `livspeil-shell-messages`, and the core's side in
+`livspeil-live/src/live/shell.rs`. The core owns the desktop; the shell
+(menubar, dock, launcher) keeps a copy it can always rebuild. A part of the
+shell uses these messages only and never sees `Live`.
+
+- **Core to shell** (`Told`): a snapshot at the start, then numbered changes,
+  and an answer to each request. A change carries a whole value ("this window
+  is now like this"), never a difference. What the shell knows already is not
+  sent: a window's place on the screen is not part of the messages, so a drag
+  sends nothing.
+- **Shell to core** (`Ask`): each is a command of section 5 with the origin
+  `shell`. It says what is wanted (`Fill(true)`), never "the other way round",
+  and names windows and workspaces by handle, never by position: the shell's
+  copy may be a moment old. What is gone is refused (`Gone`), and so is
+  removing or laying out a workspace that is no longer the shown one
+  (`NotShown`).
+- **Order:** an answer comes after the changes it caused, so a shell that
+  reads "done" sees the result.
+- **Falling behind:** both queues are bounded (256 and 64). A full one towards
+  the shell is replaced by a snapshot, and no answer is lost; a shell that
+  misses a number asks for a snapshot, and hears no answer before it.
+- **Not in them:** pictures, the pointer, anything per frame. How the shell's
+  picture and input travel is designed with the split into processes (D112),
+  which replaces the queues and keeps the messages: each survives as bytes.
+- Window frames, keys, drags and motion stay in the core.
+
 ## 6. Layouts
 
 A layout is a policy over one workspace: given its area, its windows and

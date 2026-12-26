@@ -28,6 +28,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/tiling.rs`     | G, H                     |
 | `crates/livspeil-desk/tests/rules.rs`      | I                        |
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
+| `crates/livspeil-shell-messages`, `crates/livspeil-live/src/live/shell` | Q |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
@@ -590,6 +591,26 @@ without the Xwayland binary.
 | X14 | An X11 app opens 200 windows, and XWayland is ended while their events are queued, three times (`x14_events_a_window_manager_left_queued_never_stop_the_floor`) | The Floor goes on answering. Before: its thread panicked asking for a window manager that was gone (A78) |
 | X15 | The Floor's XWayland is killed and the restart's first start is refused; separately, the session's first start is refused (`x15_a_restart_that_cannot_start_is_tried_again`) | `Restarting { Exited, 50 ms }`, then `Restarting { Failed, 100 ms }`, then a new display where an X11 window opens; the first start's refusal is `CannotStart`. Before: the refused restart gave X11 up for the session (A78) |
 
+
+## Q. Core and shell messages (D121)
+
+`livspeil-shell-messages/src/channel/tests.rs` (Q1 to Q6) and
+`livspeil-live/src/live/shell/tests.rs` (Q7 to Q12).
+
+| # | Do | Expect |
+| - | -- | ------ |
+| Q1 | Connect, then change a title, the focus, close | The shell starts from everything and follows |
+| Q2 | Tell what the shell knows | Nothing is sent |
+| Q3 | A shell that does not read, 768 changes | The queue stays bounded; it reads one snapshot, and every answer after it |
+| Q4 | A message is lost, then an answer comes | It keeps what it had, asks for everything, and hears the answer after it |
+| Q5 | 64 requests, one more; a shell that asks and never reads | `Busy`; the core stops hearing it until it reads; no answer is lost |
+| Q6 | Every message to bytes and back | The same |
+| Q7 | Send a window away through the shell | "Done" is read after the change; the journal names the shell |
+| Q8 | Ask about a closed window, a removed workspace, one no longer shown | `Gone`, `NotShown`; nothing changes |
+| Q9 | Each request twice | As it was asked, not the other way round |
+| Q10 | 100 steps of a drag | Nothing is told |
+| Q11 | The area changes with no window open | It is told |
+| Q12 | 60 random sessions of the person, apps and shell, with stale handles, read seldom | The shell's copy is the desktop |
 
 ## R. Local releases (D93)
 

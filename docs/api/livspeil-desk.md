@@ -20,7 +20,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 
 ```rust
 /// A place on the workspace the arrange menu and its keys offer.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum Arrangement {
     /// The left half.
     LeftHalf,
@@ -384,7 +384,7 @@ impl Desktop {
 // impl Debug, Inspect
 
 /// A refused command or request.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refused {
     /// The client is not connected (or its handle is stale).
     UnknownClient(ClientId),
@@ -434,7 +434,7 @@ pub enum Refused {
 // impl Display, Error
 
 /// A position.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Point {
     /// Rightwards.
     pub x: f32,
@@ -449,7 +449,7 @@ impl Point {
 }
 
 /// An axis-aligned rectangle.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Rect {
     /// Left edge.
     pub x: f32,
@@ -480,7 +480,7 @@ impl Rect {
 }
 
 /// A width and a height.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Default, Serialize, Deserialize)]
 pub struct Size {
     /// Width.
     pub width: f32,
@@ -732,7 +732,7 @@ pub enum WindowState {
 pub fn clean_text(text: &str) -> String;
 
 /// How a workspace places its windows (desk spec, section 6).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 pub enum Layout {
     /// Where they are put, at their own size (macOS).
     Floating,
@@ -755,7 +755,18 @@ impl Workspace {
 }
 
 /// A workspace, stable for the life of the desktop.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    Serialize,
+    Deserialize
+)]
 pub struct WorkspaceId(pub(crate) _);
 // (and private fields)
 ```

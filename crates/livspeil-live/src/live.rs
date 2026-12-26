@@ -4,6 +4,8 @@
 //! The desktop and its clients, run together: commands go in, events are
 //! carried to the clients, their requests come back through policy.
 
+mod shell;
+
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -64,6 +66,8 @@ pub struct Live {
     /// While set, Live's own keys go to the focused app instead (the Debug
     /// mode's lock; its own keys still work).
     keys_locked: bool,
+    /// The core's end of what is told to the shell, once it is connected.
+    shell: Option<shell::Port>,
 }
 
 /// The largest places file read.
@@ -350,6 +354,7 @@ impl Live {
             places_file: None,
             emulated: None,
             keys_locked: false,
+            shell: None,
         }
     }
 
@@ -541,7 +546,11 @@ impl Live {
 
     /// Apply a command from the person.
     pub fn command(&mut self, command: Command) -> Result<(), Refused> {
-        let done = self.desktop.command(Actor::User, command);
+        self.command_by(Actor::User, command)
+    }
+
+    fn command_by(&mut self, actor: Actor, command: Command) -> Result<(), Refused> {
+        let done = self.desktop.command(actor, command);
         if let Err(e) = &done {
             self.refused("refused", e);
         }
@@ -924,15 +933,21 @@ impl Live {
         for _ in 0..ROUNDS {
             let events = self.desktop.take_events();
             if events.is_empty() {
-                return;
+                break;
             }
             for event in events {
                 self.deliver(event);
             }
         }
+        if let Some(port) = &mut self.shell {
+            port.tell(&self.desktop);
+        }
     }
 
     fn note(&mut self, event: &Event) {
+        if let Some(port) = &mut self.shell {
+            port.note(event);
+        }
         let changes = &mut self.changes;
         match *event {
             Event::Opened(s) | Event::Changed(s) | Event::Closed { surface: s, .. } => {

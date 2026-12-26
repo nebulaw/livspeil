@@ -7,6 +7,7 @@
 //! generation of its slot, so an old handle never names the entry that
 //! reuses the slot. Handles cannot be made outside this crate.
 
+use serde::{Deserialize, Serialize};
 use std::fmt;
 
 /// A handle: its slot and the generation it was given in.
@@ -18,7 +19,7 @@ pub(crate) trait Handle: Copy {
 macro_rules! handle {
     ($(#[$doc:meta])* $name:ident, $prefix:literal) => {
         $(#[$doc])*
-        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         pub struct $name {
             index: u32,
             generation: u32,

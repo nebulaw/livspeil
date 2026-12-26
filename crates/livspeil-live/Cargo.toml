@@ -17,6 +17,7 @@ livspeil-inspect = { path = "../livspeil-inspect" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
+livspeil-shell-messages = { path = "../livspeil-shell-messages" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }
 # The pointer's picture for the seat's cursor plane.

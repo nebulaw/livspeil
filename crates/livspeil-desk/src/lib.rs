@@ -12,7 +12,8 @@
 //!   [`Request`]s about their own surfaces. Policy checks both and refuses
 //!   with a [`Refused`], leaving the desktop as it was.
 //! - Handles ([`ClientId`], [`SurfaceId`]) are generation-counted and made
-//!   only here: a stale or foreign handle is refused, never reused.
+//!   only here (or read back from a message): a stale or foreign handle is
+//!   refused, never reused.
 //! - What happened is read with [`Desktop::take_events`]; what was applied,
 //!   with [`Desktop::journal`].
 //! - Placement: workspaces each have a [`Layout`], floating or dwindle
