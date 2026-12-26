@@ -325,8 +325,9 @@ the right place.
   focus and menu suites (menus accepted on the seat).
 - F6.3 A change to several windows (a tiling divider, a layout) appears at
   once: no gap or overlap while one app is slower, and a hung app holds it
-  no longer than a timeout (D104). Check: a two-window resize with one
-  slow client never shows a mixed state.
+  no longer than a timeout (D104). For tiles that share an edge; a window's
+  own change of size waits for nothing (D119, D120). Check: a two-window
+  resize with one slow client never shows a mixed state.
 - Today: menus accepted. Open: S05 and the seat check of R12 (a crop change without a new buffer); the
   owner's question on size animations (open questions).
 
@@ -437,8 +438,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   app, through one typed store, a `postcard` file with TOML export and
   import (D113); no file is edited by hand.
 - Today: none of it, apart from the launcher (L2) and settings as files
-  (D100, which D113 replaces). Starts after the stability work and S4 to
-  S6, so that its parts are built once, on the scene.
+  (D100, which D113 replaces). Next, after S6 (December 26). It opens with
+  the messages between core and shell (D121), so that its parts are built
+  once, then with F14.1's review.
 
 ### Track L: Livspeil
 
@@ -519,10 +521,11 @@ Now, in this order (2026-12-18):
    rules that hold but have no test (R04, T01, R09) and A02.
 3. Done: the rest of A64, one record of a frame's flight, and the host's
    state split by owner, seat-verified in Eden 0.1.11.
-4. The rest of A58: Desk, windows and workspaces on the scene (S4, S5, S6),
-   which also retire Live's spring adapter. `interrupt` (S3, D106) is built
-   in the theme and the scene.
-5. The everyday desktop (F14): menubar, dock, status and controls,
+4. Done: A58, Desk, windows and workspaces on the scene (S4, S5, S6), which
+   also retired Live's spring adapter: windows in Eden 0.1.13 and 0.1.14
+   (seat-verified), workspaces in 0.1.15 (seat check open).
+5. Next: the messages between core and shell (D121), then the everyday
+   desktop (F14): menubar, dock, status and controls,
    notifications, Settings and the settings store, accounts and logging in,
    built against the core and shell messages of D112 in one process.
 6. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
@@ -543,7 +546,7 @@ The phases of earlier roadmaps, for old references: P0 is L4 (done), P1 is
 L1, P2 is L3, P3 is the Foundation with L2, P4 is L5, L6 and the tiers, P5
 is The Room, the ISO, the installer and the store.
 
-## Desktop architecture (approved 2026-12-14, D97 and D104; stages 1 and 2 built)
+## Desktop architecture (approved 2026-12-14, D97, D104 and D112; stages 1 and 2 built)
 
 The whole desktop as it should be built (D97, D104; F2's invariants in
 [`specs/floor.md`](../specs/floor.md), part 6). Desktop only: the system
@@ -589,7 +592,8 @@ bounded snapshot, and use ordered/idempotent requests without making window
 buffers pass through the Shell. The existing Floor message semantics should
 be adapted behind that protocol rather than exposed as its wire format.
 
-**Decision.** Do not split processes yet. Stage 1/S2 is now implemented as the
+**Decision (December 15; what is built since is under "Order of building
+it").** Do not split processes yet. Stage 1/S2 is now implemented as the
 headless retained-scene `Tree` and atomic `Change` boundary described below,
 with hostile ownership and motion tests. Stage 2 has started: the headless
 presenter, content ledger and frame trace exist, and the session host now uses
@@ -628,15 +632,17 @@ reads files or waits for a client.
    has a style the person sets in `motion.toml`, a timed curve or a spring
    (Livspeil's own defaults are curves, D103). The shell, and later authors,
    choose styles and targets; they never run code in the core.
-4. **Changes are transactions.** A set of scene changes, optionally waiting
-   until named windows have drawn their new size, with a timeout; applied
-   at one refresh (F6.3).
+4. **Changes are transactions.** A set of scene changes, applied at one
+   refresh. For tiles that share an edge it may wait, with a timeout, until
+   they have drawn their new size (F6.3); a window that moves or changes
+   size by itself waits for nothing (D119, D120).
 5. **One frame path.** App commit, Floor, content ledger, presenter,
    vblank, `Presented` (F2). A whole-screen app is composed unless it is a
    game or a video (D105).
 6. **Input.** The core hit-tests the scene as it is seen, mid-animation
    too, and resolves shortcuts. Only the shell's own are forwarded to it.
-7. **Shell protocol.** The shell is a privileged Wayland client: its
+7. **Shell protocol.** Its messages are defined before the first new part
+   of the shell (D121). The shell is a privileged Wayland client: its
    surfaces are ordinary buffers, and a private protocol carries scene and
    window requests, so they are ordered with its commits. In augmented mode
    and tests the same messages go through an in-process channel.
@@ -657,17 +663,22 @@ Each stage leaves a working desktop and deletes what it replaces.
 | 1     | The scene and animation as a headless model, driven by today's thread              | window views in `view.rs`, `motion.rs` and its spring adapter (deleted, December 26) | F2.6's model |
 | 2     | Presenter over the scene, content ledger, frame trace (F2 slices 3, 4, 6)          | `Pacing`, `Refresh`'s decisions, the picture maps           | F2.1 to F2.5 |
 | 3     | Output thread: presenter, composition and pointer leave the UI thread (F2 slice 5) | the UI frame in the app's path                              | F2.6, F5.1   |
-| 4     | Transactions                                                                       | per-window resize handling                                  | F6.1, F6.3   |
+| 4     | Transactions, for tiles that share an edge (D120)                                  | each tile showing its new size when its own app is ready    | F6.3         |
 | 5     | Core and shell processes, the private protocol                                     | Live as one program                                         | F7.5         |
 | 6     | App identity, then portals and appearance                                          |                                                             | F1.6, F1.4   |
 
-Stage 1/S2 status (2026-12-15): `livspeil-ui-compositor` is a headless,
-`Send + Sync` retained tree with atomic changes, shared-theme motion,
-property clamping, bounded departures/events and adversarial tests. It does
-not yet own Desk state, app content, presentation policy or a renderer; those
-are deliberate Stage 1/S4 and Stage 2 boundaries. Its content ledger is now
-consumed by the session host through a thin Floor-facing adapter; the retained
-tree itself is not yet wired into Live.
+Between stages 2 and 3 come the core and shell messages and the everyday
+desktop on them (D121, F14), in one process.
+
+Stage 1 status (done 2026-12-26, workspaces' seat check open):
+`livspeil-ui-compositor`'s `Tree` is a headless, `Send + Sync` retained tree
+with atomic changes, shared-theme motion, property clamping, bounded
+departures and events, and adversarial tests. Live's windows and workspaces
+move on it (`livspeil-live/src/stage`): `changes.rs` holds the rules, Desk in
+and scene changes out; `strip.rs` the workspaces; `show.rs` alone writes the
+interface's layers. Not yet, and stage 3's work: the renderer draws from the
+layers, not from the tree, and both run on the interface's thread. The tree
+holds no app content and no frames.
 
 Stage 2/presenter status (2026-12-15): the same crate now contains a
 headless `Presenter` policy. It makes one deterministic wait/compose/scanout

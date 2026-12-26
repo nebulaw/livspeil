@@ -7,7 +7,7 @@ An Arch-based operating system whose desktop is a scene you author, 2D or 3D, ed
 Early and moving fast; not ready for anyone's daily use but the owner's.
 
 - **Built:** the headless kernel (node graphs, parameters, rooms, scripts, WASM nodes, the `livspeil` command line); Livspeil UI, the toolkit and design system; Dream Mode as a 2D editor of a room's graph; and Live Mode, which already runs as the owner's desktop session on Linux, with the Floor serving Wayland and X11 apps.
-- **Now:** the Foundation, everything a desktop must do as well as macOS, Windows, KDE and GNOME before the authored desktop matters: rendering and frame pacing first.
+- **Now:** the Foundation, everything a desktop must do as well as macOS, Windows, KDE and GNOME before the authored desktop matters: the windows and their motion are built, and the everyday desktop (menubar, dock, controls, Settings) is next.
 - The plan, its two tracks and the order of work: [`docs/plan.md`](docs/plan.md). Open work: [`docs/board.md`](docs/board.md).
 
 ## Quick start
