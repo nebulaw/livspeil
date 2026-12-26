@@ -855,10 +855,11 @@ impl Element {
     }
 
     /// The window's home for keys: with nothing focused (a press on
-    /// something that takes no focus, the focused element removed), keys,
-    /// text and actions go here as if it were focused, instead of to the
-    /// window alone, so an app's shortcuts are never cut off. It need not
-    /// be focusable. With several, the first in tree order.
+    /// something that takes no focus, the focused element removed), or only
+    /// something around it, keys, text and actions go here as if it were
+    /// focused, instead of to the window alone, so an app's shortcuts are
+    /// never cut off. It need not be focusable. With several, the first in
+    /// tree order.
     #[must_use]
     pub fn focus_home(mut self) -> Self {
         self.focus_home = true;

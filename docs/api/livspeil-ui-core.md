@@ -232,6 +232,10 @@ impl App {
     pub fn focus(&mut self, id: ElementId);
     /// Clear focus.
     pub fn blur(&mut self);
+    /// Run `f` whenever something else has the focus, or nothing, until `owner` is released: before a press that moved it is told to anyone.
+    pub fn observe_focus(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static);
+    /// Whether `element` hears the keys pressed now, unless one it is in takes them: it has the focus, or is around what has it, or around the window's home for keys when they start there.
+    pub fn keys_reach(&self, element: ElementId) -> bool;
     /// Tab order of the active focus scope: positive tab indices ascending, then index 0 in tree order.
     pub fn tab_order(&self) -> Vec<ElementId>;
     /// Move focus forward in tab order (shows the focus ring).
@@ -579,7 +583,7 @@ impl Element {
     pub fn tab_index(mut self, index: i32) -> Self;
     /// Tab traversal stays inside this subtree while focus is in it.
     pub fn focus_scope(mut self) -> Self;
-    /// The window's home for keys: with nothing focused (a press on something that takes no focus, the focused element removed), keys, text and actions go here as if it were focused, instead of to the window alone, so an app's shortcuts are never ...
+    /// The window's home for keys: with nothing focused (a press on something that takes no focus, the focused element removed), or only something around it, keys, text and actions go here as if it were focused, instead of to the window alone, so ...
     pub fn focus_home(mut self) -> Self;
     /// A press here leaves the focus where it is: for a menubar or a tool bar, which act on what has it.
     pub fn keeps_focus(mut self) -> Self;

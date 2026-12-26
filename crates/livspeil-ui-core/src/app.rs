@@ -149,6 +149,9 @@ pub struct Frame {
 /// Notified for what [`App::observe_pointer`] tells. Entities count from 1.
 pub(crate) const POINTER: EntityId = EntityId(0);
 
+/// Notified for what [`App::observe_focus`] tells. No entity counts so far.
+const FOCUS: EntityId = EntityId(u64::MAX);
+
 /// The application context.
 pub struct App {
     next_id: u64,
@@ -1330,6 +1333,7 @@ impl App {
     /// handlers around it. Then remember where the focused element is.
     fn settle_focus(&mut self) {
         if std::mem::take(&mut self.focus_removed) && self.focus.is_none() {
+            self.notify(FOCUS);
             let heir = self.focus_ancestors.1.iter().copied().find(|id| {
                 self.tree
                     .nodes
@@ -1364,6 +1368,22 @@ impl App {
         self.focus_removed = false;
         self.focus_visible = visible && id.is_some();
         self.paint_dirty = true;
+        self.notify(FOCUS);
+    }
+
+    /// Run `f` whenever something else has the focus, or nothing, until
+    /// `owner` is released: before a press that moved it is told to anyone.
+    /// Where keys go then: [`App::keys_reach`].
+    pub fn observe_focus(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static) {
+        self.observe_for(owner, FOCUS, f);
+    }
+
+    /// Whether `element` hears the keys pressed now, unless one it is in takes
+    /// them: it has the focus, or is around what has it, or around the
+    /// window's home for keys when they start there.
+    #[must_use]
+    pub fn keys_reach(&self, element: ElementId) -> bool {
+        self.focus_path().contains(&element)
     }
 
     /// Tab order of the active focus scope: positive tab indices ascending,
@@ -1424,22 +1444,35 @@ impl App {
         self.set_focus(Some(order[next.cast_unsigned()]), true);
     }
 
+    /// The elements keys pass, from the window's root down to where they
+    /// start: what has the focus, or the window's home for keys when that is
+    /// inside it (as it is in the window, when nothing has the focus). One
+    /// focused before it is on screen has only the root view above it.
     fn focus_path(&self) -> Vec<ElementId> {
         let mut path = Vec::new();
-        // Nothing focused: the window's home for keys, if it has one.
-        let mut cur = self.focus.or_else(|| self.focus_home()).or(self.tree.root);
+        let focused = self.focus.or(self.tree.root);
+        let mut cur = focused.and_then(|id| self.focus_home(id)).or(focused);
         while let Some(id) = cur {
             path.push(id);
-            cur = self.tree.nodes.get(&id).and_then(|n| n.parent);
+            cur = match self.tree.nodes.get(&id) {
+                Some(node) => node.parent,
+                None => self.root_element().filter(|root| *root != id),
+            };
         }
         path.reverse();
         path
     }
 
-    /// The window's home for keys (`Element::focus_home`): the first in
-    /// tree order. Looked up only while nothing is focused.
-    fn focus_home(&self) -> Option<ElementId> {
-        let mut stack: Vec<ElementId> = self.tree.root.into_iter().collect();
+    /// The root view's element: the only one the window itself holds.
+    fn root_element(&self) -> Option<ElementId> {
+        let window = self.tree.nodes.get(&self.tree.root?)?;
+        window.children.first().copied()
+    }
+
+    /// The window's home for keys (`Element::focus_home`) in `within`: the
+    /// first in tree order.
+    fn focus_home(&self, within: ElementId) -> Option<ElementId> {
+        let mut stack = vec![within];
         while let Some(id) = stack.pop() {
             let Some(node) = self.tree.nodes.get(&id) else {
                 continue;

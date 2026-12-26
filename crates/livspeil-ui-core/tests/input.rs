@@ -616,6 +616,38 @@ fn with_nothing_focused_keys_go_home() {
     assert_eq!(*log.borrow(), ["home", "text x", "field"]);
 }
 
+/// The focus on something around the home is on nothing in particular, and one
+/// on an element not on screen yet does not cut the window's root off.
+#[test]
+fn keys_go_home_from_around_it_and_pass_the_root_from_anywhere() {
+    let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let l = log.clone();
+    let mut h = host(move || {
+        let (root, home) = (l.clone(), l.clone());
+        div()
+            .name("whole")
+            .size(400.0, 400.0)
+            .tab_index(-1)
+            .on_key(Phase::Capture, move |_, _| root.borrow_mut().push("root"))
+            .child(
+                div()
+                    .name("home")
+                    .size(200.0, 400.0)
+                    .focus_home()
+                    .on_key(Phase::Bubble, move |_, _| home.borrow_mut().push("home")),
+            )
+    });
+    h.click(300.0, 200.0);
+    let whole = h.app.find("whole").expect("the root");
+    assert_eq!(h.app.focused(), Some(whole));
+    h.key("x");
+    assert_eq!(*log.borrow(), ["root", "home", "root", "home"]);
+    log.borrow_mut().clear();
+    h.app.focus(whole.child("not there yet"));
+    h.key("x");
+    assert_eq!(*log.borrow(), ["root", "root"]);
+}
+
 fn pointer(h: &mut TestHost, kind: PointerKind, position: Point) {
     let time = h.now();
     h.app.dispatch(InputEvent::Pointer(PointerEvent {
@@ -832,4 +864,57 @@ fn an_observer_hears_of_the_pointer_wherever_it_is() {
     h.app.release(owner.id());
     h.pointer_move(20.0, 20.0);
     assert_eq!(log.borrow().len(), heard.len());
+}
+
+/// Who hears the keys changes with the focus, also when what has it goes away:
+/// an observer hears of each change, and before a press that brought it is
+/// told to anyone.
+#[test]
+fn an_observer_hears_where_keys_go_now() {
+    let shown = Rc::new(std::cell::Cell::new(true));
+    let log: Rc<RefCell<Vec<&str>>> = Rc::default();
+    let (over, l) = (shown.clone(), log.clone());
+    let mut app = App::new();
+    let view = app.new_view(Fn0(Box::new(move || {
+        let l = l.clone();
+        let home = div()
+            .name("home")
+            .size(100.0, 100.0)
+            .focus_home()
+            .focusable()
+            .on_pointer(PointerFilter::Down, Phase::Bubble, move |_, _| {
+                l.borrow_mut().push("press");
+            });
+        let field = div().name("field").size(100.0, 100.0).focusable();
+        let whole = div().size(400.0, 400.0).child(home);
+        if over.get() {
+            whole.child(field)
+        } else {
+            whole
+        }
+    })));
+    app.set_root(view);
+    let mut h = TestHost::new(app, Size::new(400.0, 400.0));
+    h.step();
+    let (home, field) = (h.app.find("home").unwrap(), h.app.find("field").unwrap());
+    assert!(h.app.keys_reach(home), "nothing has the focus");
+    let (owner, l) = (h.app.new_model(()), log.clone());
+    h.app.observe_focus(owner.id(), move |app| {
+        l.borrow_mut()
+            .push(if app.keys_reach(home) { "home" } else { "away" });
+    });
+    h.app.focus(field);
+    let at = h.app.bounds(home).unwrap().center();
+    h.pointer_down(at.x, at.y);
+    h.pointer_up(at.x, at.y);
+    assert_eq!(*log.borrow(), ["away", "home", "press"]);
+    log.borrow_mut().clear();
+    h.app.focus(field);
+    shown.set(false);
+    h.app.notify(view.id());
+    h.step();
+    assert_eq!(*log.borrow(), ["away", "home"]);
+    h.app.release(owner.id());
+    h.app.blur();
+    assert_eq!(log.borrow().len(), 2);
 }
