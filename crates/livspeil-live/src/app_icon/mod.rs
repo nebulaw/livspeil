@@ -14,7 +14,7 @@ use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use livspeil_ui_core::ImageData;
 
-use crate::apps::AppEntry;
+use livspeil_apps::AppEntry;
 
 /// The icons of `apps` by app id, from the data folders `dirs` (those that
 /// hold `applications` and `icons`, first first), each `px` pixels a side.

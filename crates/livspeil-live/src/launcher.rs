@@ -27,9 +27,9 @@ use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
 
 use crate::app_icon::AppIcons;
-use crate::apps::AppEntry;
 use crate::keys;
 use crate::live::{Live, Notice, Topic};
+use livspeil_apps::AppEntry;
 
 /// The terminal a `Terminal=true` app runs in, with its argument before
 /// the app's command.
@@ -331,7 +331,7 @@ fn toml_escape(s: &str) -> String {
 struct Catalog {
     apps: Vec<AppEntry>,
     /// Where the apps come from, read again when it changes.
-    installed: Option<crate::apps::Installed>,
+    installed: Option<livspeil_apps::Installed>,
     icons: AppIcons,
     recents: Recents,
     hook: Option<LaunchHook>,
@@ -422,7 +422,7 @@ impl Launcher {
         Launcher { picker, state }
     }
 
-    /// Offer `apps` (see [`crate::apps::installed`]).
+    /// Offer `apps` (see [`livspeil_apps::installed`]).
     pub fn set_apps(self, app: &App, apps: Vec<AppEntry>) {
         let mut c = self.state.read(app).catalog.borrow_mut();
         c.apps = apps;
@@ -436,7 +436,7 @@ impl Launcher {
 
     /// Offer the apps `installed` finds now, and read them again whenever
     /// the launcher opens after an app was installed or removed.
-    pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed) {
+    pub fn watch_installed(self, app: &App, mut installed: livspeil_apps::Installed) {
         let apps = installed.scan();
         let mut c = self.state.read(app).catalog.borrow_mut();
         c.icons
@@ -551,6 +551,7 @@ mod tests {
             exec: vec![name.to_lowercase()],
             terminal: false,
             try_exec: None,
+            window_class: None,
         }
     }
 

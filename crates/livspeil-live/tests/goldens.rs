@@ -9,9 +9,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
+use livspeil_apps::{AppEntry, parse};
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
 use livspeil_live::app_icon::load;
-use livspeil_live::apps::{AppEntry, parse};
 use livspeil_live::launcher::Recents;
 use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,

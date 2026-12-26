@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Installed apps, read from their desktop entries (the XDG Desktop Entry
-//! specification, version 1.5), for the launcher.
+//! specification, version 1.5): what the launcher offers, and the name of
+//! the app behind a window ([`Installed`], [`AppEntry::is_of`]).
 //!
 //! Entries are read from `applications/` under `$XDG_DATA_HOME` (default
 //! `~/.local/share`) and then under each of `$XDG_DATA_DIRS` (default
@@ -19,6 +20,8 @@
 //!
 //! The files are untrusted: a file that is not UTF-8, too large, or whose
 //! `Exec` cannot be read is skipped, never a panic.
+
+#![forbid(unsafe_code)]
 
 use std::collections::HashSet;
 use std::io::Read;
@@ -54,6 +57,23 @@ pub struct AppEntry {
     pub terminal: bool,
     /// `TryExec`: the program that must be installed for it to be shown.
     pub try_exec: Option<String>,
+    /// `StartupWMClass`: what its windows call themselves, when that is not
+    /// its id.
+    pub window_class: Option<String>,
+}
+
+impl AppEntry {
+    /// Whether a window that calls its app `app_id` is this app's: by its
+    /// desktop file id, as Wayland apps do, or by its window class. X11 apps
+    /// are not careful with capitals.
+    #[must_use]
+    pub fn is_of(&self, app_id: &str) -> bool {
+        let id = self.id.strip_suffix(".desktop").unwrap_or(&self.id);
+        let class = self.window_class.as_deref();
+        !app_id.is_empty()
+            && (id.eq_ignore_ascii_case(app_id)
+                || class.is_some_and(|class| class.eq_ignore_ascii_case(app_id)))
+    }
 }
 
 /// Why a desktop entry is not offered.
@@ -128,6 +148,10 @@ pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip> {
     if exec.is_empty() {
         return Err(Skip::NoExec);
     }
+    let text = |key: &str| {
+        let value = get(key).map(unescape)?.trim().to_owned();
+        (!value.is_empty()).then_some(value)
+    };
     Ok(AppEntry {
         id: id.to_owned(),
         name: name.trim().to_owned(),
@@ -137,16 +161,11 @@ pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip> {
             .trim()
             .to_owned(),
         keywords: names("Keywords").unwrap_or_default(),
-        icon: get("Icon")
-            .map(unescape)
-            .map(|i| i.trim().to_owned())
-            .filter(|i| !i.is_empty()),
+        icon: text("Icon"),
         exec,
         terminal: boolean("Terminal"),
-        try_exec: get("TryExec")
-            .map(unescape)
-            .map(|t| t.trim().to_owned())
-            .filter(|t| !t.is_empty()),
+        try_exec: text("TryExec"),
+        window_class: text("StartupWMClass"),
     })
 }
 
@@ -418,7 +437,8 @@ impl Installed {
     }
 
     /// The data folders the apps are in, which hold their icons too.
-    pub(crate) fn data_dirs(&self) -> Vec<PathBuf> {
+    #[must_use]
+    pub fn data_dirs(&self) -> Vec<PathBuf> {
         self.dirs
             .iter()
             .filter_map(|dir| dir.parent().map(Path::to_owned))
@@ -860,5 +880,20 @@ mod tests {
             assert!(!on_path("bin/tool", Some(&path)));
             assert!(!on_path("tool", None));
         }
+    }
+
+    #[test]
+    fn a_window_finds_its_app() {
+        let entry = |id: &str, class: &str| {
+            let text = format!(
+                "[Desktop Entry]\nType=Application\nName=A\nExec=a\nStartupWMClass={class}\n"
+            );
+            parse(id, &text).unwrap()
+        };
+        let firefox = entry("firefox.desktop", "");
+        assert!(firefox.is_of("firefox") && firefox.is_of("Firefox"));
+        assert!(!firefox.is_of("") && !firefox.is_of("firefox-esr"));
+        let code = entry("visual-studio-code.desktop", "Code");
+        assert!(code.is_of("code") && code.is_of("visual-studio-code"));
     }
 }

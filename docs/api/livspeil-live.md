@@ -89,88 +89,6 @@ pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
 pub fn load(apps: &[AppEntry], dirs: &[PathBuf], px: u32) -> HashMap<String, ImageData>;
 ```
 
-## `apps`
-
-```rust
-/// The desktop's name for `OnlyShowIn` and `NotShowIn`.
-pub const DESKTOP: &str = "Livspeil";
-
-/// An app the launcher offers.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct AppEntry {
-    /// Its desktop file id, such as `foot.desktop`.
-    pub id: String,
-    /// `Name`.
-    pub name: String,
-    /// `GenericName` (empty when there is none), such as "Web Browser".
-    pub generic_name: String,
-    /// `Keywords`.
-    pub keywords: Vec<String>,
-    /// `Icon`: the name of its icon in the icon folders, or a path.
-    pub icon: Option<String>,
-    /// `Exec` as a program and its arguments, field codes removed.
-    pub exec: Vec<String>,
-    /// `Terminal`: it runs in a terminal.
-    pub terminal: bool,
-    /// `TryExec`: the program that must be installed for it to be shown.
-    pub try_exec: Option<String>,
-}
-
-/// Why a desktop entry is not offered.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Skip {
-    /// It has no `[Desktop Entry]` group.
-    NoGroup,
-    /// Its `Type` is not `Application` (a `Link`, a `Directory`).
-    NotApplication,
-    /// `Hidden=true`: it is deleted.
-    Hidden,
-    /// `NoDisplay=true`: not for menus.
-    NoDisplay,
-    /// `OnlyShowIn` or `NotShowIn` leave this desktop out.
-    NotShownHere,
-    /// It has no `Name`.
-    NoName,
-    /// It has no `Exec` (or nothing is left of it without field codes).
-    NoExec,
-    /// Its `Exec` cannot be read; the reason.
-    BadExec(String),
-}
-// impl Display
-
-/// Read the desktop entry `text` of the desktop file id `id`.
-pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip>;
-
-/// Split an `Exec` value (string escapes already read) into a program and its arguments, as the specification quotes them: arguments are separated by spaces; inside double quotes `\"`, `` \` ``, `\$` and `\\` stand for the character. Field cod...
-pub fn split_exec(exec: &str) -> Result<Vec<String>, String>;
-
-/// The `applications` folders to read, first first: under `$XDG_DATA_HOME` (default `~/.local/share`), then under each of `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`).
-pub fn data_dirs(env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf>;
-
-/// The apps in `dirs` (first first, see [`data_dirs`]) that are offered, ordered by name.
-pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>;
-
-/// The apps installed for this user, from the folders of [`data_dirs`] with this process's environment.
-pub fn installed() -> Vec<AppEntry>;
-
-/// The installed apps, read again when they change: an app installed or removed while the session runs adds or removes its `.desktop` file, which changes its folder's modification time.
-#[derive(Debug)]
-pub struct Installed { /* private fields */ }
-impl Installed {
-    /// The folders of [`data_dirs`] and the `PATH` of this process's environment, not read yet.
-    pub fn from_env() -> Self;
-    /// The apps in `dirs` (see [`data_dirs`]) whose `TryExec` is on `path`, not read yet.
-    pub fn new(dirs: Vec<PathBuf>, path: Option<std::ffi::OsString>) -> Self;
-    /// Read the apps now, and remember the folders' times.
-    pub fn scan(&mut self) -> Vec<AppEntry>;
-    /// The apps, if a folder changed since they were last read (or they never were): a few `stat` calls when nothing did.
-    pub fn changed(&mut self) -> Option<Vec<AppEntry>>;
-}
-
-/// Whether `program` is installed: a path to an executable file, or the name of one in a folder of `path` (`$PATH`).
-pub fn on_path(program: &str, path: Option<&std::ffi::OsStr>) -> bool;
-```
-
 ## `client`
 
 ```rust
@@ -330,12 +248,12 @@ pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
 #[derive(Clone, Copy, Debug)]
 pub struct Launcher { /* private fields */ }
 impl Launcher {
-    /// Offer `apps` (see [`crate::apps::installed`]).
+    /// Offer `apps` (see [`livspeil_apps::installed`]).
     pub fn set_apps(self, app: &App, apps: Vec<AppEntry>);
     /// Show the apps with `icons`, by app id (see [`crate::app_icon::load`]).
     pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>);
     /// Offer the apps `installed` finds now, and read them again whenever the launcher opens after an app was installed or removed.
-    pub fn watch_installed(self, app: &App, mut installed: crate::apps::Installed);
+    pub fn watch_installed(self, app: &App, mut installed: livspeil_apps::Installed);
     /// Put the apps launched last first, and remember launches there.
     pub fn set_recents(self, app: &App, recents: Recents);
     /// The apps launched last, most recent first.

@@ -15,7 +15,7 @@ use livspeil_desk::{Launch, Rect};
 use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::launcher::{Recents, recents_path};
 use livspeil_live::releases::{Offers, ReleaseMonitor, Restart};
-use livspeil_live::{Blank, HostMode, Live, apps, load_rules, mount_for_mode, rules_path};
+use livspeil_live::{Blank, HostMode, Live, load_rules, mount_for_mode, rules_path};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -166,7 +166,7 @@ fn main() -> ExitCode {
     // recents file is no recents).
     mounted
         .launcher
-        .watch_installed(&app, apps::Installed::from_env());
+        .watch_installed(&app, livspeil_apps::Installed::from_env());
     if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
         mounted.launcher.set_recents(&app, Recents::load(path));
     }

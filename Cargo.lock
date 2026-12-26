@@ -2227,6 +2227,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
+name = "livspeil-apps"
+version = "0.1.15"
+dependencies = [
+ "tempfile",
+]
+
+[[package]]
 name = "livspeil-cli"
 version = "0.1.15"
 dependencies = [
@@ -2344,6 +2351,7 @@ version = "0.1.15"
 dependencies = [
  "ctrlc",
  "gbm",
+ "livspeil-apps",
  "livspeil-desk",
  "livspeil-floor",
  "livspeil-gpu-interop",

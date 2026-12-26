@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use livspeil_apps::{AppEntry, parse};
 use livspeil_desk::{Command, Launch, Rect, Request, Size, SurfaceId};
-use livspeil_live::apps::{AppEntry, parse};
 use livspeil_live::launcher::Recents;
 use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
 use livspeil_ui_core::{App, Element, ElementId, KeyEvent, TestHost, div};

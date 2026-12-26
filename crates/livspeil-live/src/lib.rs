@@ -28,7 +28,7 @@
 //!   (styles from the `windows` and `workspaces` motion scopes). Window
 //!   rules come from [`rules_path`] and are reloaded while it runs.
 //! - [`launcher`]: the app launcher mod+Space opens, over the apps of
-//!   [`apps`] (their desktop entries); it starts them through a hook that
+//!   `livspeil-apps` (their desktop entries); it starts them through a hook that
 //!   nested Live sets, and none in augmented Live.
 //! - `nested` (Linux): runs the Floor's protocol server, turns its
 //!   messages into windows, pictures and input, and spawns clients.
@@ -49,7 +49,6 @@
 #![forbid(unsafe_code)]
 
 pub mod app_icon;
-pub mod apps;
 pub mod client;
 pub mod config;
 mod drawing;
