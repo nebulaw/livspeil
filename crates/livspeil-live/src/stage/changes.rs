@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! What the desktop does, as changes to the scene: the rules of
-//! `specs/desk.md`, "How motion behaves". Nothing here reads the scene, a
-//! clock or the interface; the same calls always give the same changes.
+//! `specs/desk.md`, "How motion behaves". Nothing here changes the scene or
+//! knows a clock or the interface: with the scene as it is seen, the same
+//! calls always give the same changes.
 //!
 //! A [`Book`] remembers what it has told the scene: the node of each window
 //! and workspace, and what is to happen when a motion ends. Places are the
@@ -352,6 +353,12 @@ impl Book {
             .map(|(id, _)| *id)
     }
 
+    /// Whether a switch still runs.
+    #[cfg(test)]
+    pub(super) fn is_turning(&self) -> bool {
+        self.strip.is_turning()
+    }
+
     /// Whether a window sent away arrived since the last call.
     pub(super) fn take_arrived(&mut self) -> bool {
         std::mem::take(&mut self.arrived)
@@ -578,20 +585,24 @@ impl Book {
     }
 
     /// The pointer takes window `id`, which is seen at `seen` in what it is
-    /// in. Returns where that is on the screen: it stays there, also while the
-    /// workspace it is on slides.
+    /// in. To move it (`aside`), it stays where it is on the screen, also
+    /// while the workspace it is on slides. To resize it, it stays where it is
+    /// in its workspace, and goes with that: the sides that are not dragged
+    /// are the desktop's, and so are the tiles beside it. Returns where it was
+    /// taken, on the screen or in its workspace.
     pub(super) fn hold(
         &mut self,
         id: SurfaceId,
         mut seen: Rect,
         dim: bool,
+        aside: bool,
         tree: &Tree,
     ) -> Option<(Rect, Vec<Change>)> {
         let p = self.windows.get_mut(&id).filter(|p| p.away.is_none())?;
         p.grip = Grip::Moved;
         let mut out = Vec::new();
-        let slides = self.strip.is_turning() && self.strip.shown() == Some(p.space);
-        if slides && !is_still(tree, p.node) {
+        let slides = self.strip.is_sliding() && self.strip.shown() == Some(p.space);
+        if aside && slides && !is_still(tree, p.node) {
             let by = self.strip.offset(p.space, tree)?;
             (seen.x, seen.y) = (seen.x + by.x, seen.y + by.y);
             lift(p.node, Vec2::ZERO, tree, &mut out);

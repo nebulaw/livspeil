@@ -140,6 +140,12 @@ impl Show {
         self.show_moved(app);
     }
 
+    /// The pointer takes an edge of window `id`, where it is seen.
+    pub(crate) fn hold_edge(&mut self, app: &mut App, id: SurfaceId) {
+        self.taken = self.stage.hold_edge(id).map(|seen| (id, seen));
+        self.show_moved(app);
+    }
+
     /// Where the pointer took window `id`, while it holds it.
     pub(crate) fn taken_at(&self, id: SurfaceId) -> Option<Rect> {
         self.taken

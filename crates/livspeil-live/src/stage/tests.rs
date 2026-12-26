@@ -1351,6 +1351,10 @@ fn a_nudge_is_as_it_was_and_follows_the_workspaces() {
     assert!(most("[overrides.windows]\nspeed = 0\n") > 7.0);
     assert_eq!(most("[overrides.workspaces]\nspeed = 0\n"), 0.0);
     assert_eq!(most("[changes.nudge]\nspeed = 0\n"), 0.0);
+    assert!(
+        most("[changes.workspace]\nspeed = 0\n") > 7.0,
+        "its own kind"
+    );
     // Whatever the style, it goes as far.
     let spring = "{ response = 0.3, damping = 0.5 }";
     let custom = |window: &str| {
@@ -1385,4 +1389,133 @@ fn without_a_slide_carried_windows_still_move_to_their_places() {
     assert!(on_its_way != from && on_its_way != f.placed(w));
     f.settle();
     assert_eq!(f.at(w), f.placed(w));
+}
+
+/// Three workspaces with a window each, the second one shown.
+fn three_spaces(motion: &str) -> (Fixture, [SurfaceId; 3]) {
+    let mut f = fixture(motion);
+    let a = f.open();
+    f.user(Command::AddWorkspace);
+    let b = f.open();
+    f.user(Command::AddWorkspace);
+    let c = f.open();
+    f.user(Command::ShowWorkspace(1));
+    f.settle();
+    (f, [a, b, c])
+}
+
+/// With `continue` a third workspace never takes the place of one that is
+/// still seen: it comes in from beyond.
+#[test]
+fn a_third_workspace_does_not_replace_one_that_is_seen() {
+    let (mut f, [a, b, c]) = three_spaces("interrupt = \"continue\"");
+    f.user(Command::ShowWorkspace(2));
+    for _ in 0..3 {
+        f.step();
+    }
+    let off = |f: &Fixture, id| f.at(id).x - f.placed(id).x;
+    let (was_b, was_c) = (f.at(b), f.at(c));
+    f.user(Command::ShowWorkspace(0));
+    assert!(
+        same(f.at(b), was_b) && same(f.at(c), was_c),
+        "nothing jumps"
+    );
+    assert_eq!(
+        (f.seen(b).1, f.seen(c).1),
+        (1.0, 1.0),
+        "nothing goes at once"
+    );
+    assert!(
+        (off(&f, a) - (off(&f, b) - W)).abs() < 0.1,
+        "from beyond it"
+    );
+    f.settle();
+    assert_eq!(f.at(a), f.placed(a));
+}
+
+/// Reduce Motion is turned on during a slide and another workspace shown: the
+/// one that left already does not come back to fade.
+#[test]
+fn a_crossfade_during_a_slide_is_of_two_workspaces() {
+    for back in [false, true] {
+        let (mut f, [a, b, c]) = three_spaces("");
+        f.user(Command::ShowWorkspace(2));
+        for _ in 0..3 {
+            f.step();
+        }
+        let config = MotionConfig::parse("reduce_motion = true").unwrap();
+        f.stage.set_motion(&config);
+        f.user(Command::ShowWorkspace(if back { 1 } else { 0 }));
+        let (to, other) = if back { (b, a) } else { (a, b) };
+        assert_eq!(f.seen(other).1, 0.0, "back {back}: gone");
+        assert!(f.seen(c).1 > 0.9, "back {back}: it starts to fade");
+        f.step();
+        f.step();
+        let fading = f.seen(c).1;
+        assert!(fading > 0.1 && fading < 1.0, "back {back}: {fading}");
+        f.settle();
+        assert_eq!((f.seen(to).1, f.seen(c).1), (1.0, 0.0));
+    }
+}
+
+/// Between two looks at the desktop the workspace that is fading away is shown
+/// again and removed, and the one before is shown. The switch still ends.
+#[test]
+fn a_crossfade_ends_when_the_workspace_that_leaves_is_removed() {
+    let (mut f, [_, _, c]) = three_spaces("reduce_motion = true");
+    f.user(Command::ShowWorkspace(2));
+    f.step();
+    let back = [
+        Command::ShowWorkspace(1),
+        Command::RemoveWorkspace,
+        Command::ShowWorkspace(1),
+    ];
+    for command in back {
+        f.desktop.command(Actor::User, command).unwrap();
+    }
+    f.follow();
+    f.settle();
+    assert!(!f.stage.book.is_turning(), "it is over");
+    f.stage.hold(c, false);
+    f.step();
+    assert!(!f.stage.is_still(f.node(c)), "nothing slides: in its group");
+}
+
+/// With `continue` a workspace that fades away goes on when a third is shown;
+/// as built in it has landed.
+#[test]
+fn a_second_crossfade_does_what_interrupt_says_to_the_first() {
+    for (rule, goes_on) in [("", false), ("interrupt = \"continue\"\n", true)] {
+        let (mut f, [a, b, c]) = three_spaces(&format!("reduce_motion = true\n{rule}"));
+        f.user(Command::ShowWorkspace(2));
+        for _ in 0..4 {
+            f.step();
+        }
+        let was = f.seen(b).1;
+        assert!(was > 0.1 && was < 1.0, "{was}");
+        f.user(Command::ShowWorkspace(0));
+        assert_eq!(f.seen(b).1, if goes_on { was } else { 0.0 }, "{rule}");
+        f.settle();
+        assert_eq!([a, b, c].map(|w| f.seen(w).1), [1.0, 0.0, 0.0]);
+    }
+}
+
+/// An edge is taken of a carried window that is still coming to its place:
+/// the pointer has it where the desktop has it.
+#[test]
+fn an_edge_of_a_carried_window_is_taken_where_the_desktop_has_it() {
+    let (mut f, [a, b, _]) = three_spaces("interrupt = \"continue\"");
+    f.user(Command::ShowWorkspace(0));
+    for _ in 0..3 {
+        f.step();
+    }
+    // Half way in, the first one is removed: its window goes to the second.
+    f.user(Command::RemoveWorkspace);
+    f.step();
+    assert_eq!(f.desktop.shown_workspace(), 0);
+    assert!((f.at(a).x - f.placed(a).x).abs() > 1.0, "still on its way");
+    assert_eq!(f.stage.hold_edge(a), Some(f.placed(a)));
+    f.stage.let_go(a, None, None);
+    f.settle();
+    assert_eq!((f.at(a), f.at(b)), (f.placed(a), f.placed(b)));
 }

@@ -2994,3 +2994,88 @@ fn j78_the_window_of_a_removed_workspace_stands_still() {
         );
     }
 }
+
+/// A window's edge is taken while its workspace slides in: only the side that
+/// is dragged moves, of a floating window as of a tile between two others.
+#[test]
+fn j79_an_edge_dragged_during_a_slide_moves_that_side_only() {
+    // Floating.
+    let mut f = fx();
+    f.key("n");
+    f.key("enter");
+    let before = f.rect("Window 2");
+    f.key("1");
+    f.h.key(&format!("{MOD}-2"));
+    // Until its right edge is on the screen.
+    let slid = |f: &Fx| f.seen(f.el("workspace:2")).x;
+    f.h.step();
+    while slid(&f) > 200.0 {
+        f.h.step();
+    }
+    assert!(slid(&f) > 20.0, "it slides: {}", slid(&f));
+    let c = f.seen(f.part("Window 2", &["right"])).center();
+    f.drag(c, Point::new(c.x + 100.0, c.y));
+    f.settle();
+    let after = f.rect("Window 2");
+    assert_eq!((after.x, after.y), (before.x, before.y), "it stays put");
+    assert!(
+        (after.width - before.width - 100.0).abs() < 0.5,
+        "{after:?}"
+    );
+    assert_eq!(f.seen(f.el("window:Window 2")), as_view(after));
+
+    // A tile with one on its left and one on its right: the split between it
+    // and the left one stays, and it stays beside the right one meanwhile.
+    let mut f = fx();
+    f.key("n");
+    f.key("l");
+    for _ in 0..8 {
+        f.key("enter");
+    }
+    let names: Vec<String> = (2..=9).map(|n| format!("Window {n}")).collect();
+    let rects = |f: &Fx| -> Vec<Rect> { names.iter().map(|w| f.rect(w)).collect() };
+    let before = rects(&f);
+    let end = |r: Rect| r.x + r.width;
+    let beside = |t: Rect| {
+        let right = |r: &Rect| r.x > end(t) && r.x < end(t) + 20.0 && r.y == t.y;
+        before.iter().position(right)
+    };
+    let inner = (0..before.len()).find(|&t| before[t].x > 20.0 && beside(before[t]).is_some());
+    let tile = inner.expect("a tile between two others");
+    let right = beside(before[tile]).unwrap();
+    f.key("1");
+    f.h.key(&format!("{MOD}-2"));
+    f.h.step();
+    let edge = |f: &Fx| f.seen(f.part(&names[tile], &["right"])).center();
+    while edge(&f).x > W - 100.0 {
+        f.h.step();
+    }
+    assert!(slid(&f) > 5.0, "it slides: {}", slid(&f));
+    let at = edge(&f);
+    f.h.pointer_down(at.x, at.y);
+    f.h.pointer_move(at.x + 20.0, at.y);
+    f.h.step();
+    let seen = |f: &Fx, w: usize| f.seen(f.el(&format!("window:{}", names[w])));
+    let gap = seen(&f, right).x - seen(&f, tile).x - seen(&f, tile).width;
+    let layout = before[right].x - end(before[tile]);
+    assert!(
+        (gap - layout).abs() < 1.0,
+        "side by side: {gap} of {layout}"
+    );
+    f.h.pointer_up(at.x + 20.0, at.y);
+    f.settle();
+    let after = rects(&f);
+    let (was, now) = (before[tile], after[tile]);
+    assert!(
+        (now.x - was.x).abs() < 0.5 && now.y == was.y,
+        "{now:?}, was {was:?}"
+    );
+    assert!(
+        (now.width - was.width - 20.0).abs() < 1.0,
+        "{now:?}, was {was:?}"
+    );
+    assert!((end(after[right]) - end(before[right])).abs() < 0.5);
+    for (now, was) in after.iter().zip(&before).filter(|(_, was)| was.x < 20.0) {
+        assert!((now.width - was.width).abs() < 0.5, "{now:?}, was {was:?}");
+    }
+}

@@ -32,14 +32,25 @@ struct Group {
     seen: bool,
 }
 
+/// How a switch goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Turning {
+    /// Workspaces slide side by side.
+    Slide,
+    /// Nothing moves: one fades in as the others fade.
+    Fade,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Strip {
     node: Option<NodeId>,
     groups: BTreeMap<WorkspaceId, Group>,
     /// The workspace that is shown, and which it was in their order.
     shown: Option<(WorkspaceId, usize)>,
-    /// The switch that still runs.
-    turning: Option<Tag>,
+    /// The switch that still runs, and the tag of the motion that ends it:
+    /// one of the strip or of the shown group, which are never removed
+    /// without another switch.
+    turning: Option<(Tag, Turning)>,
 }
 
 fn across(x: f32) -> Prop {
@@ -58,7 +69,13 @@ impl Strip {
         Some(Vec2::new(strip.x + group.x, strip.y + group.y))
     }
 
+    /// Whether workspaces still slide.
+    pub(super) fn is_sliding(&self) -> bool {
+        self.turning.is_some_and(|(_, how)| how == Turning::Slide)
+    }
+
     /// Whether a switch still runs.
+    #[cfg(test)]
     pub(super) fn is_turning(&self) -> bool {
         self.turning.is_some()
     }
@@ -108,7 +125,7 @@ impl Strip {
             return;
         };
         if !moves.spaces {
-            self.crossfade(strip, order[shown], names, out);
+            self.crossfade(strip, from, order[shown], names, out);
             return;
         }
         // Two that exist by their order now, a removed one by where it was.
@@ -142,7 +159,16 @@ impl Strip {
         names: &mut Names,
         out: &mut Vec<Change>,
     ) {
-        let beside = from_slot.saturating_add(if to_right { 1 } else { -1 });
+        // Beyond every one that is still seen on that side: none is replaced
+        // where it is.
+        let seen = self.groups.values().filter(|g| g.seen && !lands);
+        let slots = seen.map(|g| g.slot).chain([from_slot]);
+        let beside = if to_right {
+            slots.max().map(|slot| slot.saturating_add(1))
+        } else {
+            slots.min().map(|slot| slot.saturating_sub(1))
+        };
+        let beside = beside.unwrap_or_default();
         let slot = match self.groups.get(&to) {
             // Still leaving: the strip goes back to it.
             Some(g) if g.seen => g.slot,
@@ -156,45 +182,51 @@ impl Strip {
                 }
                 out.push(now(g.node, Prop::Opacity(1.0)));
                 (g.slot, g.seen) = (slot, true);
-            } else if g.seen && *id != from && (lands || g.slot == slot) {
-                // The switch before this one has landed without it, or its
-                // place is taken.
+            } else if g.seen && *id != from && lands {
+                // The switch before this one has landed without it.
                 out.push(now(g.node, Prop::Opacity(0.0)));
                 out.push(now(g.node, across(0.0)));
                 (g.slot, g.seen) = (0, false);
             }
         }
         let tag = names.tag();
-        self.turning = Some(tag);
+        self.turning = Some((tag, Turning::Slide));
         let at = across(-f32::from(slot) * width);
         out.push(tagged(strip, at, ChangeKind::Workspace, tag));
     }
 
-    /// Nothing moves (Reduce Motion): the one fades in as the other fades.
+    /// Nothing moves (Reduce Motion): `to` fades in as the others fade. After
+    /// a slide that still ran only `from` does: what that was taking away is
+    /// gone, and `to` comes in anew, also if it was still seen beside it.
     fn crossfade(
         &mut self,
         strip: NodeId,
+        from: WorkspaceId,
         to: WorkspaceId,
         names: &mut Names,
         out: &mut Vec<Change>,
     ) {
+        let kind = ChangeKind::Workspace;
         let tag = names.tag();
-        self.turning = Some(tag);
+        let before = self.turning.replace((tag, Turning::Fade));
+        let slid = before.is_some_and(|(_, how)| how == Turning::Slide);
         out.push(now(strip, across(0.0)));
         for (id, g) in &mut self.groups {
             g.slot = 0;
-            if *id == to {
+            let shown = *id == to;
+            if !shown && !g.seen {
+                continue;
+            }
+            out.push(now(g.node, across(0.0)));
+            if slid && *id != from {
+                out.push(now(g.node, Prop::Opacity(0.0)));
+                g.seen = false;
+            }
+            if shown {
                 g.seen = true;
-                out.push(now(g.node, across(0.0)));
-                out.push(tagged(
-                    g.node,
-                    Prop::Opacity(1.0),
-                    ChangeKind::Workspace,
-                    tag,
-                ));
+                out.push(tagged(g.node, Prop::Opacity(1.0), kind, tag));
             } else if g.seen {
-                out.push(now(g.node, across(0.0)));
-                out.push(animate(g.node, Prop::Opacity(0.0), ChangeKind::Workspace));
+                out.push(animate(g.node, Prop::Opacity(0.0), kind));
             }
         }
     }
@@ -211,10 +243,10 @@ impl Strip {
     }
 
     /// The shown workspace goes a little `toward` and comes back. Not during
-    /// a switch, and not when workspaces do not move. It is one motion to
+    /// a switch, and not when nudges do not move. It is one motion to
     /// where the workspace is already, begun at a speed.
     pub(super) fn nudge(&mut self, toward: Vec2, moves: Moves, out: &mut Vec<Change>) {
-        if !moves.spaces || self.turning.is_some() {
+        if self.turning.is_some() {
             return;
         }
         let Some(speed) = moves.nudge else {
@@ -244,7 +276,7 @@ impl Strip {
 
     /// The motion `tag` has ended. Returns whether that was the switch.
     pub(super) fn settled(&mut self, tag: Tag, out: &mut Vec<Change>) -> bool {
-        let over = self.turning == Some(tag);
+        let over = self.turning.is_some_and(|(ends, _)| ends == tag);
         if over {
             self.settle(out);
         }

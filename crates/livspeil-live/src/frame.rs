@@ -728,7 +728,7 @@ fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut E
         if !movable(live, cx, id) {
             return;
         }
-        shared.stage.borrow_mut().hold(cx, id, false);
+        shared.stage.borrow_mut().hold_edge(cx, id);
         shared.drive(cx);
     }
     let Some(base) = shared.stage.borrow().taken_at(id) else {

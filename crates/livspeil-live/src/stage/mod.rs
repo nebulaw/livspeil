@@ -92,12 +92,29 @@ impl Stage {
         self.apply(changes);
     }
 
-    /// The pointer takes window `id`: it stops where it is seen. Returns
-    /// where that is on the screen. With `dim` it lets what is behind it show
-    /// through.
+    /// The pointer takes window `id` to move it: it stops where it is seen on
+    /// the screen, also while its workspace slides. Returns where that is. With `dim` it lets what is behind it
+    /// show through.
     pub(crate) fn hold(&mut self, id: SurfaceId, dim: bool) -> Option<Rect> {
-        let seen = self.book.node(id).and_then(|n| self.seen(n))?.frame;
-        let (seen, changes) = self.book.hold(id, seen, dim, &self.tree)?;
+        self.take(id, dim, true)
+    }
+
+    /// The pointer takes an edge of window `id`: it stops in its workspace,
+    /// where its frame is, and stays beside its neighbours if that slides.
+    /// Returns where that is, as the desktop counts: what still takes it there
+    /// from elsewhere (a workspace that was removed) is not part of it.
+    pub(crate) fn hold_edge(&mut self, id: SurfaceId) -> Option<Rect> {
+        self.take(id, false, false)
+    }
+
+    fn take(&mut self, id: SurfaceId, dim: bool, aside: bool) -> Option<Rect> {
+        let node = self.book.node(id)?;
+        let seen = if aside {
+            self.seen(node)?.frame
+        } else {
+            changes::frame_seen(&self.tree, node)?.0
+        };
+        let (seen, changes) = self.book.hold(id, seen, dim, aside, &self.tree)?;
         self.apply(changes);
         Some(seen)
     }

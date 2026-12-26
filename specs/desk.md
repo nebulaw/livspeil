@@ -294,10 +294,14 @@ How motion behaves (owner's decisions, 2026-12-03):
   meanwhile is taken off it, into the root of the scene, where nothing moves
   it (`Book::lift`): the windows of a workspace that was removed while it was
   shown, as the one they go to slides in under them, and a window the
-  pointer takes during a slide, which stays under the pointer. When the
+  pointer takes by its title bar during a slide, which stays under the
+  pointer. One that is taken by an edge stays in its workspace, beside its
+  neighbours. When the
   switch is over they join their workspace, which is where they are then
   (`Book::join`); a second switch takes them along with it. So no motion runs
-  against the slide to hold them in place.
+  against the slide to hold them in place. One that is closing fades where
+  it stands. With `continue` a workspace comes in beyond every one that is
+  still seen on its side, so none is replaced where it is.
 - **Drawing only what changed.** Each window is a view of its own, drawn
   again only when its place, state, title, marks or focus change (known
   from the desktop's change events); opening, closing and focus changes
