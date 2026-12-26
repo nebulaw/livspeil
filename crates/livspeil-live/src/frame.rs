@@ -15,7 +15,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
-use livspeil_ui_widgets::{Env, Menu, MenuAnchor, Tooltip, open_menu, press_look};
+use livspeil_ui_widgets::{Env, Menu, MenuAnchor, Tooltip, open_menu_on_rest, press_look};
 
 use crate::fade::fade;
 use crate::live::Live;
@@ -876,7 +876,7 @@ fn watch_arrange(shared: &Shared, cx: &mut EventCx<'_>, id: SurfaceId, button: E
             } else {
                 shared.hover.set(Hover::Opened);
                 if let Some(anchor) = app.visual_bounds(button) {
-                    open_menu(
+                    open_menu_on_rest(
                         &shared.env,
                         app,
                         arrange_menu(app, shared.live, id),

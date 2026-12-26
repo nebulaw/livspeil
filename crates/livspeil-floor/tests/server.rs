@@ -1314,7 +1314,7 @@ fn n02b_m_xdg_popup_grab_routes_pointer_and_keys_and_ends_on_a_press_outside() {
     assert!(!fx.client.popup_done, "a move closed the menu");
 
     // A press where no client window is (Live's own UI) closes it.
-    fx.server.send(ToFloor::PressedOutside);
+    fx.server.send(ToFloor::CloseMenus);
     fx.until(|client| client.popup_done);
 }
 
@@ -1610,7 +1610,7 @@ fn n114_a_press_outside_every_window_closes_every_menu() {
         fx.step();
     }
     assert!(!fx.client.popup_done, "the pointer leaving closed a menu");
-    fx.server.send(ToFloor::PressedOutside);
+    fx.server.send(ToFloor::CloseMenus);
     fx.until(|client| client.popup_done && client.submenus_done == 1);
 }
 

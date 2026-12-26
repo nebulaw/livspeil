@@ -23,7 +23,8 @@ use livspeil_live::nested::Nested;
 use livspeil_live::nested::server::{ServerOptions, ToFloor, WindowId};
 use livspeil_live::{Blank, Live, Mounted, TITLE_BAR, mount};
 use livspeil_ui_core::{
-    App, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerKind, TestHost,
+    App, InputEvent, Key, KeyEvent, Modifiers, MouseButton, NamedKey, PointerEvent, PointerKind,
+    TestHost,
 };
 use livspeil_ui_host_winit::{SurfaceSource, wgpu};
 use livspeil_ui_layout::Size as ViewSize;
@@ -413,6 +414,80 @@ fn n30_keys_held_when_live_loses_focus_are_let_go() {
         fx.client(i).keys[2..] == [(48, false), (29, false)]
     });
     assert_eq!(fx.client(i).mods_depressed, 0, "nothing is held");
+}
+
+/// Alt held, the desktop's modifier in a window.
+const ALT: Modifiers = Modifiers {
+    alt: true,
+    ..Modifiers::NONE
+};
+
+/// An app has the keyboard while the desktop has it, and not while a menu of
+/// Live's or the launcher does. A key let go there is up when it comes back
+/// (or the app repeats it for ever), and one still held is held.
+#[test]
+fn n252_the_app_has_the_keyboard_unless_lives_interface_does() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    let title = fx.h.app.find("menubar:Window").expect("the menubar");
+    let title = fx.h.app.visual_bounds(title).expect("laid out").center();
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, true);
+    fx.until("held", |fx| fx.client(i).keys == [(36, true)]);
+    let configures = fx.client(i).configures;
+    // Let go in the menu, where another is pressed.
+    fx.h.click(title.x, title.y);
+    fx.until("away", |fx| !fx.client(i).keyboard_focus);
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, false);
+    fx.key_event(Key::Char('k'), Modifiers::NONE, 37, true);
+    fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
+    fx.until("back", |fx| fx.client(i).keyboard_focus);
+    fx.key_event(Key::Char('k'), Modifiers::NONE, 37, false);
+    assert!(fx.client(i).keys_at_enter.is_empty());
+    assert_eq!(fx.client(i).keys, [(36, true)]);
+    // Held through it, and let go after.
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, true);
+    fx.h.click(title.x, title.y);
+    fx.until("away again", |fx| !fx.client(i).keyboard_focus);
+    fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
+    fx.until("back again", |fx| fx.client(i).keyboard_focus);
+    assert_eq!(fx.client(i).keys_at_enter, [36]);
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, false);
+    fx.until("let go", |fx| {
+        fx.client(i).keys.last() == Some(&(36, false))
+    });
+    // The launcher, and the modifier of its key (evdev 56 is Alt).
+    fx.key_event(Key::Unnamed, ALT, 56, true);
+    fx.key_event(Key::Named(NamedKey::Space), ALT, 57, true);
+    fx.until("the launcher has it", |fx| !fx.client(i).keyboard_focus);
+    fx.key_event(Key::Named(NamedKey::Space), ALT, 57, false);
+    fx.key_event(Key::Unnamed, Modifiers::NONE, 56, false);
+    fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
+    fx.until("back from it", |fx| fx.client(i).keyboard_focus);
+    assert!(fx.client(i).keys_at_enter.is_empty());
+    assert_eq!(fx.client(i).mods_depressed, 0);
+    // All the while its window was the one in use, and drawn once.
+    assert_eq!(fx.client(i).configures, configures);
+}
+
+/// The last app closes on a key press (Ctrl+D in a terminal): the key and the
+/// button let go after that are not down for the next one.
+#[test]
+fn n255_nothing_is_held_for_the_next_app_after_the_last_one_left() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+    fx.key_event(Key::Unnamed, ALT, 56, true);
+    fx.key_event(Key::Char('d'), ALT, 32, true);
+    fx.until("pressed", |fx| fx.client(i).keys.len() == 2);
+    drop(fx.clients.remove(i));
+    fx.until("closed", |fx| fx.window("one").is_none());
+    fx.key_event(Key::Char('d'), ALT, 32, false);
+    fx.key_event(Key::Unnamed, Modifiers::NONE, 56, false);
+    let i = fx.open("two");
+    fx.until("keyboard again", |fx| fx.client(i).keyboard_focus);
+    assert!(fx.client(i).keys_at_enter.is_empty());
+    assert_eq!(fx.client(i).mods_depressed, 0);
 }
 
 #[test]
@@ -2254,6 +2329,57 @@ fn n77_a_locked_pointer_has_lives_host_hold_it_and_carries_raw_motion() {
     fx.until("released", |fx| {
         !fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Free
     });
+}
+
+/// The launcher over an app that has locked the pointer (a game) frees it for
+/// as long as it is open, also when the mouse goes on moving while it opens and
+/// with a button held; the app has it again when the launcher closes.
+#[test]
+fn n253_the_launcher_frees_a_held_pointer() {
+    use livspeil_ui_core::PointerGrab;
+    for firing in [false, true] {
+        let mut fx = fx();
+        let i = fx.open("one");
+        fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
+        fx.until("pointer", |fx| fx.client(i).has_pointer());
+        let qh = fx.clients[i].queue.handle();
+        assert!(fx.clients[i].client.constrain(&qh, false));
+        let content = part(&fx, "one", &["content", "wayland"]);
+        let (x, y) = (content.x + 40.0, content.y + 30.0);
+        fx.h.pointer_move(x, y);
+        let locked =
+            |fx: &Fx| fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Locked;
+        let free =
+            |fx: &Fx| !fx.client(i).constrained && fx.h.app.pointer_grab() == PointerGrab::Free;
+        fx.until("locked", locked);
+        if firing {
+            fx.h.pointer_down(x, y);
+            fx.until("firing", |fx| fx.client(i).buttons.len() == 1);
+        }
+        fx.h.app.dispatch(InputEvent::Key(KeyEvent {
+            key: Key::Named(NamedKey::Space),
+            modifiers: ALT,
+            pressed: true,
+            repeat: false,
+            scancode: Some(57),
+        }));
+        // Before the launcher was ever drawn.
+        fx.h.pointer_move(x + 1.0, y);
+        fx.until("free", free);
+        assert!(fx.m.launcher.is_open(&fx.h.app));
+        for step in 0..8_u8 {
+            fx.h.pointer_move(x + f32::from(step), y);
+            fx.step();
+            assert!(free(&fx), "firing: {firing}, step {step}");
+        }
+        if firing {
+            fx.h.pointer_up(x, y);
+            fx.until("let go", |fx| fx.client(i).buttons.len() == 2);
+            assert!(free(&fx));
+        }
+        fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
+        fx.until("locked again", locked);
+    }
 }
 
 /// XWayland on its own display, started by the fixture's Floor, and an

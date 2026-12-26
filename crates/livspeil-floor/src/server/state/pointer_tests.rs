@@ -186,7 +186,7 @@ impl Desk {
 
     fn press(&mut self) {
         let Some(index) = self.point() else {
-            self.send(ToFloor::PressedOutside);
+            self.send(ToFloor::CloseMenus);
             return;
         };
         self.send(ToFloor::KeyboardFocus {

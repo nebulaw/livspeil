@@ -502,3 +502,118 @@ fn k09_under_reduce_motion_it_only_fades() {
     );
     assert!(seen[0].1 < 1.0, "{open:?}");
 }
+
+/// Rest on the arrange button of the window "Keys" until its menu opens.
+fn hover_menu(f: &mut Fx) {
+    let window = f.find("window:Keys").expect("the window");
+    let button = window.child("buttons").child("Arrange");
+    let c = f.h.app.visual_bounds(button).expect("laid out").center();
+    f.h.pointer_move(c.x, c.y);
+    f.h.advance(Duration::from_millis(800));
+    assert!(f.shows("menuitem:Left half"));
+}
+
+/// A menu that only the pointer resting somewhere opened leaves the keyboard
+/// with the app: typing goes on in it, and the menu goes.
+#[test]
+fn k27_a_menu_opened_by_resting_does_not_take_the_typing() {
+    let mut f = fx(Hook::Records, &[]);
+    hover_menu(&mut f);
+    f.key("x");
+    assert_eq!(*f.keys.borrow(), ["Char('x')"]);
+    assert!(!f.shows("menuitem:Left half"));
+    // Escape is for the menu.
+    let window = f.find("window:Keys").unwrap();
+    let away = f.h.app.visual_bounds(window).unwrap().center();
+    f.h.pointer_move(away.x, away.y);
+    f.settle();
+    hover_menu(&mut f);
+    f.key("escape");
+    assert_eq!(f.keys.borrow().len(), 1, "{:?}", f.keys.borrow());
+    assert!(!f.shows("menuitem:Left half"));
+}
+
+/// Desktop keys act while the launcher is open, which closes; the key that
+/// closes a window closes only what is in front of it.
+#[test]
+fn k28_desktop_keys_act_from_the_launcher() {
+    let mut f = fx(Hook::Records, &[]);
+    let (keys, other) = (f.id("Keys"), f.id("Other"));
+    // "Other" closes when it is asked to.
+    f.command(Command::Focus(other));
+    f.chord("space");
+    f.type_text("fire");
+    f.chord("q");
+    assert!(!f.open());
+    assert_eq!(f.focus(), Some(f.id("Other")), "it is still there");
+    f.command(Command::Focus(keys));
+    f.chord("space");
+    f.chord("f");
+    assert!(!f.open());
+    let live = f.m.live;
+    let desktop = live.read(&f.h.app).desktop();
+    assert!(desktop.surface(keys).unwrap().is_filled());
+    // The field has keys with the same modifier (a word left); the desktop's
+    // come first.
+    f.chord("f");
+    f.chord("space");
+    f.chord("left");
+    assert!(!f.open());
+    assert_eq!(f.focus(), Some(f.id("Other")));
+    assert!(f.keys.borrow().is_empty(), "{:?}", f.keys.borrow());
+    // A key pressed before the launcher was ever drawn is not lost.
+    f.h.key(&format!("{MOD}-space"));
+    f.h.key(&format!("{MOD}-right"));
+    f.settle();
+    assert!(!f.open());
+    assert_eq!(f.focus(), Some(keys));
+}
+
+/// A toast is answered without taking the keyboard from the app.
+#[test]
+fn k29_after_a_toast_is_closed_the_app_has_the_keyboard() {
+    let mut f = fx(Hook::Fails, &[]);
+    f.chord("space");
+    f.type_text("foot");
+    f.key_briefly("enter");
+    assert!(f.says("App not started"));
+    let close = (0..20).find_map(|i| f.find(&format!("toast-close:{i}")));
+    let c = f.h.app.visual_bounds(close.expect("a toast")).unwrap();
+    f.h.click(c.center().x, c.center().y);
+    // At once, and when the toast is gone.
+    f.h.key("x");
+    f.settle();
+    assert_eq!(*f.keys.borrow(), ["Char('x')"]);
+    f.key("y");
+    assert_eq!(f.keys.borrow().len(), 2);
+    f.chord("f");
+    let desktop = f.m.live.read(&f.h.app).desktop();
+    assert!(desktop.surface(f.id("Keys")).unwrap().is_filled());
+}
+
+/// A menu closed by a press beside it gives the keyboard back, and a press on
+/// what takes no keys leaves it where it is.
+#[test]
+fn k30_after_a_press_beside_a_menu_the_app_has_the_keyboard() {
+    let mut f = fx(Hook::Fails, &[]);
+    let title = f.find("menubar:Window").expect("the menubar");
+    let c = f.h.app.visual_bounds(title).expect("laid out").center();
+    f.h.click(c.x, c.y);
+    f.settle();
+    assert!(f.shows("menu-level-0"));
+    f.h.click(900.0, 700.0);
+    f.h.key("x");
+    f.settle();
+    assert!(!f.shows("menu-level-0"));
+    f.key("y");
+    assert_eq!(*f.keys.borrow(), ["Char('x')", "Char('y')"]);
+    // The words of a toast are no button.
+    f.chord("space");
+    f.type_text("foot");
+    f.key_briefly("enter");
+    let toast = f.h.app.visual_bounds(f.find("toast").expect("a toast"));
+    let toast = toast.unwrap();
+    f.h.click(toast.x + 40.0, toast.center().y);
+    f.h.key("z");
+    assert_eq!(f.keys.borrow().len(), 3, "{:?}", f.keys.borrow());
+}

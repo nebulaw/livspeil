@@ -380,6 +380,7 @@ pub struct Nested {
     /// The Floor's latest answer to the Debug mode ([`Nested::floor_report`]).
     floor_answer: Rc<RefCell<FloorAnswer>>,
     pointer: Rc<PointerState>,
+    keys: Rc<KeysDown>,
     xdisplay: XDisplay,
     output: (i32, i32),
     scale: f32,
@@ -487,7 +488,8 @@ impl Nested {
                 options.xwayland,
             ))),
             floor_answer: Rc::default(),
-            pointer: Rc::new(PointerState::new(floor)),
+            pointer: Rc::new(PointerState::new(floor.clone())),
+            keys: Rc::new(KeysDown::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
             output: options.output,
             scale: options.scale as f32,
@@ -771,6 +773,10 @@ impl Nested {
                         l.disconnect(id);
                     });
                 }
+                if self.routes.values().all(|route| route.id.is_none()) {
+                    self.keys.release_all();
+                    self.pointer.release_all();
+                }
             }
             FromFloor::Stopped(why) => {
                 tracing::error!(reason = %why, "Wayland server stopped");
@@ -910,6 +916,7 @@ impl Nested {
                 route.inbox.clone(),
                 self.server.sender(),
                 self.pointer.clone(),
+                self.keys.clone(),
                 self.store.clone(),
             );
             let launched = self.live.update(app, |l, cx| {
@@ -967,6 +974,57 @@ impl MouseMove {
         if let Some(by) = self.0.take() {
             floor.send(ToFloor::RelativeMotion(by));
         }
+    }
+}
+
+/// The keys the Floor was told are down, by evdev code, shared by the adapters
+/// (there is one keyboard): it hears of each that it is up again, whichever
+/// window that finds with the keyboard.
+#[derive(Debug)]
+struct KeysDown {
+    floor: FloorSender,
+    down: RefCell<Vec<u32>>,
+}
+
+impl KeysDown {
+    fn new(floor: FloorSender) -> Self {
+        KeysDown {
+            floor,
+            down: RefCell::default(),
+        }
+    }
+
+    fn pressed(&self, code: u32, held: Modifiers) {
+        let mut down = self.down.borrow_mut();
+        if !down.contains(&code) {
+            down.push(code);
+        }
+        self.tell(code, true, held);
+    }
+
+    /// `code` was let go; one that no app was told of is Live's own business.
+    fn released(&self, code: u32, held: Modifiers) {
+        let mut down = self.down.borrow_mut();
+        if let Some(at) = down.iter().position(|&other| other == code) {
+            down.swap_remove(at);
+            self.tell(code, false, held);
+        }
+    }
+
+    /// No client is left to tell of a key let go, and the next one to come
+    /// must not find it down.
+    fn release_all(&self) {
+        for code in self.down.take() {
+            self.tell(code, false, Modifiers::NONE);
+        }
+    }
+
+    fn tell(&self, code: u32, pressed: bool, held: Modifiers) {
+        self.floor.send(ToFloor::Key {
+            code,
+            pressed,
+            mods: mods(held),
+        });
     }
 }
 
@@ -1050,6 +1108,16 @@ impl PointerState {
         }
     }
 
+    /// As [`KeysDown::release_all`], for the buttons.
+    fn release_all(&self) {
+        for button in self.down.take() {
+            self.floor.send(ToFloor::PointerButton {
+                button,
+                pressed: false,
+            });
+        }
+    }
+
     /// `window` closed: the pointer is in it no more, wherever it is.
     fn closed(&self, window: WindowId) {
         if self.inside.get() == Some(window) {
@@ -1072,7 +1140,7 @@ impl PointerState {
     /// button, which closes the other windows' menus there.
     fn pressed(&self) {
         if self.inside.get().is_none() {
-            self.floor.send(ToFloor::PressedOutside);
+            self.floor.send(ToFloor::CloseMenus);
         }
     }
 
@@ -1137,6 +1205,7 @@ struct Wayland {
     inbox: Inbox,
     floor: FloorSender,
     pointer: Rc<PointerState>,
+    keys: Rc<KeysDown>,
     store: Rc<RefCell<Store>>,
     /// The requests of the last outbox.
     sent: Vec<Sent>,
@@ -1153,12 +1222,14 @@ impl Wayland {
         inbox: Inbox,
         floor: FloorSender,
         pointer: Rc<PointerState>,
+        keys: Rc<KeysDown>,
         store: Rc<RefCell<Store>>,
     ) -> Self {
         Wayland {
             inbox,
             floor,
             pointer,
+            keys,
             store,
             sent: Vec::new(),
             configured: HashMap::new(),
@@ -1370,13 +1441,19 @@ impl Client for Wayland {
         };
         // The client repeats held keys itself.
         if !key.repeat {
-            self.floor.send(ToFloor::Key {
-                code,
-                pressed: key.pressed,
-                mods: mods(key.modifiers),
-            });
+            self.keys.pressed(code, key.modifiers);
         }
         true
+    }
+
+    fn key_released(&mut self, key: &KeyEvent) {
+        if let Some(code) = key.scancode {
+            self.keys.released(code, key.modifiers);
+        }
+    }
+
+    fn close_menus(&mut self) {
+        self.floor.send(ToFloor::CloseMenus);
     }
 
     fn pointer_moved(&mut self, before: bool) {
@@ -1446,9 +1523,10 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
         resizing: c.resizing,
         fullscreen: c.fullscreen,
     });
+    // An app without the keyboard cannot hold the pointer either.
     floor.send(ToFloor::KeyboardFocus {
         window,
-        focused: c.focused,
+        focused: c.keyboard,
     });
 }
 
@@ -1705,10 +1783,7 @@ mod tests {
         while receiver.try_recv().is_ok() {}
         pointer.pressed();
         let outside = receiver.try_recv();
-        assert!(
-            matches!(outside, Ok(ToFloor::PressedOutside)),
-            "{outside:?}"
-        );
+        assert!(matches!(outside, Ok(ToFloor::CloseMenus)), "{outside:?}");
     }
 
     #[test]

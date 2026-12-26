@@ -31,11 +31,11 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-shell-messages`, `crates/livspeil-live/src/live/shell` | Q |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
-| `crates/livspeil-live/tests/launcher.rs`   | K01 to K09 (the launcher) |
+| `crates/livspeil-live/tests/launcher.rs`   | K01 to K09, K27 to K30 (the launcher, and who has the keyboard) |
 | `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
-| `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232 (nested Live; N36, N37 and N39 on this machine's GPU) |
+| `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232, N252 to N255 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
 | `crates/livspeil-ui-host-winit/src/input.rs`, `platform.rs`, `crates/livspeil-ui-core/src/grab.rs` (unit tests) | The pointer grab of N3: raw motion only while held, the end on focus loss, the grab modes |
 | `crates/livspeil-gpu-interop/tests/target.rs` | T01 to T04 (render targets, on this machine's GPU) |
@@ -304,6 +304,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J92 | With a client's menu open, press a title of the menubar, its empty part, and a dot | The client hears of each press once, and closes its menu |
 | J93 | The clock looks again within the same minute, then in the next | Nothing is drawn; the new minute is |
 | J94 | Pass over a title; press the corner of the screen; press a title at the top edge, drag to Fill, let go | Nothing lights up; the app's menu opens; the window fills when the button is let go, not before |
+| J95 | With a menu of the menubar open (once pressed and dragged to an item): the keys to fill, open a window, show a workspace, open the launcher, open the Debug mode; mod+0 in the launcher (A116) | Each acts; the menu is gone and chooses nothing; the desktop has the keyboard, and has it again after the launcher; mod+0 is no key of the desktop's outside the Debug mode |
+| J96 | In the Debug mode, a control's list open: the key to show a workspace; then with Lock input on | The workspace is shown and the desktop has the keyboard; locked, nothing happens |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -338,6 +340,10 @@ and htop (`Terminal=true`).
 | K24 | `XDG_DATA_HOME`, `XDG_DATA_DIRS`, `XDG_STATE_HOME`: unset, set, relative | Defaults `~/.local/share`, `/usr/local/share:/usr/share`, `~/.local/state`; relative paths ignored; folders listed once |
 | K25 | Matching: an exact name, a name's start, a word's start, a generic name or keyword, letters in order; recency | In that order; ties by recency, then name; a recent app never jumps over a better match; case ignored |
 | K26 | Recents file: none, written, read back, odd characters, more than 32, broken files, a folder that cannot be made | Empty; most recent first without repeats; kept; at most 32; a broken file is no recents and is replaced; writing fails quietly |
+| K27 | Rest on a window's arrange button until its menu opens; type; again, and Escape (A116) | The app gets the letter and the menu goes; Escape only closes the menu |
+| K28 | With the launcher open: the key that closes a window; fill; focus left (a key the query field has too); a key before the launcher was drawn | Only the launcher closes; the window fills; the focus moves; the key is not lost |
+| K29 | Close a toast by its button; type at once, and after it is gone; fill | The app gets both letters; the window fills |
+| K30 | Press beside an open menu, and on the words of a toast; type after each | The app gets the letters |
 
 ## N. Nested: real Wayland clients (Linux)
 
@@ -570,6 +576,10 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N249 | A tile whose width is no whole number, at scale 1.5, back to floating (A112, `nested/motion.rs`) | Its picture covers it all the way, and its app is asked for one size other than the one it has |
 | N250 | A tile shrinks beside a new window that has the keyboard; press into it while it is on its way, and draw no frame (A107, A99, `nested/motion.rs`) | Its app has the keyboard before it hears the press |
 | N251 | A client answered its size; it is told it lost the keyboard and draws nothing; then a new size, and another (A107, `state/configure_tests.rs`) | The first new size goes at once; the next waits for the answer to that one, also when the keyboard changes again meanwhile |
+| N252 | A key held in an app while a menu of Live's opens, let go there or after it; another pressed there; the modifier of the key that opens the launcher, let go in it (A116) | The app loses the keyboard and has it again after each; a key let go meanwhile is not down then, one still held is; its window stays the one in use and is configured no more |
+| N253 | The launcher over an app that has locked the pointer, the mouse moving on before the launcher is drawn and while it is open, also with a button held; Escape | The pointer is free and the app is told, for as long as the launcher is open; the app has it locked again at once |
+| N254 | An app's menu open: a key of the app's, then the launcher's | The menu stays; it closes |
+| N255 | The last app leaves with Alt and D held, which are let go before the next app opens (A116) | No key is down for the next app |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

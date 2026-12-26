@@ -436,6 +436,29 @@ and Super (Linux compositors such as Hyprland) for itself.
 | `desk.launcher` (open or close the launcher, slice S1) | mod + Space |
 | `desk.launch` (a blank test window) | mod + Enter |
 
+These keys act wherever the keyboard is. Live's root view (`root.rs`), above
+the desktop and the layer menus and the launcher open in, takes them on their
+way down, before a menu or a text field with a key of its own sees them. What
+is open closes, as for a press beside it (`Env::dismiss_popups`, and the apps'
+own menus: `Client::close_menus`), the desktop has the keyboard again, and the
+key acts. With the launcher open, its own key and `desk.close` close only the
+launcher. While the Debug mode locks the keys or the input, only its own are
+taken, wherever the keyboard is.
+
+The Debug mode's tools (mod+0, mod+equal, mod+minus) are its keys only while
+it is shown.
+
+Every other key goes where the keyboard is, and in the desktop to the focused
+window's client. A client has the keyboard exactly while keys reach the
+desktop (`App::keys_reach`, followed with `App::observe_focus`): when a menu
+of Live's, the launcher or a Debug control takes it, the client is told that
+it lost it (`Configure::keyboard`) and lets go of a pointer it holds; its
+window stays the one in use. A key let go is told to the clients' side
+whoever has the keyboard then (`Client::key_released`), so it is not down
+when the client has the keyboard again, and all are let go when the last
+client leaves. Keys start at the desktop (`Element::focus_home`) when the
+focus is on nothing, or on something around the desktop.
+
 Holding a key repeats only focus moves, moves (`desk.move.*`), resizes
 and `desk.workspace.next` / `prev`; every other action happens once per
 press, so holding mod+F or mod+Q does not flip or close again and again.
@@ -464,7 +487,9 @@ another's frame and every window looks alike.
     entry is a command with its key shown the platform's way (symbols on
     macOS). The pointer must rest: the delay starts again whenever it moves
     more than 3 px, and a press (or a drag begun) on the button holds the
-    menu off until the pointer leaves.
+    menu off until the pointer leaves. Nobody asked for the menu, so it does
+    not take the keyboard until it is pressed: typing goes on in the app and
+    closes it, and Escape only closes it.
   - **Close** asks the client to close. A client that does not answer in
     time is offered to be closed by force.
 - Dragging the title bar moves the window; edges and corners resize it.
@@ -668,7 +693,10 @@ One piece of work each, on `main` when the checks pass.
   mod+Space again or a press outside close it (the press reaches nothing
   under it), and the keyboard goes back to where it was; the desktop's
   focus never moves. Keys and typing work from the first frame it is
-  shown, while it fades in. Desktop keys do not act while it is open.
+  shown, while it fades in. Desktop keys act while it is open, and close it
+  (section 8). The focused app does not have the keyboard while it is open,
+  so one that holds the pointer (a game) lets it go, and has it again when
+  the launcher closes.
   Apps (`apps.rs`): desktop entries (XDG Desktop Entry 1.5) under
   `$XDG_DATA_HOME/applications` (default `~/.local/share`) then each of
   `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`), subfolders
@@ -701,10 +729,8 @@ One piece of work each, on `main` when the checks pass.
   is a notice. The app's window opens on the shown workspace, as every new
   window does. Rows show the name and the generic name (or the program).
   Not yet: icons, localised names, desktop actions, `DBusActivatable`
-  apps without `Exec`, watching the folders for new apps (they are read
-  when Live starts), and telling the focused app it lost the keyboard
-  while the launcher is open (it sees mod pressed and not released until
-  its next key or pointer input, which carries Live's modifiers).
+  apps without `Exec`, and watching the folders for new apps (they are
+  read when Live starts).
 
 - **N3: input between apps, pointer lock, fullscreen.** Built
   (2026-12-05), step 2.1 of the desktop plan.

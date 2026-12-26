@@ -54,7 +54,7 @@ impl ServerState {
             } => self.pointer_motion(window, (x, y), relative),
             ToFloor::PointerPosition { x, y } => self.pointer_position(x, y),
             ToFloor::PointerLeave => self.pointer_leave(),
-            ToFloor::PressedOutside => self.press_closes_menus(None),
+            ToFloor::CloseMenus => self.press_closes_menus(None),
             ToFloor::RelativeMotion(by) => self.relative_motion(by),
             ToFloor::PointerButton { button, pressed } => self.pointer_button(button, pressed),
             ToFloor::PointerAxis { x, y, steps } => self.pointer_axis(x, y, steps),

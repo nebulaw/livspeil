@@ -142,8 +142,6 @@ struct State {
     rows: Option<usize>,
     /// A line under the list (none when empty).
     note: SharedString,
-    /// An action that closes the picker too (the key that opened it).
-    close_on: Option<&'static str>,
     /// How many rows the results block has room for, tweened towards what
     /// the matches want; it counts only while it moves.
     room: Animated<f32>,
@@ -215,9 +213,8 @@ fn note_height(font: f32) -> f32 {
 ///   the picker opens, in the order the items are shown. [`searching`] is
 ///   the source of a fixed list.
 /// - [`Picker::float`] makes it a search panel near the top (a
-///   launcher); [`Picker::set_rows`], [`Picker::set_note`] and
-///   [`Picker::close_on`] change how many rows show, add a line under
-///   them, and let the key that opened it close it.
+///   launcher); [`Picker::set_rows`] and [`Picker::set_note`] change how
+///   many rows show and add a line under them.
 ///
 /// The query field is named `<name>-query`, rows `<name>:<label>` and the
 /// note `<name>-note`.
@@ -275,7 +272,6 @@ impl Picker {
             nothing: "Nothing matches".into(),
             rows: None,
             note: SharedString::default(),
-            close_on: None,
             pressed: None,
             doubled: false,
             room: Animated::new(1.0),
@@ -382,15 +378,6 @@ impl Picker {
         }
         self.parts.state.update(app, |s, cx| {
             s.note = note;
-            cx.notify();
-        });
-    }
-
-    /// The action `action` closes the picker too while it has the
-    /// keyboard: bind it to the key that opens it, and that key toggles.
-    pub fn close_on(self, app: &mut App, action: &'static str) {
-        self.parts.state.update(app, |s, cx| {
-            s.close_on = Some(action);
             cx.notify();
         });
     }
@@ -652,10 +639,7 @@ impl Render for Body {
         let picker = self.picker;
         let theme = cx.theme().clone();
         let look = *look(&theme);
-        let (note, close_on) = {
-            let s = picker.parts.state.read(cx);
-            (s.note.clone(), s.close_on)
-        };
+        let note = picker.parts.state.read(cx).note.clone();
         let rows = picker.parts.most_rows(cx);
         let height = picker.parts.rows_height(cx);
         let pad = picker.parts.padding(cx);
@@ -735,9 +719,6 @@ impl Render for Body {
                     })
                     .hit_test(false),
             );
-        }
-        if let Some(action) = close_on {
-            body = body.on_action(action, move |cx| picker.close(cx));
         }
         body
     }

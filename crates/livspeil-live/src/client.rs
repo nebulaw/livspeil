@@ -38,8 +38,11 @@ pub struct Configure {
     /// The size of its content: its rect without the frame's title bar
     /// (all of its rect when it is fullscreen).
     pub size: Size,
-    /// It has the keyboard focus.
+    /// It is the window in use: the desktop's focused one.
     pub focused: bool,
+    /// Keys go to it: it is focused, and Live's own interface (a menu, the
+    /// launcher) does not have the keyboard.
+    pub keyboard: bool,
     /// It fills the workspace.
     pub filled: bool,
     /// It is a tile of a tiling layout.
@@ -91,11 +94,19 @@ pub trait Client {
     /// The desktop's answers to the requests it just sent, in order.
     fn answered(&mut self, _answers: &[Result<Reply, Refused>]) {}
 
-    /// A key for its focused window `surface`, which Live's own keys did
-    /// not take. Returns whether it took it.
+    /// A key pressed for its focused window `surface`, which Live did not take
+    /// for itself. Returns whether it took it.
     fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool {
         false
     }
+
+    /// `key` was let go, whoever has the keyboard now: a client that heard it
+    /// pressed hears this.
+    fn key_released(&mut self, _key: &KeyEvent) {}
+
+    /// Live took a key for itself: its menus close, as for a press outside
+    /// all of its windows.
+    fn close_menus(&mut self) {}
 
     /// The pointer moved on the desktop: called once before the content
     /// under it sees the move (`before`), and once after.

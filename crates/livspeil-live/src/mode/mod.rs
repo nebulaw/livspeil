@@ -31,7 +31,7 @@ use std::rc::Rc;
 
 use livspeil_inspect::{Inspect, Inspection, Subject};
 use livspeil_ui_core::{
-    App, DragPhase, Element, Model, Modifiers, Phase, PointerFilter, PointerKind, Render,
+    App, DragPhase, Element, KeyEvent, Model, Modifiers, Phase, PointerFilter, PointerKind, Render,
     Transition, View, ViewContext, div,
 };
 use livspeil_ui_layout::{Point, Rect, Size, Vec2};
@@ -417,11 +417,27 @@ impl Render for ModeView {
 }
 
 impl ModeView {
-    /// What reaches the desktop and the panels, for the Input tab; seen on
-    /// the way down, never taken.
+    /// A key pressed or let go, whoever gets it, for the Input tab.
+    pub(crate) fn record_key(&self, ev: &KeyEvent) {
+        if self.panels {
+            self.debug.record_key(ev);
+        }
+    }
+
+    /// Whether the Debug mode is shown.
+    pub(crate) fn is_debug(&self) -> bool {
+        self.mode == Mode::Debug
+    }
+
+    /// Whether Lock input holds: keys and the pointer reach nothing but the
+    /// mode's own.
+    pub(crate) fn input_locked(&self, app: &App) -> bool {
+        self.is_debug() && self.debug.options(app).lock_input
+    }
+
+    /// What the pointer does to the desktop and the panels, for the Input
+    /// tab; seen on the way down, never taken.
     fn recorded(&self, mut root: Element) -> Element {
-        let keys = self.debug.clone();
-        root = root.on_key(Phase::Capture, move |ev, _| keys.record_key(ev));
         for filter in [
             PointerFilter::Down,
             PointerFilter::Up,
@@ -572,15 +588,12 @@ fn gestures(
     })
 }
 
-/// While Lock input holds, keys reach nothing but the Debug mode's own.
+/// While Lock input holds, keys reach nothing here: the Debug mode's own were
+/// taken above (`root.rs`).
 fn locked_keys(root: Element, debug: &debug::Panels) -> Element {
     let debug = debug.clone();
-    root.on_key(Phase::Capture, move |ev, cx| {
-        if !debug.options(cx).lock_input {
-            return;
-        }
-        let own = keys::live_action(cx, ev).is_some_and(keys::is_debug_action);
-        if !own {
+    root.on_key(Phase::Capture, move |_, cx| {
+        if debug.options(cx).lock_input {
             cx.stop_propagation();
         }
     })

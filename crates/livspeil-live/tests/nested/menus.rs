@@ -1304,6 +1304,33 @@ fn n115_a_press_on_lives_own_interface_closes_the_clients_menus() {
     });
 }
 
+/// N254: a desktop key closes the app's menus, as a press on the desktop does.
+#[test]
+fn n254_a_desktop_key_closes_the_clients_menus() {
+    let mut fx = fx();
+    let i = fx.open("menus");
+    fx.until("drawn", |fx| fx.client(i).frames_drawn > 0);
+    let content = part(&fx, "menus", &["content", "wayland"]).center();
+    fx.h.pointer_move(content.x, content.y);
+    fx.step();
+    let qh = fx.clients[i].queue.handle();
+    fx.clients[i]
+        .client
+        .create_popup(&qh, (80, 40), (30, 20))
+        .expect("xdg popup");
+    fx.until("the menu", |fx| fx.client(i).popup_configured);
+    fx.key(Key::Char('b'), Modifiers::NONE, 48);
+    fx.until("typed", |fx| fx.client(i).keys.len() == 2);
+    assert!(!fx.client(i).popup_done, "the menu's own key");
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::NONE
+    };
+    fx.key(Key::Named(NamedKey::Space), alt, 57);
+    assert!(fx.m.launcher.is_open(&fx.h.app));
+    fx.until("closed", |fx| fx.client(i).popup_done);
+}
+
 /// N222 (A15): a menu opened at its window's corner is drawn whole, past the
 /// window's edges and over the window beside it, and a press on the part
 /// outside is the menu's: not the other window's, which would also take the

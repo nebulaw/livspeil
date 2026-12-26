@@ -246,6 +246,8 @@ pub struct TestClient {
     /// The surface the keyboard is on (a menu's, under its grab).
     pub keyboard_surface: Option<wayland_client::backend::ObjectId>,
     pub keys: Vec<(u32, bool)>,
+    /// The keys it was told are down when the keyboard last came to it.
+    pub keys_at_enter: Vec<u32>,
     pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
     /// The pointer: whether it is over the window, where, buttons (code,
@@ -564,6 +566,7 @@ impl TestClient {
             keyboard_surface: None,
             keyboard_focus: false,
             keys: Vec::new(),
+            keys_at_enter: Vec::new(),
             key_mods: Vec::new(),
             mods_depressed: 0,
             pointer_focus: false,

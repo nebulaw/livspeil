@@ -91,7 +91,7 @@ pub(crate) struct DesktopView {
     started: bool,
     /// Windows opened with the launch key, for their titles.
     launched: Rc<Cell<u32>>,
-    /// Whether the last key was a held key's repeat.
+    /// Whether the last key was a held key's repeat (the root says).
     repeat: Rc<Cell<bool>>,
     /// The tile a dragged tile would trade places with.
     target: Rc<Cell<Option<SurfaceId>>>,
@@ -132,7 +132,13 @@ impl DesktopView {
         self.drawing
     }
 
-    pub(crate) fn new(live: Model<Live>, env: Env, inset: f32, drawing: Model<Drawing>) -> Self {
+    pub(crate) fn new(
+        live: Model<Live>,
+        env: Env,
+        inset: f32,
+        drawing: Model<Drawing>,
+        repeat: Rc<Cell<bool>>,
+    ) -> Self {
         DesktopView {
             live,
             env,
@@ -149,7 +155,7 @@ impl DesktopView {
             focus: None,
             started: false,
             launched: Rc::new(Cell::new(1)),
-            repeat: Rc::default(),
+            repeat,
             target: Rc::default(),
             toasts: None,
             told: HashMap::new(),
@@ -694,39 +700,33 @@ impl DesktopView {
         stage
     }
 
-    /// The desktop's root: black, focusable, and where Live's keys, the
+    /// The desktop's root: black, focusable, and where the apps' keys, the
     /// pointer's moves and grabs, and the desktop actions are handled.
     fn desktop_root(&self, cx: &mut ViewContext<'_, Self>) -> Element {
         let live = self.live;
         let launched = self.launched.clone();
-        let repeat = self.repeat.clone();
         let launcher = self.launcher;
         let mut root = div()
             .name("desktop")
             .w_full()
             .h_full()
             .bg(Color::BLACK)
-            // Desktop keys reach here from whatever is focused inside, and
-            // with nothing focused (a press on what takes no focus): it is
-            // the window's home for keys.
+            // Keys reach here from whatever is focused inside, and with
+            // nothing focused (a press on what takes no focus): it is the
+            // window's home for keys.
             .focusable()
             .focus_home()
-            .on_key(Phase::Capture, move |ev, _| {
-                if ev.pressed {
-                    repeat.set(ev.repeat);
-                }
-            })
-            // A key Live's own bindings do not take goes to the focused
-            // window's client, if it reads keys (a Wayland client).
+            // The root took the desktop's own keys ([`crate::root`]); the
+            // others go to the focused window's client, if it reads keys (a
+            // Wayland client).
             .on_key(Phase::Bubble, move |ev, cx| {
-                let locked = live.read(cx).keys_locked();
-                if keys::is_live_key(cx, ev, locked) {
+                if !ev.pressed {
                     return;
                 }
-                // A locked desktop key does not run its action even when
-                // no client takes it.
-                let held = locked && keys::live_action(cx, ev).is_some();
-                if live.update(cx, |l, _| l.key(ev)) || held {
+                // One the Debug mode has locked is the client's, and does
+                // nothing even when no client takes it.
+                let locked = keys::live_action(cx, ev).is_some();
+                if live.update(cx, |l, _| l.key(ev)) || locked {
                     cx.stop_propagation();
                 }
             })

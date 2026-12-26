@@ -5,6 +5,7 @@
 //! the installed apps ([`crate::apps`]) floating near the top of the
 //! desktop, above the windows.
 //!
+//! The root view ([`crate::root`]) closes it for any key of the desktop's.
 //! Typing filters at once ([`rank`]); with nothing typed, the apps opened
 //! last come first ([`Recents`]). Up and Down move the selection, Enter
 //! launches it, Escape, mod+Space or a press outside close it, and the
@@ -27,7 +28,6 @@ use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{Env, Picker, PickerItem};
 
 use crate::app_icon::AppIcons;
-use crate::keys;
 use crate::live::{Live, Notice, Topic};
 use livspeil_apps::AppEntry;
 
@@ -417,7 +417,6 @@ impl Launcher {
         let picker = Picker::new(app, env, "launcher", "Apps", source, on_pick);
         picker.set_hints(app, "Search apps", "No app matches");
         picker.float(app);
-        picker.close_on(app, keys::LAUNCHER);
         let state = app.new_model(State { catalog });
         Launcher { picker, state }
     }

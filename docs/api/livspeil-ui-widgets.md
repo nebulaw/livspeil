@@ -840,8 +840,6 @@ impl Picker {
     pub fn set_rows(self, app: &mut App, rows: usize);
     /// A line of secondary text under the list (`""`: none).
     pub fn set_note(self, app: &mut App, note: impl Into<SharedString>);
-    /// The action `action` closes the picker too while it has the keyboard: bind it to the key that opens it, and that key toggles.
-    pub fn close_on(self, app: &mut App, action: &'static str);
     /// Open with an empty query and the keyboard in it.
     pub fn open(self, app: &mut App);
     /// Close without choosing.

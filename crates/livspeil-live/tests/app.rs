@@ -3627,3 +3627,71 @@ fn j94_the_menubar_is_used_at_the_edge_and_by_dragging() {
     assert!(!lit(&f));
     assert_eq!(f.seen(bar).y, 0.0);
 }
+
+/// Desktop keys act from a menu as from anywhere: it closes, and the keyboard
+/// is the desktop's again.
+#[test]
+fn j95_desktop_keys_act_from_an_open_menu() {
+    let mut f = fx();
+    f.key("n");
+    f.key("1");
+    let title = on_bar(&f, "menubar:Window");
+    let menu = |f: &Fx| f.h.app.find("menu-level-0").is_some();
+    let from_menu = |f: &mut Fx, keys: &str| {
+        press(f, title);
+        assert!(menu(f), "before {keys}");
+        f.key(keys);
+        assert!(!menu(f), "after {keys}");
+    };
+    from_menu(&mut f, "f");
+    assert_eq!(f.rect("Window 1"), full());
+    from_menu(&mut f, "enter");
+    assert_eq!(f.desktop().stack().count(), 2);
+    from_menu(&mut f, "2");
+    assert_eq!(f.desktop().shown_workspace(), 1);
+    assert_eq!(f.h.app.focused(), Some(f.el("desktop")));
+    f.key("1");
+    from_menu(&mut f, "space");
+    assert!(f.m.launcher.is_open(&f.h.app));
+    // A key of the Debug mode's, which is not shown, is nobody's.
+    f.key("0");
+    assert!(f.m.launcher.is_open(&f.h.app));
+    f.h.key("escape");
+    f.settle();
+    assert_eq!(f.h.app.focused(), Some(f.el("desktop")), "not the menu's");
+    // Pressed and dragged to an item, which the key gets ahead of.
+    f.h.pointer_down(title.x, title.y);
+    f.settle();
+    let item = f.seen(f.el("menuitem:Close window")).center();
+    f.h.pointer_move(item.x, item.y);
+    f.key("2");
+    f.h.pointer_up(item.x, item.y);
+    f.settle();
+    assert_eq!(f.desktop().shown_workspace(), 1);
+    f.key("1");
+    assert_eq!(f.desktop().stack().count(), 2, "nothing was chosen");
+    from_menu(&mut f, "shift-d");
+    assert!(f.h.app.find("debug-side").is_some());
+}
+
+/// The Debug mode's controls are no place where desktop keys stop, and Lock
+/// input holds everywhere.
+#[test]
+fn j96_desktop_keys_act_from_the_debug_controls() {
+    let mut f = fx();
+    f.key("n");
+    f.key("1");
+    f.key("shift-d");
+    f.h.advance(Duration::from_millis(1500));
+    let select = f.el("debug-scale");
+    f.press(select);
+    assert!(f.h.app.find("scale:2x").is_some() || f.text().contains("2x"));
+    f.key("2");
+    assert_eq!(f.desktop().shown_workspace(), 1);
+    assert_eq!(f.h.app.focused(), Some(f.el("desktop")));
+    let toggle = f.el("icon-button:Lock input");
+    f.press(toggle);
+    f.press(select);
+    f.key("1");
+    assert_eq!(f.desktop().shown_workspace(), 1, "locked");
+}

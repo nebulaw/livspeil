@@ -69,6 +69,7 @@ mod no_room;
 mod pictures;
 pub mod pointer;
 pub mod releases;
+mod root;
 pub mod screen;
 pub mod seat;
 #[cfg(target_os = "linux")]
@@ -87,7 +88,9 @@ mod state_file;
 pub mod stop;
 mod view;
 
+use std::cell::Cell;
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use livspeil_desk::{RULES_FILE, Rules};
 use livspeil_shell::{Clock, Shell};
@@ -179,20 +182,30 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     let lights = if inset > 0.0 { LIGHTS } else { 0.0 };
     let shell = Shell::mount(app, env, end, Clock::system(), lights);
     let drawing = app.new_model(drawing::Drawing::default());
-    let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset, drawing));
+    let repeat = Rc::new(Cell::new(false));
+    let desktop = view::DesktopView::new(live, env.clone(), inset, drawing, repeat.clone());
+    let desktop = app.new_view(desktop);
     // The modes draw the desktop, whole or shrunk beside their panels; the
     // widget root above adds the overlay layer menus open in.
     let modes = mode::Modes::default();
     let staged = mode::ModeView::new(app, env, live, desktop, modes.clone(), mode.modifier());
     let staged = app.new_view(staged);
-    let root = env.root(app, staged);
-    app.set_root(root);
+    let widgets = env.root(app, staged);
     // On the seat no outer desktop draws a pointer: Live does, above all.
-    let pointer = matches!(mode, HostMode::Session).then(|| {
-        let top = app.new_view(pointer::SeatPointer::new(root, live));
-        app.set_root(top);
-        top.id()
+    let pointer = matches!(mode, HostMode::Session)
+        .then(|| app.new_view(pointer::SeatPointer::new(widgets, live)));
+    let keys = root::Keys {
+        env: env.clone(),
+        live,
+        modes: staged,
+        launcher,
+        repeat,
+    };
+    let root = app.new_view(match pointer {
+        Some(seat) => root::LiveRoot::new(seat, keys),
+        None => root::LiveRoot::new(widgets, keys),
     });
+    app.set_root(root);
     // System notices, in the widget overlay.
     let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     desktop.update(app, |d, cx| {
@@ -200,6 +213,13 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         d.set_launcher(launcher);
         d.set_shell(cx, shell);
         cx.notify();
+    });
+    // An app has the keyboard while keys reach the desktop.
+    app.observe_focus(live.id(), move |app| {
+        let to_desktop = app
+            .find("desktop")
+            .is_none_or(|desktop| app.keys_reach(desktop));
+        live.update(app, |l, _| l.interface_has_keyboard(!to_desktop));
     });
     // Once laid out, the desktop takes the keyboard so its keys work.
     app.animate(desktop.id(), "focus", |app, _| {
@@ -217,7 +237,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         launcher,
         shell,
         toasts,
-        pointer,
+        pointer: pointer.map(|view| view.id()),
     }
 }
 

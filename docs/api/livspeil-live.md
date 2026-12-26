@@ -114,8 +114,10 @@ pub struct Configure {
     pub position: Point,
     /// The size of its content: its rect without the frame's title bar (all of its rect when it is fullscreen).
     pub size: Size,
-    /// It has the keyboard focus.
+    /// It is the window in use: the desktop's focused one.
     pub focused: bool,
+    /// Keys go to it: it is focused, and Live's own interface (a menu, the launcher) does not have the keyboard.
+    pub keyboard: bool,
     /// It fills the workspace.
     pub filled: bool,
     /// It is a tile of a tiling layout.
@@ -149,8 +151,12 @@ pub trait Client {
     fn poll(&mut self, _out: &mut Outbox);
     /// The desktop's answers to the requests it just sent, in order.
     fn answered(&mut self, _answers: &[Result<Reply, Refused>]);
-    /// A key for its focused window `surface`, which Live's own keys did not take.
+    /// A key pressed for its focused window `surface`, which Live did not take for itself.
     fn key(&mut self, _surface: SurfaceId, _key: &KeyEvent) -> bool;
+    /// `key` was let go, whoever has the keyboard now: a client that heard it pressed hears this.
+    fn key_released(&mut self, _key: &KeyEvent);
+    /// Live took a key for itself: its menus close, as for a press outside all of its windows.
+    fn close_menus(&mut self);
     /// The pointer moved on the desktop: called once before the content under it sees the move (`before`), and once after.
     fn pointer_moved(&mut self, _before: bool);
     /// The host's logical pointer position in the Live output.
@@ -351,8 +357,14 @@ impl Live {
     pub fn overlays(&self) -> &[Overlay];
     /// What `overlay` (or a popup in its place) shows, drawn by its client; nothing when the client is gone or failed.
     pub fn overlay_content(&mut self, overlay: Overlay, theme: &Theme) -> Element;
-    /// A key Live's own keys did not take: the focused window's client may take it.
+    /// A key was pressed and Live did not take it for itself: the focused window's client may.
     pub fn key(&mut self, key: &KeyEvent) -> bool;
+    /// `key` was let go, wherever it was pressed and whoever has the keyboard now.
+    pub fn key_released(&mut self, key: &KeyEvent);
+    /// Whether keys go to Live's own interface now (a menu, the launcher) and not to the desktop: then no app has the keyboard, and none can hold the pointer.
+    pub fn interface_has_keyboard(&mut self, has: bool);
+    /// Live took a key for itself: every client's menus close.
+    pub fn close_menus(&mut self);
     /// While the host holds the pointer: the focused window's client hears its raw motion, or that the hold ended.
     pub fn grab(&mut self, event: &GrabEvent);
     /// The pointer moved on the desktop: every client hears of it before (`before`) and after the content under it saw the move.

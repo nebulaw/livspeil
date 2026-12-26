@@ -202,9 +202,13 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
     ) {
         match event {
             wl_keyboard::Event::Enter {
-                serial, surface, ..
+                serial,
+                surface,
+                keys,
             } => {
                 state.keyboard_focus = true;
+                let (keys, _) = keys.as_chunks();
+                state.keys_at_enter = keys.iter().map(|&key| u32::from_ne_bytes(key)).collect();
                 state.keyboard_surface = Some(surface.id());
                 state.serial = serial;
                 let menu = state.is_menu(&surface);

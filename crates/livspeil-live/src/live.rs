@@ -42,6 +42,8 @@ pub struct Live {
     notices: Vec<Notice>,
     /// What each window's client was last told of how it is shown.
     configured: HashMap<SurfaceId, Configure>,
+    /// Keys go to Live's own interface, and not to the desktop.
+    interface_has_keyboard: bool,
     /// What each window on a stage is asked to draw for ([`Live::ask`]).
     asked: HashMap<SurfaceId, Asked>,
     /// Windows on a stage that the desktop gave another size, whose clients
@@ -281,6 +283,7 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
         position: livspeil_desk::Point::new(content.x, content.y),
         size: Size::new(content.width, content.height),
         focused,
+        keyboard: focused,
         filled: surface.is_filled(),
         tiled: surface.is_tiled(),
         resizing: false,
@@ -346,6 +349,7 @@ impl Live {
             changes: Changes::default(),
             notices: Vec::new(),
             configured: HashMap::new(),
+            interface_has_keyboard: false,
             asked: HashMap::new(),
             untold: BTreeSet::new(),
             focus: None,
@@ -759,8 +763,8 @@ impl Live {
         }
     }
 
-    /// A key Live's own keys did not take: the focused window's client may
-    /// take it. Returns whether it did.
+    /// A key was pressed and Live did not take it for itself: the focused
+    /// window's client may. Returns whether it did.
     pub fn key(&mut self, key: &KeyEvent) -> bool {
         let Some((surface, owner)) = self
             .desktop
@@ -784,6 +788,28 @@ impl Live {
                 false
             }
         }
+    }
+
+    /// `key` was let go, wherever it was pressed and whoever has the keyboard
+    /// now.
+    pub fn key_released(&mut self, key: &KeyEvent) {
+        self.tell_clients("following a key", |c| c.key_released(key));
+    }
+
+    /// Whether keys go to Live's own interface now (a menu, the launcher) and
+    /// not to the desktop: then no app has the keyboard, and none can hold the
+    /// pointer. The focused window stays the one in use.
+    pub fn interface_has_keyboard(&mut self, has: bool) {
+        if std::mem::replace(&mut self.interface_has_keyboard, has) != has
+            && let Some(focused) = self.desktop.focus()
+        {
+            self.tell(focused);
+        }
+    }
+
+    /// Live took a key for itself: every client's menus close.
+    pub fn close_menus(&mut self) {
+        self.tell_clients("closing its menus", |c| c.close_menus());
     }
 
     /// While the host holds the pointer: the focused window's client hears
@@ -843,8 +869,8 @@ impl Live {
         self.tell_clients("following a release", |c| c.pointer_released(button));
     }
 
-    /// Tell every working client something about the pointer; one that
-    /// panics is marked failed (`while` says what it was doing).
+    /// Tell every working client something about the pointer or the keys; one
+    /// that panics is marked failed (`while` says what it was doing).
     fn tell_clients(&mut self, while_: &str, mut tell: impl FnMut(&mut dyn Client)) {
         for slot in self.clients.values_mut() {
             if slot.failed.is_some() {
@@ -917,7 +943,8 @@ impl Live {
         };
         let owner = s.owner();
         let asked = self.asked.get(&surface).copied();
-        let configure = configure_as(s, focus == Some(surface), asked);
+        let mut configure = configure_as(s, focus == Some(surface), asked);
+        configure.keyboard &= !self.interface_has_keyboard;
         if self.configured.get(&surface) == Some(&configure) {
             return;
         }

@@ -616,9 +616,9 @@ pub enum ToFloor {
     /// The pointer left every window. An active pointer constraint ends; a
     /// menu stays open (a press outside it closes it).
     PointerLeave,
-    /// The pointer pressed where no client window is (Live's own UI, the
-    /// empty desktop): every menu closes.
-    PressedOutside,
+    /// Every menu closes: the pointer pressed where no client window is
+    /// (Live's own UI, the empty desktop), or Live took a key of its own.
+    CloseMenus,
     /// The mouse moved and no window was told a place for it (the pointer
     /// is locked, or nested Live's host reports raw motion by itself):
     /// sent to the client with the pointer as relative motion alone. A move

@@ -99,7 +99,7 @@ fn follow(app: &mut livspeil_ui_core::App, layer: Layer) {
     }
 }
 
-/// The app's root on the seat: the widget root, and the pointer above it
+/// The seat's picture: the widget root, and the pointer above it
 /// (unless the cursor plane shows it).
 pub(crate) struct SeatPointer {
     content: View<WidgetRoot>,

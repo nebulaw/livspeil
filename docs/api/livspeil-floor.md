@@ -620,6 +620,8 @@ pub struct TestClient {
     /// The surface the keyboard is on (a menu's, under its grab).
     pub keyboard_surface: Option<wayland_client::backend::ObjectId>,
     pub keys: Vec<(u32, bool)>,
+    /// The keys it was told are down when the keyboard last came to it.
+    pub keys_at_enter: Vec<u32>,
     pub key_mods: Vec<u32>,
     pub mods_depressed: u32,
     /// The pointer: whether it is over the window, where, buttons (code, pressed) and the sum of vertical scrolling.
@@ -1648,8 +1650,8 @@ pub enum ToFloor {
     },
     /// The pointer left every window.
     PointerLeave,
-    /// The pointer pressed where no client window is (Live's own UI, the empty desktop): every menu closes.
-    PressedOutside,
+    /// Every menu closes: the pointer pressed where no client window is (Live's own UI, the empty desktop), or Live took a key of its own.
+    CloseMenus,
     /// The mouse moved and no window was told a place for it (the pointer is locked, or nested Live's host reports raw motion by itself): sent to the client with the pointer as relative motion alone.
     RelativeMotion(RelativeMove),
     /// A pointer button (evdev code, `0x110` is the left one).

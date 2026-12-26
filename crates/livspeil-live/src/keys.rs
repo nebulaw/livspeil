@@ -237,15 +237,10 @@ pub(crate) fn is_debug_action(action: &str) -> bool {
     action == DEBUG || action.starts_with("mode.debug.")
 }
 
-/// Whether `key` is one of Live's own (a desktop binding) and Live takes
-/// it: those are never passed on to a client. While Live's keys are
-/// locked (`locked`) only the Debug mode's own are.
-pub(crate) fn is_live_key(
-    app: &livspeil_ui_core::App,
-    key: &livspeil_ui_core::KeyEvent,
-    locked: bool,
-) -> bool {
-    key.pressed && live_action(app, key).is_some_and(|a| !locked || is_debug_action(a))
+/// Whether `action` is one of the Debug mode's tools: no key of the desktop's
+/// while the mode is not shown.
+pub(crate) fn is_debug_tool(action: &str) -> bool {
+    is_debug_action(action) && action != DEBUG
 }
 
 /// The desktop's bindings, on `modifier` (Alt in a window, Super on the
