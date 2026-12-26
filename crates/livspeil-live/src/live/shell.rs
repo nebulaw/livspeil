@@ -9,8 +9,8 @@ use std::collections::BTreeSet;
 
 use livspeil_desk::{Actor, Command, Desktop, Event, Surface, SurfaceId, WorkspaceId};
 use livspeil_shell_messages::{
-    Ask, Change, CoreEnd, Refusal, Screen, ShellEnd, State, Window, WindowAsk, WindowPlace,
-    Workspace, channel,
+    Ask, Change, CoreEnd, Entry, Refusal, Screen, ShellEnd, State, Window, WindowAsk, WindowPlace,
+    Workspace, arrange_entries, channel,
 };
 
 use super::Live;
@@ -22,22 +22,22 @@ pub(super) struct Port {
     windows: BTreeSet<SurfaceId>,
     /// So may the workspaces, and which window is on which.
     workspaces: bool,
+    /// The room it keeps at the top of the screen.
+    top: f32,
+    /// The pointer went to the top edge over a fullscreen window and is still
+    /// in that room.
+    revealed: bool,
 }
 
 impl Port {
     fn connect(desktop: &Desktop) -> (Port, ShellEnd) {
-        let (all, shown) = workspaces(desktop);
-        let (end, shell) = channel(State {
-            screen: screen(desktop),
-            windows: all_windows(desktop).map(window).collect(),
-            workspaces: all,
-            shown,
-            focus: desktop.focus(),
-        });
+        let (end, shell) = channel(state(desktop));
         let port = Port {
             end,
             windows: BTreeSet::new(),
             workspaces: false,
+            top: 0.0,
+            revealed: false,
         };
         (port, shell)
     }
@@ -68,8 +68,23 @@ impl Port {
             None => Change::Closed(id),
         }));
         changes.push(Change::Focus(desktop.focus()));
-        changes.push(Change::Screen(screen(desktop)));
+        let mut screen = screen(desktop);
+        self.revealed &= screen.fullscreen.is_some();
+        screen.revealed = self.revealed;
+        changes.push(Change::Screen(screen));
         self.end.tell(changes);
+    }
+}
+
+/// The desktop as the shell knows it, but for the pointer.
+fn state(desktop: &Desktop) -> State {
+    let (all, shown) = workspaces(desktop);
+    State {
+        screen: screen(desktop),
+        windows: all_windows(desktop).map(window).collect(),
+        workspaces: all,
+        shown,
+        focus: desktop.focus(),
     }
 }
 
@@ -109,10 +124,12 @@ fn screen(desktop: &Desktop) -> Screen {
         output: desktop.output(),
         area: desktop.area(),
         fullscreen: desktop.stack().find(|s| s.is_fullscreen()).map(Surface::id),
+        revealed: false,
     }
 }
 
-/// The command that does `ask`; `None` when it is so already.
+/// The desktop command that does `ask`; `None` when it is so already, or
+/// not the desktop's to do.
 fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
     let position = |id: WorkspaceId| {
         let position = desktop.workspaces().iter().position(|w| w.id() == id);
@@ -133,6 +150,7 @@ fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
             shown(id)?;
             Command::SetLayout(layout)
         }
+        Ask::ReserveTop(_) | Ask::CloseApp(_) | Ask::LogOut => return Ok(None),
         Ask::Window(id, ask) => {
             let now = window(desktop.surface(id).ok_or(Refusal::Gone)?).place;
             match ask {
@@ -171,13 +189,7 @@ impl Live {
     /// Do what the shell asked, each answered after what it changed is told.
     pub fn hear_shell(&mut self) {
         while let Some((id, ask)) = self.shell.as_mut().and_then(|p| p.end.next_ask()) {
-            let result = match command(&self.desktop, ask) {
-                Ok(Some(command)) => self
-                    .command_by(Actor::Shell, command)
-                    .map_err(Refusal::Desk),
-                Ok(None) => Ok(()),
-                Err(refusal) => Err(refusal),
-            };
+            let result = self.do_ask(Actor::Shell, ask);
             if let Err(refusal) = &result {
                 tracing::debug!(%refusal, ?ask, "the shell's request is refused");
             }
@@ -185,6 +197,78 @@ impl Live {
                 port.end.answer(id, result);
             }
         }
+    }
+
+    /// Do `ask` for `actor`: the shell, or the person through a menu of the
+    /// core's own that offers the same.
+    pub(crate) fn do_ask(&mut self, actor: Actor, ask: Ask) -> Result<(), Refusal> {
+        match ask {
+            Ask::ReserveTop(height) => {
+                if let Some(port) = &mut self.shell {
+                    port.top = f32::from(height);
+                }
+            }
+            Ask::CloseApp(id) => self.close_app(actor, id)?,
+            Ask::LogOut => self.request_quit(),
+            _ => {}
+        }
+        match command(&self.desktop, ask)? {
+            Some(command) => self.command_by(actor, command).map_err(Refusal::Desk),
+            None => Ok(()),
+        }
+    }
+
+    /// Ask every window of the app of `id` to close. Without an id of its
+    /// own an app has the one window.
+    fn close_app(&mut self, actor: Actor, id: SurfaceId) -> Result<(), Refusal> {
+        let app = self.desktop.surface(id).ok_or(Refusal::Gone)?.app_id();
+        let its = all_windows(&self.desktop)
+            .filter(|s| s.id() == id || (!app.is_empty() && s.app_id() == app));
+        let its: Vec<SurfaceId> = its.map(Surface::id).collect();
+        for id in its {
+            // One may close another with it.
+            if self.desktop.surface(id).is_some() {
+                let closed = self.command_by(actor, Command::Close(id));
+                closed.map_err(Refusal::Desk)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// What the arrange button of window `id` offers.
+    pub(crate) fn arrange_entries(&self, id: SurfaceId) -> Vec<Entry> {
+        let window = self.desktop.surface(id).map(window);
+        window.map_or_else(Vec::new, |w| arrange_entries(&state(&self.desktop), &w))
+    }
+
+    /// The room the shell keeps at the top of a screen `height` high: at
+    /// most a quarter of it, and none without a shell.
+    pub(crate) fn reserved_top(&self, height: f32) -> f32 {
+        let top = self.shell.as_ref().map_or(0.0, |port| port.top);
+        top.min(height.max(0.0) / 4.0)
+    }
+
+    /// Whether a window covers the whole screen.
+    pub(crate) fn is_covered(&self) -> bool {
+        screen(&self.desktop).fullscreen.is_some()
+    }
+
+    /// The pointer is at `y`, or gone, or an app holds it (a game that scrolls
+    /// at the edges). At the top edge over a fullscreen window it calls out
+    /// what the shell keeps there, until it leaves that room again. Whether
+    /// that is different now, and the desktop to be drawn again.
+    pub(crate) fn reveal(&mut self, y: Option<f32>) -> bool {
+        let Some(port) = &mut self.shell else {
+            return false;
+        };
+        let was = port.revealed;
+        let within = if was { port.top } else { 1.0 };
+        port.revealed = y.is_some_and(|y| y < within) && screen(&self.desktop).fullscreen.is_some();
+        let new = port.revealed != was;
+        if new {
+            port.tell(&self.desktop);
+        }
+        new
     }
 }
 

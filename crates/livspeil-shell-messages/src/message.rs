@@ -70,12 +70,19 @@ pub enum Ask {
     Window(SurfaceId, WindowAsk),
     /// Show a workspace.
     ShowWorkspace(WorkspaceId),
-    /// Add a workspace after the last one and show it.
+    /// Add a workspace after the shown one and show it.
     AddWorkspace,
     /// Remove a workspace, if it is still the one that is shown.
     RemoveWorkspace(WorkspaceId),
     /// Give a workspace a layout, if it is still the one that is shown.
     SetLayout(WorkspaceId, Layout),
+    /// Keep this many logical pixels free of windows at the top of the
+    /// screen, for the menubar. The core gives at most a quarter of it.
+    ReserveTop(u16),
+    /// Ask the app of this window to close all of its windows.
+    CloseApp(SurfaceId),
+    /// End the session, as its key does.
+    LogOut,
 }
 
 /// What the shell may ask about a window.

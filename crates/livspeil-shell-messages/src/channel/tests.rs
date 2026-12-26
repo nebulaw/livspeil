@@ -36,6 +36,7 @@ fn state() -> State {
             output: Rect::new(0.0, 0.0, 1200.0, 800.0),
             area: AREA,
             fullscreen: None,
+            revealed: false,
         },
         shown: all[0].id,
         windows: vec![Window {
@@ -214,6 +215,9 @@ fn every_message_survives_as_bytes() {
         Ask::AddWorkspace,
         Ask::RemoveWorkspace(workspace),
         Ask::SetLayout(workspace, livspeil_desk::Layout::Dwindle),
+        Ask::ReserveTop(28),
+        Ask::CloseApp(window.id),
+        Ask::LogOut,
     ] {
         same(&ask);
     }

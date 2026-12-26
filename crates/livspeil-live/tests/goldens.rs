@@ -16,6 +16,7 @@ use livspeil_live::launcher::Recents;
 use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
+use livspeil_shell::Clock;
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -50,6 +51,9 @@ fn fx_in(mode: HostMode, w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Liv
     let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
     setup(&mut live);
     let m = mount_for_mode(&mut app, &env, live, inset, mode);
+    // Always the same minute.
+    let clock = Clock::stopped((2026, 12, 26, 14, 5)).expect("a time");
+    m.shell.set_clock(&mut app, clock);
     let size = ViewSize::new(w, h);
     let mut h = TestHost::new(app, size);
     h.run_until_idle(1000);
@@ -271,6 +275,29 @@ fn j50_top_strip() {
     strip(640.0, 3, true).golden("strip-3");
     strip(1000.0, 32, false).golden("strip-32-dots");
     strip(480.0, 32, false).golden("strip-32-count");
+}
+
+/// The menubar with its Window menu open, over tiles on one of three
+/// workspaces.
+#[test]
+fn j91_menubar() {
+    let mut f = strip(900.0, 3, true);
+    f.h.app.set_viewport(ViewSize::new(900.0, 560.0));
+    f.size = ViewSize::new(900.0, 560.0);
+    f.h.run_until_idle(100);
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        cx.notify();
+        for title in ["Notes", "Letters"] {
+            l.launch(Launch::User, Box::new(Blank::new(title))).unwrap();
+        }
+    });
+    f.h.run_until_idle(2000);
+    let title = f.h.app.find("menubar:Window").expect("the Window menu");
+    let at = f.h.app.visual_bounds(title).expect("on the bar").center();
+    f.h.click(at.x, at.y);
+    f.h.run_until_idle(2000);
+    f.golden("menubar");
 }
 
 #[test]

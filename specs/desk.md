@@ -485,12 +485,31 @@ another's frame and every window looks alike.
   a little when pressed, as every button does (`[components.button]`).
 - A window that asks for attention has a neutral bell (`bx-bell-ring`, 14 px) before its
   title, fading in, gone as soon as it takes the focus. A hidden
-  workspace holding one has a bell in the place of its dot in the top strip.
-- **The top strip**: the workspace dots are centred on their own, never
-  shrink and keep clear of the host window's buttons (the macOS traffic
-  lights); the shown workspace's layout ("Tiled", "Floating") sits in a
-  slot of its own beside them, so it never moves them. When the dots do
-  not fit, the strip says "3 / 32" instead.
+  workspace holding one has a bell in the place of its dot in the menubar.
+- **The menubar** (F14.1, `livspeil-shell`, built 2026-12-26) is 28 px high,
+  on the messages of section 5a only.
+  - On the left the app with the keyboard, by its name (from its desktop
+    entry, by its id before its window class, else the last part of its id),
+    with a menu that lists its windows
+    and quits it: each is asked to close. Then the Window menu, one list with
+    the arrange button's (`window_entries`), with fullscreen and close; force
+    close is left to its key. With no window it says Livspeil and offers Log
+    out, which in a window closes that. A press on the bar closes the apps'
+    menus and leaves the keyboard where it is. The apps' own menus come next (A115).
+  - In the middle the workspace dots, centred on their own, never moved by the
+    layout's name beside them; a press on one shows its workspace. When they
+    take more than two fifths of the bar it says "3 / 32" instead.
+  - On the right the date and the time in 24 hours, "Sat 26 Dec 14:05". It
+    looks at the clock at each minute, and every ten seconds, for a computer
+    that slept; only a new minute draws.
+  - Over a fullscreen window it slides out, and nothing of it is drawn, so the
+    window can go to the screen directly. It comes back when the pointer
+    reaches the top edge, stays while the pointer is on it or a menu is open,
+    and goes when the pointer leaves the screen or an app takes it
+    (`App::observe_pointer`). Under Reduce Motion it
+    fades.
+  - Its room is what the shell asks for (`Ask::ReserveTop`), at most a quarter
+    of the screen; without a shell the windows have all of it.
 - **Notices**: Live tells the person, with the toast widget and an icon of
   what it is about (`Topic::icon`; grey, a warning's when an app did not
   start) at the bottom right, what they must know: no room for another
@@ -750,7 +769,7 @@ One piece of work each, on `main` when the checks pass.
       window first (showing its workspace). Leaving is always allowed;
       asking for the state a window has changes nothing.
     - A fullscreen window covers the whole output (`Desktop::output`, the
-      area and the strip above it; Live sets it to its whole window), has
+      area and the menubar above it; Live sets it to its whole window), has
       no frame, title bar, buttons, shadow or corners, and is in front of
       every other window of its workspace whatever their layers
       (`Desktop::stack_on` lists it last; it takes the pointer there).

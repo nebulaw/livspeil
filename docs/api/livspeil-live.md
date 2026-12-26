@@ -54,6 +54,8 @@ pub struct Mounted {
     pub modes: mode::Modes,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
+    /// The shell: the menubar.
+    pub shell: Shell,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
     /// On the seat, the view that draws the pointer (notified when the cursor plane takes it over).

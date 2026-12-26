@@ -1,0 +1,32 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "livspeil-shell"
+description = "Livspeil's shell: the menubar, over the messages with the core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+# Never `livspeil-live`: the shell knows the desktop by its messages (D121).
+[dependencies]
+livspeil-apps = { path = "../livspeil-apps" }
+livspeil-desk = { path = "../livspeil-desk" }
+livspeil-shell-messages = { path = "../livspeil-shell-messages" }
+livspeil-ui-core = { path = "../livspeil-ui-core" }
+livspeil-ui-layout = { path = "../livspeil-ui-layout" }
+livspeil-ui-theme = { path = "../livspeil-ui-theme" }
+livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
+# The clock: the system's time zone and its rules.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+tracing = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

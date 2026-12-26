@@ -17,8 +17,8 @@ use std::rc::Rc;
 
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
 use livspeil_ui_core::{
-    App, Element, EntityId, Model, Phase, PointerFilter, Render, Semantics, View, ViewContext, div,
-    icon, text,
+    App, Element, EntityId, Model, Phase, PointerFilter, PointerGrab, Render, Semantics, View,
+    ViewContext, WindowRequest, div,
 };
 use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::{Color, MotionClass};
@@ -31,6 +31,7 @@ use crate::keys::{self, Act};
 use crate::launcher::Launcher;
 use crate::live::{Live, Notice, Overlay, Topic, notice_for};
 use crate::stage::{Desk, SharedShow, Show, drive};
+use livspeil_shell::Shell;
 
 /// What a window's frame shows of it: when this changes, it is drawn again.
 #[derive(Clone, Debug, PartialEq)]
@@ -99,6 +100,30 @@ pub(crate) struct DesktopView {
     told: HashMap<Topic, (ToastId, String)>,
     /// The app launcher mod+Space opens.
     launcher: Option<Launcher>,
+    /// The shell, whose menubar is at the top.
+    shell: Option<Shell>,
+}
+
+/// Tell Live where the pointer is on the screen's height, if a window covers
+/// all of it: whatever the pointer is over there (a menu is over the desktop),
+/// and that it is not there when it left or an app holds it.
+fn call_out(live: Model<Live>, app: &mut App) {
+    let free = app.pointer_grab() == PointerGrab::Free;
+    let y = if free && live.read(app).is_covered() {
+        app.pointer_position()
+            .zip(app.find("desktop"))
+            .and_then(|(at, desktop)| {
+                let (at, screen) = (app.to_layout(desktop, at)?, app.bounds(desktop)?);
+                screen.contains(at).then_some(at.y - screen.y)
+            })
+    } else {
+        None
+    };
+    live.update(app, |l, cx| {
+        if l.reveal(y) {
+            cx.notify();
+        }
+    });
 }
 
 impl DesktopView {
@@ -129,7 +154,33 @@ impl DesktopView {
             toasts: None,
             told: HashMap::new(),
             launcher: None,
+            shell: None,
         }
+    }
+
+    /// Show the menubar of `shell`, and do what it asks.
+    pub(crate) fn set_shell(&mut self, cx: &mut ViewContext<'_, Self>, shell: Shell) {
+        let view = cx.view().id();
+        cx.watch(shell.asks(), move |app| app.notify(view));
+        let live = self.live;
+        cx.observe_pointer(view, move |app| call_out(live, app));
+        self.shell = Some(shell);
+    }
+
+    /// The shell's menubar over the stage. The room it is put in takes no
+    /// pointer itself: over a fullscreen window there may be no bar.
+    fn menubar(&self, width: f32) -> Element {
+        let live = self.live;
+        let at = livspeil_ui_layout::Rect::new(0.0, 0.0, width, 0.0);
+        div()
+            .key("menubar-room")
+            .absolute(at)
+            // As on the stage: a press here is on no client's window. Before
+            // the bar's own, which keep it to themselves.
+            .on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
+                live.update(cx, |l, _| l.pointer_pressed());
+            })
+            .children(self.shell.map(Shell::menubar))
     }
 
     /// Open `launcher` with mod+Space.
@@ -481,11 +532,10 @@ impl Render for DesktopView {
         let shown_id = workspaces[shown].0;
         self.settle_windows(cx);
         let stage = self.stage_element(cx, &workspaces, shown_id, viewport, &theme);
-        let dots = workspace_dots(live.read(cx).desktop(), &workspaces, shown);
         let mut root = self
             .desktop_root(cx)
-            .child(indicator(&dots, shown, self.inset, viewport.width, &theme))
-            .child(stage);
+            .child(stage)
+            .child(self.menubar(viewport.width));
         // Client-owned unframed surfaces (layer-shell and X11 menus) are
         // already sorted by Live's compositor-layer contract.
         let overlays = live.read(cx).overlays().to_vec();
@@ -524,8 +574,8 @@ fn unframed(
 }
 
 impl DesktopView {
-    /// Bring the views up to date with Live: the output and the area below
-    /// the strip, the notices, the windows of each workspace and the one
+    /// Bring the views up to date with Live: what the shell asked, the output
+    /// and the area below its room, the notices, the windows of each workspace and the one
     /// shown. Returns the workspaces and the index of the one shown.
     fn sync(
         &mut self,
@@ -533,9 +583,16 @@ impl DesktopView {
         viewport: livspeil_ui_layout::Size,
     ) -> (Workspaces, usize) {
         let live = self.live;
-        // Windows start below the strip, whether or not the host window
-        // has an inset of its own.
-        let top = strip_height(self.inset);
+        // What the shell asked since the last picture, its room among it.
+        live.update(cx, |l, _| l.hear_shell());
+        if live.read(cx).quit_requested() {
+            // In a window that is the end of the desktop; a session's host
+            // reads what Live says.
+            cx.request_window(WindowRequest::Close);
+        }
+        // Windows start below that room, and below the host window's buttons.
+        let reserved = live.read(cx).reserved_top(viewport.height);
+        let top = reserved.max(self.inset);
         let area = Rect::new(0.0, top, viewport.width, (viewport.height - top).max(1.0));
         let output = Rect::new(0.0, 0.0, viewport.width.max(1.0), viewport.height.max(1.0));
         // The workspace follows the window; this changes no view.
@@ -571,6 +628,10 @@ impl DesktopView {
         }
         // The stage has said how each window that moves is seen.
         live.update(cx, |l, _| l.settle_sizes());
+        // All of it is told by now, and in this picture.
+        if let Some(shell) = self.shell {
+            shell.hear(cx);
+        }
         (workspaces, shown)
     }
 
@@ -711,150 +772,4 @@ impl DesktopView {
         }
         root
     }
-}
-
-/// The top strip's dot of each workspace: its layout, and whether a
-/// window on it (not the one shown) asks for attention.
-fn workspace_dots(
-    desktop: &livspeil_desk::Desktop,
-    workspaces: &Workspaces,
-    shown: usize,
-) -> Vec<Dot> {
-    workspaces
-        .iter()
-        .enumerate()
-        .map(|(i, (_, layout, stack))| Dot {
-            layout: *layout,
-            attention: i != shown
-                && stack
-                    .iter()
-                    .any(|&s| desktop.surface(s).is_some_and(Surface::wants_attention)),
-        })
-        .collect()
-}
-
-/// A workspace as the top strip shows it.
-#[derive(Clone, Copy, Debug)]
-struct Dot {
-    layout: Layout,
-    /// A window there asks for attention (only for workspaces not shown).
-    attention: bool,
-}
-
-/// Side of a workspace dot, and the space between dots.
-const DOT: f32 = 6.0;
-const DOT_GAP: f32 = 6.0;
-/// Side of the bell in the place of a dot.
-const BELL: f32 = 12.0;
-/// The slot of the layout label beside the dots, and the space before it.
-const LABEL: f32 = 64.0;
-const LABEL_GAP: f32 = 10.0;
-/// The width of "3 / 32" when the dots do not fit.
-const COUNT: f32 = 48.0;
-/// Room kept at the left of the strip for the host window's buttons (the
-/// macOS traffic lights) when there is an inset, and at either end.
-const LIGHTS: f32 = 80.0;
-const END: f32 = 8.0;
-/// The strip's height when the host window has no inset of its own.
-const STRIP: f32 = 20.0;
-
-/// The height of the strip at the top: the host window's inset, or enough
-/// for the dots and the layout label.
-fn strip_height(inset: f32) -> f32 {
-    inset.max(STRIP)
-}
-
-/// The workspaces, as dots centred at the top (the shown one bright, a
-/// hidden one with a window asking for attention as a bell), or as
-/// "3 / 32" when the dots do not fit between the host window's buttons
-/// and the edge. The layout of the shown one sits in a slot of its own to
-/// the right, so its words never move the dots.
-fn indicator(
-    workspaces: &[Dot],
-    shown: usize,
-    inset: f32,
-    width: f32,
-    theme: &livspeil_ui_theme::Theme,
-) -> Element {
-    use livspeil_ui_layout::Rect as R;
-    let colors = theme.colors();
-    let height = strip_height(inset);
-    let n = workspaces.len() as f32;
-    let dots_w = n * DOT + (n - 1.0).max(0.0) * DOT_GAP;
-    let start = if inset > 0.0 { LIGHTS } else { END };
-    let half = width / 2.0;
-    let fits = |centre: f32| {
-        half - centre / 2.0 >= start && half + centre / 2.0 + LABEL_GAP + LABEL <= width - END
-    };
-    let centre_w = if fits(dots_w) { dots_w } else { COUNT };
-    let centre = R::new(half - centre_w / 2.0, 0.0, centre_w, height);
-    let mut strip = div()
-        .key("workspaces")
-        .name("workspaces")
-        .absolute(R::new(0.0, 0.0, width, height))
-        .hit_test(false);
-    let middle = div()
-        .key("centre")
-        .absolute(centre)
-        .flex_row()
-        .items_center()
-        .justify_center()
-        .gap(DOT_GAP);
-    strip = strip.child(if centre_w == dots_w {
-        middle
-            .name("dots")
-            .children(workspaces.iter().enumerate().map(|(i, w)| {
-                let dot = div()
-                    .key(format!("dot-{i}"))
-                    .name(format!("dot:{}", i + 1))
-                    .size(DOT, DOT)
-                    .rounded(DOT / 2.0)
-                    .style(|s| s.flex_shrink = 0.0);
-                if i == shown {
-                    dot.bg(colors.text_primary)
-                } else if w.attention {
-                    // Over the dot's own slot, so no dot moves.
-                    let over = (DOT - BELL) / 2.0;
-                    dot.name(format!("dot:{}:attention", i + 1)).child(
-                        icon(frame::ATTENTION_ICON)
-                            .key("bell")
-                            .absolute(R::new(over, over, BELL, BELL))
-                            .text_color(colors.text_primary),
-                    )
-                } else {
-                    dot.bg(colors.text_tertiary)
-                }
-            }))
-    } else {
-        middle.name("count").child(
-            text(format!("{} / {}", shown + 1, workspaces.len()))
-                .key("count")
-                .font_size(11.0)
-                .font_feature(livspeil_ui_core::FontFeature::TNUM)
-                .text_color(colors.text_secondary),
-        )
-    });
-    let layout = match workspaces.get(shown).map(|w| w.layout) {
-        Some(Layout::Dwindle) => "Tiled",
-        _ => "Floating",
-    };
-    strip.child(
-        div()
-            .key("layout-slot")
-            .absolute(R::new(
-                centre.x + centre.width + LABEL_GAP,
-                0.0,
-                LABEL,
-                height,
-            ))
-            .flex_row()
-            .items_center()
-            .child(
-                text(layout)
-                    .key("layout")
-                    .name("layout")
-                    .font_size(11.0)
-                    .text_color(colors.text_tertiary),
-            ),
-    )
 }

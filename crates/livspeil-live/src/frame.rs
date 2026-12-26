@@ -8,19 +8,16 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
-use livspeil_desk::{Arrangement, Command, Point, Rect, Refused, Size, Surface, SurfaceId};
+use livspeil_desk::{Actor, Command, Point, Rect, Refused, Size, Surface, SurfaceId};
 use livspeil_ui_core::{
     App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Phase,
     PointerFilter, Role, Semantics, View, div, icon, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
-use livspeil_ui_widgets::{
-    Env, Menu, MenuAnchor, MenuItem, Tooltip, open_menu, press_look, shortcut_for_as,
-};
+use livspeil_ui_widgets::{Env, Menu, MenuAnchor, Tooltip, open_menu, press_look};
 
 use crate::fade::fade;
-use crate::keys;
 use crate::live::Live;
 use crate::stage::{SharedShow, drive};
 use crate::view::{DesktopView, window_view};
@@ -337,7 +334,7 @@ pub(crate) fn window(
         .child(body)
         .child(outline(radius, edge));
     if !interactive {
-        return frame.child(buttons(id, false, filled, shared, theme));
+        return frame.child(buttons(id, false, shared, theme));
     }
     frame = focus_on_press(frame, id, live).child(drop_overlay(radius, layers.drop, theme));
     if !filled {
@@ -346,7 +343,7 @@ pub(crate) fn window(
         }
     }
     // Last, so the buttons are above the resize handles where they meet.
-    frame.child(buttons(id, true, filled, shared, theme))
+    frame.child(buttons(id, true, shared, theme))
 }
 
 /// A fullscreen window: its content over all of `rect` (the output), on
@@ -458,13 +455,7 @@ fn drop_overlay(radius: f32, layer: Layer, theme: &Theme) -> Element {
 /// Arrange and close, at the right of the title bar. They are drawn over
 /// the frame after the resize handles, so where a corner meets a button
 /// the button takes the pointer.
-fn buttons(
-    id: SurfaceId,
-    interactive: bool,
-    filled: bool,
-    shared: &Shared,
-    theme: &Theme,
-) -> Element {
+fn buttons(id: SurfaceId, interactive: bool, shared: &Shared, theme: &Theme) -> Element {
     use livspeil_ui_layout::style::{Dimension, LengthPercentage, LengthPercentageAuto, Position};
     let colors = theme.colors();
     let live = shared.live;
@@ -481,12 +472,12 @@ fn buttons(
         arrange
             .on_pointer_move(move |ev, cx| {
                 let button = cx.element_id();
-                wait_for_menu(&moved, cx, id, filled, button, ev.position);
+                wait_for_menu(&moved, cx, id, button, ev.position);
             })
             .on_pointer_down(move |_, cx| {
                 let button = cx.element_id();
                 pressed.hover.set(Hover::Pressed);
-                watch_arrange(&pressed, cx, id, filled, button);
+                watch_arrange(&pressed, cx, id, button);
             })
     } else {
         arrange
@@ -846,7 +837,6 @@ fn wait_for_menu(
     shared: &Shared,
     cx: &mut EventCx<'_>,
     id: SurfaceId,
-    filled: bool,
     button: ElementId,
     at: livspeil_ui_layout::Point,
 ) {
@@ -861,19 +851,13 @@ fn wait_for_menu(
             });
         }
     }
-    watch_arrange(shared, cx, id, filled, button);
+    watch_arrange(shared, cx, id, button);
 }
 
 /// Count the arrange button's hover delay each frame while the pointer is
 /// on it, open the menu when it is over, and forget everything when the
 /// pointer leaves.
-fn watch_arrange(
-    shared: &Shared,
-    cx: &mut EventCx<'_>,
-    id: SurfaceId,
-    filled: bool,
-    button: ElementId,
-) {
+fn watch_arrange(shared: &Shared, cx: &mut EventCx<'_>, id: SurfaceId, button: ElementId) {
     let owner = shared.view.id();
     if cx.is_animating(owner, "arrange-hover") {
         return;
@@ -895,7 +879,7 @@ fn watch_arrange(
                     open_menu(
                         &shared.env,
                         app,
-                        arrange_menu(app, shared.live, id, filled),
+                        arrange_menu(app, shared.live, id),
                         MenuAnchor::BelowTrailing(anchor),
                     );
                 }
@@ -908,87 +892,16 @@ fn watch_arrange(
 }
 
 /// The arrange menu for the window `id`.
-fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId, filled: bool) -> Menu {
-    let desktop = live.read(app).desktop();
-    let tiled = desktop.surface(id).is_some_and(Surface::is_tiled);
-    let tiling = desktop
-        .workspaces()
-        .get(desktop.shown_workspace())
-        .is_some_and(|w| w.layout() == livspeil_desk::Layout::Dwindle);
-    let (count, shown) = (desktop.workspaces().len(), desktop.shown_workspace());
-    let keymap = app.keymap().clone();
-    let labels = app.key_labels();
-    let item = |label: &str, action: &str, command: Command| {
-        let mut item = MenuItem::new(label.to_owned()).on_select(move |app| {
-            let _ = self::command(live, app, command);
+fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId) -> Menu {
+    let entries = live.read(app).arrange_entries(id);
+    livspeil_shell::menu(app, entries, move |app, ask| {
+        // As a click on the window: the person's own, and a refusal that
+        // needs words is told by Live.
+        let _ = live.update(app, |l, cx| {
+            cx.notify();
+            l.do_ask(Actor::User, ask)
         });
-        if let Some(keys) = shortcut_for_as(&keymap, action, labels) {
-            item = item.shortcut(keys);
-        }
-        item
-    };
-    let arrange = |to: Arrangement| Command::Arrange { surface: id, to };
-    let mut menu = Menu::new()
-        .item(item(
-            if filled { "Restore" } else { "Fill" },
-            keys::FILL,
-            Command::ToggleFill(id),
-        ))
-        .separator()
-        .item(item(
-            "Left half",
-            "desk.arrange.left",
-            arrange(Arrangement::LeftHalf),
-        ))
-        .item(item(
-            "Right half",
-            "desk.arrange.right",
-            arrange(Arrangement::RightHalf),
-        ))
-        .separator()
-        .item(item(
-            "Top left",
-            "desk.arrange.top_left",
-            arrange(Arrangement::TopLeft),
-        ))
-        .item(item(
-            "Top right",
-            "desk.arrange.top_right",
-            arrange(Arrangement::TopRight),
-        ))
-        .item(item(
-            "Bottom left",
-            "desk.arrange.bottom_left",
-            arrange(Arrangement::BottomLeft),
-        ))
-        .item(item(
-            "Bottom right",
-            "desk.arrange.bottom_right",
-            arrange(Arrangement::BottomRight),
-        ))
-        .separator()
-        .item(item(
-            "Centre",
-            "desk.arrange.centre",
-            arrange(Arrangement::Centre),
-        ));
-    if tiled || tiling {
-        menu = menu.separator().item(item(
-            if tiled { "Float" } else { "Tile" },
-            keys::FLOAT,
-            Command::ToggleFloat(id),
-        ));
-    }
-    if count > 1 {
-        let mut to = Menu::new();
-        for index in (0..count).filter(|&i| i != shown) {
-            let action = format!("desk.to_workspace.{}", index + 1);
-            let command = Command::ToWorkspace { surface: id, index };
-            to = to.item(item(&format!("Workspace {}", index + 1), &action, command));
-        }
-        menu = menu.separator().submenu("Move to workspace", to);
-    }
-    menu
+    })
 }
 
 /// A title bar button: `glyph` on a square that lights up under the

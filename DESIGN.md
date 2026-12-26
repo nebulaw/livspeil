@@ -41,7 +41,7 @@ components.
   it does, take one from the Boxicons set that says what it is about.**
   Colour alone never carries the meaning. Controls whose shape is a dot (a
   radio button, a port of the node canvas) are not status and stay.
-  The workspace dots of the top strip say where you are, not a status, and
+  The workspace dots of the menubar say where you are, not a status, and
   stay too (owner, 2026-12-24).
   Why: a dot says that there is something and not what; the owner wants
   real icons or none.

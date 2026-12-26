@@ -14,7 +14,7 @@ its own.
 
 ## 1. Why
 
-Today `DesktopView` draws the workspace strip, the workspaces, the
+Today `DesktopView` draws the menubar (which took the strip's place), the workspaces, the
 windows and the client overlays in one view; the Debug mode (A27) wraps
 it in a transform of its own; client popups are drawn inside their
 window's picture, which clips them at the window's edge (A15). Each new
@@ -160,8 +160,7 @@ then fit that Stage into what is left.
   System (the overlay layer for Livspeil's own menus).
 - `DesktopView` draws the slots and the Stage with its layers (built as one
   view, `stage_element`; a view of the Stage's own was not needed); the
-  workspace strip becomes content of the top slot or of the Above layer (to
-  decide).
+  menubar lies over the Stage and keeps its room free (`Ask::ReserveTop`).
 - `ModeView` (A27) becomes "a mode claims slots"; the panel size problem
   (the owner, December 11: Debug takes too much) is solved by the canvas
   (section 3a; A27's fixed `stage()` is gone).
@@ -171,8 +170,8 @@ then fit that Stage into what is left.
 ## 7. Open questions for the owner
 
 1. Answered (December 11): a workspace is a whole layer stack and the
-   Stage switches between them. Still open: where the workspace strip
-   (the dots) is drawn, in the top slot or pinned in the Above layer.
+   Stage switches between them. The dots are part of the menubar (December
+   26, F14.1), which is the shell's and lies over the Stage.
 2. Answered (December 12): Debug's panels are docked around a canvas
    and sized by the person (section 3a).
 3. Do docked bars arrive in v0, or only modes?

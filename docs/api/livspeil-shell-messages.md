@@ -63,12 +63,18 @@ pub enum Ask {
     Window(SurfaceId, WindowAsk),
     /// Show a workspace.
     ShowWorkspace(WorkspaceId),
-    /// Add a workspace after the last one and show it.
+    /// Add a workspace after the shown one and show it.
     AddWorkspace,
     /// Remove a workspace, if it is still the one that is shown.
     RemoveWorkspace(WorkspaceId),
     /// Give a workspace a layout, if it is still the one that is shown.
     SetLayout(WorkspaceId, Layout),
+    /// Keep this many logical pixels free of windows at the top of the screen, for the menubar.
+    ReserveTop(u16),
+    /// Ask the app of this window to close all of its windows.
+    CloseApp(SurfaceId),
+    /// End the session, as its key does.
+    LogOut,
 }
 
 /// Names one [`Ask`] in its answer.
@@ -175,6 +181,8 @@ pub struct Screen {
     pub area: Rect,
     /// The window that covers all of it now, if one does.
     pub fullscreen: Option<SurfaceId>,
+    /// The pointer went to the top edge over that window and is still in the room kept there: what lives there may come out.
+    pub revealed: bool,
 }
 
 /// The desktop as the shell knows it.
@@ -236,4 +244,32 @@ pub struct Workspace {
     /// How it places its windows.
     pub layout: Layout,
 }
+
+/// Something a menu offers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    /// What it is called.
+    pub label: String,
+    /// The desktop's key action that does the same, for its shortcut.
+    pub key: Option<String>,
+    /// What it asks.
+    pub ask: Ask,
+}
+
+/// A row of a menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Entry {
+    /// An action.
+    Do(Action),
+    /// A line between groups.
+    Separator,
+    /// More actions under a name.
+    More(&'static str, Vec<Action>),
+}
+
+/// Where `window` can go: the arrange button's menu.
+pub fn arrange_entries(state: &State, window: &Window) -> Vec<Entry>;
+
+/// The Window menu: where it can go, but for a fullscreen window, which first has to leave the whole screen; then fullscreen and close.
+pub fn window_entries(state: &State, window: &Window) -> Vec<Entry>;
 ```

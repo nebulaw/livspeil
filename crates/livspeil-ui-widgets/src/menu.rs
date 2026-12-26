@@ -1331,6 +1331,8 @@ pub struct MenuBar {
     open: Option<usize>,
     highlighted: Option<usize>,
     name: Option<SharedString>,
+    /// Inside another bar, this high ([`MenuBar::plain`]).
+    plain: Option<f32>,
     restore: Option<ElementId>,
 }
 
@@ -1354,6 +1356,7 @@ impl MenuBar {
             open: None,
             highlighted: None,
             name: None,
+            plain: None,
             restore: None,
         }
     }
@@ -1370,6 +1373,25 @@ impl MenuBar {
     pub fn name(mut self, n: impl Into<SharedString>) -> Self {
         self.name = Some(n.into());
         self
+    }
+
+    /// Part of a bar that is `height` high: no surface of its own, and as
+    /// wide as its titles.
+    #[must_use]
+    pub fn plain(mut self, height: f32) -> Self {
+        self.plain = Some(height);
+        self
+    }
+
+    /// Have these menus from now on. An open popup keeps showing the menu it
+    /// was opened with until it is reopened.
+    pub fn set_menus(&mut self, menus: Vec<(SharedString, Menu)>) {
+        self.menus = (menus.into_iter())
+            .map(|(title, menu)| (title, Rc::new(menu)))
+            .collect();
+        let there = |i: &usize| *i < self.menus.len();
+        self.open = self.open.filter(there);
+        self.highlighted = self.highlighted.filter(there);
     }
 
     /// Replace menu `index` (for example to update check marks after a
@@ -1503,23 +1525,25 @@ impl Render for MenuBar {
         let c = theme.colors();
         let focused = self.env.is_focused(cx, self.element_name());
         let sem = self.semantics();
-        let mut bar = div()
+        let height = self.plain.unwrap_or(m.height);
+        let bar = div()
             .name(self.element_name().to_owned())
-            .w_full()
-            .h(m.height)
-            .px(4.0)
+            .h(height)
             .flex_row()
             .items_center()
-            .gap(2.0)
-            .material(Material::Frost)
-            .tab_index(-1)
-            .key_context("MenuBar");
+            .gap(2.0);
+        let bar = match self.plain {
+            Some(_) => bar,
+            None => bar.w_full().px(4.0).material(Material::Frost),
+        };
+        // Its menus act on what has the focus, which a press leaves there.
+        let mut bar = bar.tab_index(-1).keeps_focus().key_context("MenuBar");
         for (i, (title, _)) in self.menus.iter().enumerate() {
             let on = self.open == Some(i) || (focused && self.highlighted == Some(i));
             let el = div()
                 .key(format!("title-{i}"))
                 .name(format!("menubar:{title}"))
-                .h(m.height - 6.0)
+                .h(height - 6.0)
                 .px(m.pad_x - 2.0)
                 .items_center()
                 .rounded(theme.tokens.radii.xs)

@@ -18,6 +18,7 @@ livspeil-inspect = { path = "../livspeil-inspect" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
+livspeil-shell = { path = "../livspeil-shell" }
 livspeil-shell-messages = { path = "../livspeil-shell-messages" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }

@@ -44,6 +44,9 @@ impl AppEntry {
     pub fn is_of(&self, app_id: &str) -> bool;
 }
 
+/// The entry of the app whose windows say `app_id`: the one with that id, and only then one with it as its window class, which a shortcut to a page shares with its browser.
+pub fn app_of<'a>(entries: &'a [AppEntry], app_id: &str) -> Option<&'a AppEntry>;
+
 /// Why a desktop entry is not offered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Skip {

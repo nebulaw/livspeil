@@ -33,6 +33,9 @@ pub struct Screen {
     pub area: Rect,
     /// The window that covers all of it now, if one does.
     pub fullscreen: Option<SurfaceId>,
+    /// The pointer went to the top edge over that window and is still in the
+    /// room kept there: what lives there may come out.
+    pub revealed: bool,
 }
 
 /// A workspace.

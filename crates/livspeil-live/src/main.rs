@@ -167,6 +167,9 @@ fn main() -> ExitCode {
     mounted
         .launcher
         .watch_installed(&app, livspeil_apps::Installed::from_env());
+    mounted
+        .shell
+        .watch_installed(&mut app, livspeil_apps::Installed::from_env());
     if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
         mounted.launcher.set_recents(&app, Recents::load(path));
     }

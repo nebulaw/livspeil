@@ -36,7 +36,7 @@ use wayland_client::{Connection, EventQueue};
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
 /// Windows start below the strip at the top.
-const TOP: f32 = 20.0;
+const TOP: f32 = 28.0;
 
 struct App1 {
     client: TestClient,

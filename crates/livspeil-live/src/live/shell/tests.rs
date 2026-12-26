@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 use livspeil_desk::{Arrangement, Direction, Launch, Layout, Point, Rect, Refused, Request, Size};
-use livspeil_shell_messages::Heard;
+use livspeil_shell_messages::{Heard, window_entries};
 use livspeil_ui_core::{Element, div};
 use livspeil_ui_theme::Theme;
 
@@ -169,6 +169,94 @@ fn the_screen_is_told_also_without_a_window() {
     live.set_area(area);
     assert!(shell.poll().changed);
     assert_eq!(shell.state().unwrap().screen.area, area);
+}
+
+#[test]
+fn an_app_is_asked_to_close_all_its_windows_and_no_others() {
+    let (mut live, mut shell, windows) = fixture();
+    let other = live.launch(Launch::User, Box::new(crate::Blank::new("Other")));
+    other.unwrap();
+    let second = shell.state().unwrap().workspaces[1].id;
+    let away = Ask::Window(windows[0], WindowAsk::SendTo(second));
+    assert_eq!(asked(&mut live, &mut shell, away), Ok(()));
+    let quit = Ask::CloseApp(windows[2]);
+    assert_eq!(asked(&mut live, &mut shell, quit), Ok(()));
+    let titles = shell.state().unwrap().windows.iter().map(|w| &w.title);
+    assert_eq!(titles.collect::<Vec<_>>(), ["Other"], "on any workspace");
+    assert_eq!(asked(&mut live, &mut shell, quit), Err(Refusal::Gone));
+}
+
+/// The shell cannot take the screen from the windows.
+#[test]
+fn the_room_at_the_top_is_bounded() {
+    let (mut live, mut shell, _) = fixture();
+    assert_eq!(live.reserved_top(800.0), 0.0);
+    for (asks, gets) in [(28, 28.0), (u16::MAX, 200.0), (0, 0.0)] {
+        let room = Ask::ReserveTop(asks);
+        assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
+        assert_eq!(live.reserved_top(800.0), gets);
+    }
+    assert_eq!(live.reserved_top(-1.0), 0.0);
+}
+
+/// The top edge calls the bar out over a fullscreen window only, and until
+/// the pointer leaves its room; each is told once.
+#[test]
+fn the_top_edge_calls_the_bar_out() {
+    let (mut live, mut shell, windows) = fixture();
+    let room = Ask::ReserveTop(28);
+    assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
+    assert!(!live.reveal(Some(0.0)), "nothing covers it");
+    let fullscreen = |on| Ask::Window(windows[2], WindowAsk::Fullscreen(on));
+    assert_eq!(asked(&mut live, &mut shell, fullscreen(true)), Ok(()));
+    let mut at = |live: &mut Live, y| {
+        let new = live.reveal(y);
+        assert_eq!(shell.poll().changed, new, "{y:?}");
+        shell.state().unwrap().screen.revealed
+    };
+    for (y, out) in [(1.0, false), (0.0, true), (27.0, true), (28.0, false)] {
+        assert_eq!(at(&mut live, Some(y)), out, "{y}");
+    }
+    assert!(at(&mut live, Some(0.0)));
+    assert!(!at(&mut live, None), "it is gone, or held");
+    assert!(at(&mut live, Some(0.0)));
+    // It is not still out the next time.
+    for on in [false, true] {
+        assert_eq!(asked(&mut live, &mut shell, fullscreen(on)), Ok(()));
+        assert!(!shell.state().unwrap().screen.revealed);
+    }
+}
+
+/// A key that a menu names is one the desktop has, for a window in any state.
+#[test]
+fn the_keys_in_the_menus_are_the_desktops() {
+    let (mut live, mut shell, windows) = fixture();
+    let keymap = crate::keys::keymap("super", false, true);
+    let states = [
+        WindowAsk::Focus,
+        WindowAsk::Fill(true),
+        WindowAsk::Fullscreen(true),
+    ];
+    let mut seen = 0;
+    for ask in states {
+        let ask = Ask::Window(windows[2], ask);
+        assert_eq!(asked(&mut live, &mut shell, ask), Ok(()));
+        let state = shell.state().unwrap();
+        for entry in window_entries(state, state.focused().unwrap()) {
+            let actions = match entry {
+                Entry::Do(action) => vec![action],
+                Entry::More(_, actions) => actions,
+                Entry::Separator => Vec::new(),
+            };
+            for action in actions {
+                let key = action.key.expect(&action.label);
+                let bound = keymap.bindings().iter().any(|b| *b.action == *key);
+                assert!(bound, "{}: {key}", action.label);
+                seen += 1;
+            }
+        }
+    }
+    assert!(seen > 20, "{seen}");
 }
 
 /// Whatever the person, the apps and the shell do, in any order, and however

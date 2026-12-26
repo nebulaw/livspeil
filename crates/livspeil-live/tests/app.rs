@@ -5,7 +5,9 @@
 //! motion and clients that fail (plan section J). Case ids are those of
 //! `docs/test-plan.md`.
 
-use std::time::Duration;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use livspeil_desk::{
     Command, Desktop, Launch, Layout, Rect, Request, Size, SurfaceId, WindowState,
@@ -13,7 +15,9 @@ use livspeil_desk::{
 use livspeil_live::{
     Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, RULES_TAG, mount, rules_changed,
 };
+use livspeil_shell::Clock;
 use livspeil_ui_core::{App, Element, ElementId, InputEvent, KeyEvent, Keystroke, TestHost, div};
+use livspeil_ui_core::{PointerGrab, WindowRequest};
 use livspeil_ui_layout::{Point, Size as ViewSize, Vec2};
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
@@ -22,8 +26,8 @@ use livspeil_ui_widgets::Env;
 
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
-/// Windows start below the strip at the top (no host inset in tests).
-const TOP: f32 = 20.0;
+/// Windows start below the menubar at the top (no host inset in tests).
+const TOP: f32 = 28.0;
 
 /// The whole desktop area: what a filled window covers.
 fn full() -> Rect {
@@ -742,8 +746,9 @@ fn j24_workspaces_stay_mounted_and_a_switch_only_moves_them() {
     let window = f.el("window:Window 2");
     let r = f.rect("Window 2");
     // Away: the windows stay, hidden, without pointer or semantics. Only
-    // the desktop and the window losing the focus are drawn.
-    assert_eq!(f.renders("n"), 2);
+    // the desktop, the window losing the focus, and the menubar with its
+    // menus are drawn.
+    assert_eq!(f.renders("n"), 4);
     let group = f.el("workspace:1");
     assert_eq!(f.el("window:Window 2"), window, "still mounted");
     assert_eq!(f.h.app.opacity_of(group), Some(0.0));
@@ -754,7 +759,7 @@ fn j24_workspaces_stay_mounted_and_a_switch_only_moves_them() {
         "a hidden window takes no pointer"
     );
     // Back: the same, and nothing else is drawn while it slides.
-    assert_eq!(f.renders("1"), 2);
+    assert_eq!(f.renders("1"), 4);
     assert_eq!(f.h.app.opacity_of(group), Some(1.0));
     assert!(!f.h.app.semantic_node(group).unwrap().is_hidden());
     assert_eq!(f.seen(window), as_view(r));
@@ -1571,6 +1576,8 @@ fn j45_the_workspace_dots_stay_put_and_give_way_to_a_count() {
     f.key("n");
     let dots = f.seen(f.el("dots"));
     assert!(dots.x >= 80.0, "clear of the traffic lights: {dots:?}");
+    let name = f.seen(f.el("menubar:Livspeil"));
+    assert!(name.x >= 80.0, "so is the app: {name:?}");
     for _ in 3..32 {
         f.key("n");
     }
@@ -3314,4 +3321,272 @@ fn j85_a_window_pressed_at_the_side_of_the_screen_stays() {
     assert!((seen.x - before.x).abs() < 1.1, "{seen:?}, was {before:?}");
     f.h.pointer_up(x, y);
     f.settle();
+}
+
+/// The middle of the menubar's element `name`.
+fn on_bar(f: &Fx, name: &str) -> Point {
+    f.seen(f.el(name)).center()
+}
+
+fn press(f: &mut Fx, at: Point) {
+    f.h.click(at.x, at.y);
+    f.settle();
+}
+
+/// Choose `item` of the menu `title` of the menubar.
+fn choose(f: &mut Fx, title: &str, item: &str) {
+    let at = on_bar(f, &format!("menubar:{title}"));
+    press(f, at);
+    let at = f.seen(f.el(&format!("menuitem:{item}"))).center();
+    press(f, at);
+}
+
+#[test]
+fn j86_the_menubar_names_the_app_and_does_what_its_menus_say() {
+    let mut f = fx();
+    f.key("enter");
+    assert!(f.h.app.find("menubar:Blank").is_some(), "{}", f.text());
+    let has_it = f.h.app.focused();
+    choose(&mut f, "Window", "Fill");
+    assert_eq!(f.rect("Window 2"), full());
+    choose(&mut f, "Window", "Restore");
+    assert_ne!(f.rect("Window 2"), full());
+    choose(&mut f, "Window", "Left half");
+    assert!(f.rect("Window 2").width < W / 2.0);
+    choose(&mut f, "Window", "Close window");
+    assert_eq!(f.desktop().stack().count(), 1, "{}", f.text());
+    // The menu goes with the keyboard, and back.
+    f.key("enter");
+    let last = f.desktop().focus();
+    let at = on_bar(&f, "menubar:Window");
+    press(&mut f, at);
+    assert_ne!(f.h.app.focused(), has_it, "the menu has the keyboard");
+    f.h.key("escape");
+    f.settle();
+    assert_eq!(f.desktop().focus(), last);
+    assert_eq!(f.h.app.focused(), has_it, "not the bar");
+    f.key("f");
+    assert!(f.desktop().surface(last.unwrap()).unwrap().is_filled());
+}
+
+#[test]
+fn j87_the_apps_menu_quits_it_and_none_is_the_sessions() {
+    let mut f = fx();
+    f.key("enter");
+    f.key("enter");
+    choose(&mut f, "Blank", "Window 1");
+    let title = |f: &Fx| {
+        let id = f.desktop().focus();
+        id.and_then(|id| f.desktop().surface(id).map(|s| s.title().to_owned()))
+    };
+    assert_eq!(title(&f).as_deref(), Some("Window 1"));
+    choose(&mut f, "Blank", "Quit Blank");
+    assert_eq!(f.desktop().stack().count(), 0, "all three");
+    assert!(f.h.app.find("menubar:Window").is_none());
+    let live = f.m.live;
+    assert!(!live.read(&f.h.app).quit_requested());
+    assert_eq!(f.h.app.take_window_requests(), []);
+    choose(&mut f, "Livspeil", "Log out");
+    assert!(live.read(&f.h.app).quit_requested());
+    // In a window, that closes.
+    let asked = f.h.app.take_window_requests();
+    assert_eq!(asked, [WindowRequest::Close]);
+}
+
+#[test]
+fn j88_a_dot_shows_its_workspace() {
+    let mut f = fx();
+    f.key("n");
+    f.key("n");
+    assert_eq!(f.desktop().shown_workspace(), 2);
+    let at = on_bar(&f, "dot:1");
+    press(&mut f, at);
+    assert_eq!(f.desktop().shown_workspace(), 0);
+}
+
+/// Over a fullscreen window there is no bar, and its place is the window's,
+/// until the pointer reaches the edge. It stays while a menu is open.
+#[test]
+fn j89_the_menubar_comes_out_over_a_fullscreen_window() {
+    let mut f = fx();
+    let there = |f: &Fx| f.h.app.find("menubar").is_some();
+    let id = f.desktop().focus().unwrap();
+    let live = f.m.live;
+    let fullscreen = |f: &mut Fx| {
+        live.update(&mut f.h.app, |l, cx| {
+            cx.notify();
+            l.command(Command::ToggleFullscreen(id)).unwrap();
+        });
+        f.settle();
+    };
+    f.h.pointer_move(600.0, 300.0);
+    assert!(there(&f));
+    fullscreen(&mut f);
+    assert!(!there(&f));
+    // Near the edge is the app's: a tab or a tool bar is there.
+    f.h.pointer_move(600.0, 5.0);
+    f.settle();
+    assert!(!there(&f));
+    let window = f.el("fullscreen:Window 1");
+    let hit = f.h.app.hit_test(Point::new(600.0, 5.0)).expect("a hit");
+    assert!(f.h.app.bounds_within(hit, window).is_some());
+    // A game that holds the pointer scrolls at the edges. One that takes it
+    // while the bar is out sends that away, though the pointer never moves.
+    for grab in [PointerGrab::Confined, PointerGrab::Locked] {
+        f.h.app.grab_pointer(grab);
+        f.h.pointer_move(600.0, 0.0);
+        f.settle();
+        assert!(!there(&f), "{grab:?}");
+        f.h.app.grab_pointer(PointerGrab::Free);
+        f.settle();
+        assert_eq!(f.seen(f.el("menubar")).y, 0.0);
+        f.h.app.grab_pointer(grab);
+        f.settle();
+        assert!(!there(&f), "{grab:?}");
+        f.h.app.grab_pointer(PointerGrab::Free);
+        f.settle();
+    }
+    // Out of the host's window over its top edge.
+    f.h.app.dispatch(InputEvent::PointerLeft);
+    f.settle();
+    assert!(!there(&f));
+    f.h.pointer_move(601.0, 0.0);
+    f.settle();
+    f.h.pointer_move(60.0, 20.0);
+    f.settle();
+    assert!(there(&f), "it stays while the pointer is on it");
+    let at = on_bar(&f, "menubar:Window");
+    press(&mut f, at);
+    f.h.pointer_move(600.0, 400.0);
+    f.settle();
+    assert!(there(&f), "and while a menu is open");
+    f.h.key("escape");
+    f.settle();
+    assert!(!there(&f));
+    // A menu closed with the pointer on the bar leaves it there; and one
+    // closed with it elsewhere does not keep the edge from calling it.
+    f.h.pointer_move(601.0, 0.0);
+    f.settle();
+    press(&mut f, at);
+    f.h.key("escape");
+    f.settle();
+    assert!(there(&f), "the pointer is on it");
+    press(&mut f, at);
+    f.h.pointer_move(600.0, 400.0);
+    f.h.key("escape");
+    f.h.pointer_move(600.0, 0.0);
+    f.settle();
+    assert!(there(&f), "straight back to the edge");
+    f.h.pointer_move(600.0, 400.0);
+    f.settle();
+    assert!(!there(&f));
+    // Out of fullscreen it is back, wherever the pointer is.
+    fullscreen(&mut f);
+    assert!(there(&f));
+}
+
+/// It goes and comes from where it is seen, and fades under Reduce Motion.
+#[test]
+fn j90_the_menubar_slides_and_can_be_turned_round() {
+    for reduce_motion in [false, true] {
+        let mut f = fx();
+        f.h.app.set_motion(MotionConfig {
+            reduce_motion,
+            ..MotionConfig::default()
+        });
+        let id = f.desktop().focus().unwrap();
+        f.m.live.update(&mut f.h.app, |l, cx| {
+            cx.notify();
+            l.command(Command::ToggleFullscreen(id)).unwrap();
+        });
+        // How far out it is, from 0 to 1.
+        let out = |f: &Fx| {
+            let Some(bar) = f.h.app.find("menubar") else {
+                return 1.0;
+            };
+            if reduce_motion {
+                assert_eq!(f.seen(bar).y, 0.0, "it stays in its place");
+                1.0 - f.h.app.opacity_of(bar).unwrap()
+            } else {
+                -f.seen(bar).y / TOP
+            }
+        };
+        let (mut was, mut step) = (0.0, 0.0);
+        while was < 0.4 {
+            f.h.step().expect("it moves");
+            step = out(&f) - was;
+            assert!((-0.001..0.5).contains(&step), "{was}");
+            was = out(&f);
+        }
+        f.h.pointer_move(600.0, 0.0);
+        f.h.step();
+        let turned = (out(&f) - was).abs();
+        assert!(
+            turned <= step + 0.02,
+            "from where it is: {turned} after {step}"
+        );
+        f.settle();
+        assert_eq!(out(&f), 0.0);
+    }
+}
+
+/// Hears of each press on the desktop, as the client of a Wayland app does,
+/// whose menus close with one that is not on them.
+struct Presses(Rc<Cell<u32>>);
+
+impl Client for Presses {
+    fn start(&mut self, _: &mut Outbox) {}
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn pointer_pressed(&mut self) {
+        self.0.set(self.0.get() + 1);
+    }
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        div()
+    }
+}
+
+#[test]
+fn j92_a_press_anywhere_on_the_menubar_closes_the_apps_menus() {
+    let presses = Rc::new(Cell::new(0));
+    let theirs = presses.clone();
+    let mut f = fx_with(|live| {
+        live.launch(Launch::User, Box::new(Presses(theirs)))
+            .unwrap();
+    });
+    f.key("n");
+    f.key("1");
+    let title = on_bar(&f, "menubar:Window");
+    let empty = Point::new(W * 0.75, 10.0);
+    for (at, count) in [(title, 1), (empty, 2), (on_bar(&f, "dot:2"), 3)] {
+        press(&mut f, at);
+        assert_eq!(presses.get(), count, "{at:?}");
+        f.h.key("escape");
+        f.settle();
+    }
+}
+
+/// The desktop sleeps between two minutes: it looks at the clock and draws
+/// only a new one.
+#[test]
+fn j93_only_a_new_minute_draws() {
+    let mut f = fx();
+    let shell = f.m.shell;
+    let clock = |minute| Clock::stopped((2026, 12, 26, 14, minute)).unwrap();
+    shell.set_clock(&mut f.h.app, clock(5));
+    f.settle();
+    assert!(f.text().contains("14:05"), "{}", f.text());
+    shell.set_clock(&mut f.h.app, clock(5));
+    for _ in 0..3 {
+        let next = f.h.app.next_timer().expect("it looks again");
+        assert!(next <= Instant::now() + Duration::from_secs(40));
+        f.h.app.run_timers(next);
+        assert!(!f.h.app.needs_frame(), "nothing is new");
+    }
+    shell.set_clock(&mut f.h.app, clock(6));
+    assert!(f.h.app.needs_frame());
+    f.settle();
+    assert!(f.text().contains("14:06"), "{}", f.text());
 }

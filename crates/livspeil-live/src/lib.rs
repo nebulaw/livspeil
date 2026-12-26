@@ -90,6 +90,7 @@ mod view;
 use std::path::PathBuf;
 
 use livspeil_desk::{RULES_FILE, Rules};
+use livspeil_shell::{Clock, Shell};
 use livspeil_ui_core::{App, Model};
 use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
@@ -138,12 +139,18 @@ pub struct Mounted {
     pub modes: mode::Modes,
     /// The app launcher (mod+Space), with no apps and no hook yet.
     pub launcher: Launcher,
+    /// The shell: the menubar.
+    pub shell: Shell,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
     /// On the seat, the view that draws the pointer (notified when the
     /// cursor plane takes it over).
     pub pointer: Option<livspeil_ui_core::EntityId>,
 }
+
+/// The width of the host window's own buttons at the left of an inset (the
+/// macOS traffic lights).
+const LIGHTS: f32 = 72.0;
 
 /// Make `live` the app's root view, with the desktop's keys added to the
 /// keymap. `inset` is kept free at the top (the host window's buttons).
@@ -168,6 +175,9 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     }
     let live = app.new_model(live);
     let launcher = Launcher::new(app, env, live);
+    let end = live.update(app, |l, _| l.connect_shell());
+    let lights = if inset > 0.0 { LIGHTS } else { 0.0 };
+    let shell = Shell::mount(app, env, end, Clock::system(), lights);
     let drawing = app.new_model(drawing::Drawing::default());
     let desktop = app.new_view(view::DesktopView::new(live, env.clone(), inset, drawing));
     // The modes draw the desktop, whole or shrunk beside their panels; the
@@ -188,6 +198,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     desktop.update(app, |d, cx| {
         d.set_toasts(toasts);
         d.set_launcher(launcher);
+        d.set_shell(cx, shell);
         cx.notify();
     });
     // Once laid out, the desktop takes the keyboard so its keys work.
@@ -204,6 +215,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         live,
         modes,
         launcher,
+        shell,
         toasts,
         pointer,
     }

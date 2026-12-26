@@ -68,12 +68,26 @@ impl AppEntry {
     /// are not careful with capitals.
     #[must_use]
     pub fn is_of(&self, app_id: &str) -> bool {
-        let id = self.id.strip_suffix(".desktop").unwrap_or(&self.id);
         let class = self.window_class.as_deref();
         !app_id.is_empty()
-            && (id.eq_ignore_ascii_case(app_id)
+            && (self.has_id(app_id)
                 || class.is_some_and(|class| class.eq_ignore_ascii_case(app_id)))
     }
+
+    fn has_id(&self, app_id: &str) -> bool {
+        let id = self.id.strip_suffix(".desktop").unwrap_or(&self.id);
+        id.eq_ignore_ascii_case(app_id)
+    }
+}
+
+/// The entry of the app whose windows say `app_id`: the one with that id, and
+/// only then one with it as its window class, which a shortcut to a page
+/// shares with its browser.
+#[must_use]
+pub fn app_of<'a>(entries: &'a [AppEntry], app_id: &str) -> Option<&'a AppEntry> {
+    let mut its = entries.iter().filter(|e| e.is_of(app_id));
+    let first = its.clone().next();
+    its.find(|e| e.has_id(app_id)).or(first)
 }
 
 /// Why a desktop entry is not offered.

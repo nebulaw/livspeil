@@ -191,6 +191,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-ui-host-winit` | Desktop host: winit window, wgpu surface and `PaintRenderer`, frame pacing, input, IME, cursors, clipboard and AccessKit (macOS first) |
 | `crates/livspeil-dream` | Dream Mode app, first slice: build or open a room, edit its graph and watch it run |
 | `crates/livspeil-desk` | The desktop as a headless model: layers, clients, surfaces, focus, commands and policy (`specs/desk.md`) |
+| `crates/livspeil-shell` | The shell: the menubar, over the messages with the core (F14); the launcher and the dock come here |
 | `crates/livspeil-shell-messages` | What the core and the shell tell each other: typed messages, the shell's copy of the desktop, bounded queues (D121) |
 | `crates/livspeil-apps` | Installed apps read from their desktop entries: names, icons, commands |
 | `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
