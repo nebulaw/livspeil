@@ -333,8 +333,6 @@ enum Story {
 }
 
 impl Story {
-    const ALL: [Story; 4] = [Story::Grow, Story::Shrink, Story::Turn, Story::Halve];
-
     fn name(self) -> &'static str {
         match self {
             Story::Grow => "grow",
@@ -377,17 +375,34 @@ impl Story {
     }
 }
 
+/// The film of `story`, with an app that takes `takes` frames to draw.
+fn film(story: Story, speed: &str, takes: usize) {
+    let what =
+        format!("{story:?}: the app takes {takes} frame(s) to draw for a size it is asked for.");
+    let film = story.film(takes);
+    film.finish(&format!("{}-{speed}", story.name()), &what, true);
+}
+
 /// A window changes size, and its app draws once for it (A112, D119): one
-/// that draws in a frame, and one that takes four.
-#[test]
-fn j77_films_of_a_window_changing_size() {
-    for story in Story::ALL {
-        for (speed, takes) in [("quick", 1), ("slow", 4)] {
-            let what = format!(
-                "{story:?}: the app takes {takes} frame(s) to draw for a size it is asked for."
-            );
-            let film = story.film(takes);
-            film.finish(&format!("{}-{speed}", story.name()), &what, true);
+/// that draws in a frame, and one that takes four. A test each, so that they
+/// run side by side: drawing the frames is what takes long.
+macro_rules! films {
+    ($($quick:ident $slow:ident $story:ident)*) => {$(
+        #[test]
+        fn $quick() {
+            film(Story::$story, "quick", 1);
         }
-    }
+
+        #[test]
+        fn $slow() {
+            film(Story::$story, "slow", 4);
+        }
+    )*};
+}
+
+films! {
+    j77_grow_quick j77_grow_slow Grow
+    j77_shrink_quick j77_shrink_slow Shrink
+    j77_turn_quick j77_turn_slow Turn
+    j77_halve_quick j77_halve_slow Halve
 }
