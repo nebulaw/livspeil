@@ -172,7 +172,7 @@ pub fn run<R: SceneRenderer>(
             completions,
         } => {
             let hold = completions.map(|hold| (Instant::now(), hold));
-            (SessionOutput::start_headless(screen, wake), memory, hold)
+            (SessionOutput::start_headless(*screen, wake), memory, hold)
         }
     };
     let (output, messages) = started?;
@@ -294,7 +294,7 @@ pub enum Output {
     /// no input, and nothing published outside the process.
     Headless {
         /// The screen: its mode, its run, its input and its driver's faults.
-        screen: livspeil_floor::session::HeadlessOptions,
+        screen: Box<livspeil_floor::session::HeadlessOptions>,
         /// Windows whose content gets no video memory, and when (D109).
         memory: Vec<crate::nested::MemoryFault>,
         /// When the GPU's completions are held back, as a GPU still busy

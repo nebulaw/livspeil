@@ -17,7 +17,7 @@
 //! default. Each vblank is recorded ([`HeadlessRecord`]) for the test to
 //! read; a test that needs the pixels too gets each flipped buffer at
 //! that moment ([`FlipTap`]). There is no DRM master, no modeset, no
-//! devices (pointer input comes from [`HeadlessOptions::input`]) and no
+//! devices (input comes from [`HeadlessOptions::input`] and [`HeadlessOptions::keys`]) and no
 //! cursor image; nothing is published outside the process. After
 //! [`HeadlessOptions::run_for`] the screen says [`FromSession::Stopped`]
 //! and stops, which ends the session host's loop.
@@ -38,8 +38,8 @@ use super::backend::{SessionError, SessionOutput, SessionSender};
 use super::driver::ScreenDriver;
 use super::virtual_screen::{CURSOR_PLANE, Fault, PointerSeen, VirtualScreen};
 use super::{
-    Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, MOD_INVALID, PointerInput, Screen,
-    ToSession, choose_layouts,
+    Candidate, DmabufPlane, FORMATS, Flips, Frame, FromSession, KeyOutcome, Keyboard, KeymapNames,
+    MOD_INVALID, PointerInput, Screen, ToSession, choose_layouts,
 };
 use crate::DmabufLayout;
 
@@ -69,6 +69,10 @@ pub struct HeadlessOptions {
     /// Pointer input to send, each at its time after the start, as the
     /// seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// Keys to press and release, by evdev code (`KEY_A` is 30), each at its
+    /// time after the start, through a [`Keyboard`] with the default keymap,
+    /// as on the seat.
+    pub keys: Vec<(Duration, u32, bool)>,
     /// What goes wrong, each at its time after the start.
     pub faults: Vec<(Duration, Fault)>,
     /// Called with each frame a flip puts on the screen, to read it.
@@ -120,6 +124,7 @@ impl Default for HeadlessOptions {
             render_node: None,
             record: HeadlessRecord::default(),
             input: Vec::new(),
+            keys: Vec::new(),
             faults: Vec::new(),
             on_flip: None,
         }
@@ -319,6 +324,8 @@ struct Headless {
     /// For the tap: empty without one.
     planes: Planes,
     screen: VirtualScreen,
+    /// Made for the first of [`HeadlessOptions::keys`].
+    keyboard: Option<Keyboard>,
     signal: LoopSignal,
     /// What Live draws into ([`ToSession::Targets`]), for each screen made.
     layouts: Vec<DmabufLayout>,
@@ -343,6 +350,7 @@ fn run(
     let interval = Duration::from_nanos(1_000_000_000_000 / u64::from(options.refresh_mhz));
     let run_for = options.run_for;
     let input = options.input.clone();
+    let keys = options.keys.clone();
     let faults = options.faults.clone();
     let told = outbox.clone();
     let screen = VirtualScreen::new(
@@ -359,6 +367,7 @@ fn run(
         buffers: Vec::new(),
         planes: Planes::default(),
         screen,
+        keyboard: None,
         signal: event_loop.get_signal(),
         layouts: Vec::new(),
         size,
@@ -397,6 +406,17 @@ fn run(
             )
             .is_ok()
     });
+    let keys = keys.into_iter().all(|(at, code, pressed)| {
+        handle
+            .insert_source(
+                Timer::from_duration(at),
+                move |_, (), state: &mut Headless| {
+                    state.key(code, pressed, at);
+                    TimeoutAction::Drop
+                },
+            )
+            .is_ok()
+    });
     let faults = faults.into_iter().all(|(at, fault)| {
         handle
             .insert_source(
@@ -408,7 +428,7 @@ fn run(
             )
             .is_ok()
     });
-    if sources.contains(&false) || !inputs || !faults {
+    if sources.contains(&false) || !inputs || !keys || !faults {
         state.outbox.send(FromSession::Stopped(
             "headless screen: its event sources failed".into(),
         ));
@@ -423,6 +443,24 @@ fn run(
 }
 
 impl Headless {
+    /// The key at `code` goes down or up `time` after the start.
+    fn key(&mut self, code: u32, pressed: bool, time: Duration) {
+        if self.keyboard.is_none() {
+            match Keyboard::new(&KeymapNames::default()) {
+                Ok(keyboard) => self.keyboard = Some(keyboard),
+                Err(e) => {
+                    let why = format!("headless screen: no keyboard: {e}");
+                    self.outbox.send(FromSession::Stopped(why));
+                    return self.signal.stop();
+                }
+            }
+        }
+        let outcome = self.keyboard.as_mut().map(|k| k.key(code, pressed, time));
+        if let Some(KeyOutcome::Key(key)) = outcome {
+            self.outbox.send(FromSession::Key(key));
+        }
+    }
+
     fn message(&mut self, message: ToSession) {
         match message {
             ToSession::Targets {

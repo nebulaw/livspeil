@@ -1932,6 +1932,8 @@ pub struct HeadlessOptions {
     pub record: HeadlessRecord,
     /// Pointer input to send, each at its time after the start, as the seat sends what libinput reads (the screen has no devices).
     pub input: Vec<(Duration, PointerInput)>,
+    /// Keys to press and release, by evdev code (`KEY_A` is 30), each at its time after the start, through a [`Keyboard`] with the default keymap, as on the seat.
+    pub keys: Vec<(Duration, u32, bool)>,
     /// What goes wrong, each at its time after the start.
     pub faults: Vec<(Duration, Fault)>,
     /// Called with each frame a flip puts on the screen, to read it.
