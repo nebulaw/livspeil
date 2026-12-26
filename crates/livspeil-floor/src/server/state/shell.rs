@@ -446,7 +446,6 @@ impl XdgShellHandler for ServerState {
             && let Some(w) = self.windows.iter_mut().find(|w| w.is(&surface))
         {
             w.acked = Some(c.serial);
-            w.acked_sizes.push(drawn_for::size_asked(&c.state));
         }
     }
 

@@ -543,17 +543,14 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N239 | Fill a window and restore it after 8 frames (A112, `nested/motion.rs`) | It keeps the picture it drew for the screen, which covers it all the way back, and is asked for its place when it is there |
 | N240 | Make a window smaller than its app draws (A107, `nested/motion.rs`) | The picture is at its own size all the way, cut off at the frame |
 | N241 | Fill a window whose app does not draw again (A112, `nested/motion.rs`) | The window goes its way with the old picture at its own size, the frames end when it is there, the app hears where it is, and when it draws its picture is there |
-| N242 | A client takes a size and commits only a callback; draws; draws again behind a FIFO barrier and takes the next size meanwhile (A105) | Each frame says the size its content was drawn for, not the one taken since |
 | N243 | Point into a window that grows (A107, `nested/motion.rs`) | The app hears the point of its own surface that is seen under the pointer |
 | N244 | Resize a window by its edge with an app that does not draw, let go; again, and give up with Escape (A112, `nested/motion.rs`) | Asked for the sizes the pointer gives with `resizing`, then for where it is; the picture stays at its own size; given up, it keeps the picture it has on the way back and is asked for its place when it is there |
 | N245 | Catch a window by its title bar on its way to another size, drag it, let it go (A112, `nested/motion.rs`) | In the hand it keeps the size it has, and its app is asked for that; let go, for its place |
 | N246 | Send a window to a workspace where it has another size (A107, `nested/motion.rs`) | It leaves at its size with its picture, and its app is asked for the new size only then |
-| N247 | A client takes a size and commits a picture of the old one, with limits that allow the new size and without (A105) | It is for the old size; for the new one only when the client could not follow |
 | N248 | Hold a tile by its title bar while another window opens beside it (A107, `nested/motion.rs`) | Its app is asked for nothing while it is held, and for the smaller place when it is let go |
 | N249 | A tile whose width is no whole number, at scale 1.5, back to floating (A112, `nested/motion.rs`) | Its picture covers it all the way, and its app is asked for one size other than the one it has |
 | N250 | A tile shrinks beside a new window that has the keyboard; press into it while it is on its way, and draw no frame (A107, A99, `nested/motion.rs`) | Its app has the keyboard before it hears the press |
 | N251 | A client answered its size; it is told it lost the keyboard and draws nothing; then a new size, and another (A107, `state/configure_tests.rs`) | The first new size goes at once; the next waits for the answer to that one, also when the keyboard changes again meanwhile |
-| N252 | A client commits pictures one size behind what it acknowledged, whole and in cells (A105) | Each is for the size it was begun for |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
 mapping again, the GPU upload itself (`Pictures` needs a device), and the

@@ -1170,8 +1170,6 @@ pub struct SurfaceFrame {
     pub root: SurfacePartId,
     /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
-    /// The size its client had acknowledged as it committed the root's content: what that was drawn for, which need not be the size it has (an app may have a smallest one).
-    pub answers: Option<(u32, u32)>,
 }
 impl SurfaceFrame {
     /// Validate invariants that must hold before Live sees a snapshot.

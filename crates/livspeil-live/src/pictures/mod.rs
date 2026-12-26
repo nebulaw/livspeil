@@ -1118,7 +1118,6 @@ mod tests {
             generation,
             root: SurfacePartId(1),
             parts: Vec::new(),
-            answers: None,
         };
         let window = livspeil_floor::server::WindowId(4);
         let identity = superseded_content(window, &frame(3), &frame(5)).expect("superseded");
@@ -1153,7 +1152,6 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
-            answers: None,
         };
         assert_eq!(changed_surface_parts(&frame), 1);
     }
@@ -1191,7 +1189,6 @@ mod tests {
                     content: SurfaceContent::Buffer(gpu),
                 },
             ],
-            answers: None,
         };
         let mut next = SurfaceFrame {
             generation: 2,
@@ -1210,7 +1207,6 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
-            answers: None,
         };
 
         preserve_frame_dependencies(&mut previous, &mut next);

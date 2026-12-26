@@ -308,15 +308,12 @@ impl ServerState {
         self.surface_frame_callbacks
             .insert((window, generation), callbacks);
         self.queue_presentation_callbacks(window, generation, presentation);
-        let size = layout_of(&self.windows[index].content).logical;
-        let answers = self.answers(index, &root, size);
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
                 generation,
                 root: root_id,
                 parts,
-                answers,
             },
         });
     }
@@ -456,11 +453,6 @@ impl ServerState {
                 .or_default()
                 .extend(callbacks);
         }
-        let shown = self.windows.iter().position(|w| w.id == window);
-        let answers = shown.and_then(|index| {
-            let surface = self.windows[index].surface.clone()?;
-            self.answers(index, &surface, layout.logical)
-        });
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
@@ -472,7 +464,6 @@ impl ServerState {
                     layout,
                     content,
                 }],
-                answers,
             },
         });
     }
