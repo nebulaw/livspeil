@@ -98,8 +98,8 @@ pub use label::{Label, Tone};
 pub use menu::{
     ContextMenu, Menu, MenuAnchor, MenuBar, MenuCallback, MenuEntry, MenuItem, MenuPopup,
     SUBMENU_DELAY, close_menu, format_keystroke, format_keystroke_as, open_menu,
-    open_menu_by_keyboard, place_below, place_below_trailing, place_menu, place_submenu,
-    shortcut_for, shortcut_for_as,
+    open_menu_by_keyboard, open_menu_on_rest, place_below, place_below_trailing, place_menu,
+    place_submenu, shortcut_for, shortcut_for_as,
 };
 pub use node_canvas::{
     Applied, CANVAS_SCOPE, CanvasStats, CardMetrics, ChangeLog, DemoGraph, DemoNode, GraphCache,

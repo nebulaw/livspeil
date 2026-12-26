@@ -16,7 +16,7 @@ use livspeil_ui_layout::{Corners, Rect, Vec2};
 use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Theme};
 
 use crate::button::Button;
-use crate::env::{Env, LayerBuilder, Look, OverlayKey, OverlayKind};
+use crate::env::{Dismiss, Env, LayerBuilder, Look, OverlayKey, OverlayKind};
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 
@@ -345,7 +345,12 @@ impl Dialog {
             )
         });
         let build: LayerBuilder = Rc::new(move |app, look| layer(view, app, look));
-        env.show_overlay(app, OverlayKey::Popup(view.id()), OverlayKind::Layer(build));
+        let dismiss: Dismiss = Rc::new(move |app| Dialog::pressed_beside(view, app));
+        env.show_overlay(
+            app,
+            OverlayKey::Popup(view.id()),
+            OverlayKind::Layer(build, Some(dismiss)),
+        );
         if let Some(wrap) = env.overlay_child(app, &layer_key(view)) {
             let panel = wrap.child("panel");
             let target = match default {
@@ -388,13 +393,7 @@ impl Dialog {
             return;
         }
         env.leave_overlay(app, OverlayKey::Popup(view.id()));
-        match restore {
-            Some(r) => env.focus(app, r),
-            None => {
-                app.blur();
-                env.sync_focus(app);
-            }
-        }
+        env.give_back(app, restore);
     }
 
     /// Press button `i` as a click does: close, then run its callback.
@@ -408,6 +407,13 @@ impl Dialog {
         Dialog::close(view, app);
         if let Some(f) = b.on_press {
             f(app);
+        }
+    }
+
+    /// A press beside it: one that needs an answer stays.
+    fn pressed_beside(view: View<Dialog>, app: &mut App) {
+        if view.read(app).dismiss_on_scrim {
+            Dialog::cancel(view, app);
         }
     }
 
@@ -636,13 +642,10 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     scrim_el = if leaving {
         scrim_el.hit_test(false)
     } else {
-        let dismiss = d.dismiss_on_scrim;
         // Focusable by pointer so a press on the scrim keeps focus inside
         // the trap.
         scrim_el.tab_index(-1).on_pointer_down(move |_, cx| {
-            if dismiss {
-                Dialog::cancel(view, cx);
-            }
+            Dialog::pressed_beside(view, cx);
             cx.stop_propagation();
         })
     };

@@ -91,11 +91,26 @@ pub(crate) type LayerBuilder = Rc<dyn Fn(&App, Look) -> Vec<Element>>;
 /// first render (initial look).
 pub(crate) type PopupBuilder = Rc<dyn Fn(&App, bool) -> Vec<Element>>;
 
+/// Does what a press beside an overlay does: closes it, if that does, and
+/// gives the keyboard back.
+pub(crate) type Dismiss = Rc<dyn Fn(&mut App)>;
+
 #[derive(Clone)]
 pub(crate) enum OverlayKind {
-    Popup(PopupBuilder),
-    Layer(LayerBuilder),
+    Popup(PopupBuilder, Dismiss),
+    /// Without a [`Dismiss`], a press beside it is no concern of its.
+    Layer(LayerBuilder, Option<Dismiss>),
     Tooltip(tooltip::TooltipEntry),
+}
+
+impl OverlayKind {
+    fn dismiss(&self) -> Option<Dismiss> {
+        match self {
+            OverlayKind::Popup(_, dismiss) => Some(dismiss.clone()),
+            OverlayKind::Layer(_, dismiss) => dismiss.clone(),
+            OverlayKind::Tooltip(_) => None,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -230,6 +245,17 @@ impl Env {
         self.sync_focus(app);
     }
 
+    /// Give the keyboard back to `had`, which had it before what closes now
+    /// took it. When that is gone meanwhile (or nothing had it), nothing has
+    /// the focus, and keys go to the window's home for them.
+    pub(crate) fn give_back(&self, app: &mut App, had: Option<ElementId>) {
+        match had.filter(|&id| app.bounds(id).is_some()) {
+            Some(id) => app.focus(id),
+            None => app.blur(),
+        }
+        self.sync_focus(app);
+    }
+
     /// Tell focus-aware widgets (text fields show a caret, number fields
     /// commit on blur) that focus may have changed. [`WidgetRoot`] calls
     /// this after pointer presses and Tab traversal.
@@ -288,7 +314,7 @@ impl Env {
     pub(crate) fn show_overlay(&self, app: &mut App, key: OverlayKey, kind: OverlayKind) {
         let (delay, instant) = match &kind {
             OverlayKind::Tooltip(t) => (Some(t.delay), t.instant),
-            OverlayKind::Popup(_) | OverlayKind::Layer(_) => (None, false),
+            OverlayKind::Popup(..) | OverlayKind::Layer(..) => (None, false),
         };
         self.inner.overlay.update(app, |s, cx| {
             let phase = match delay {
@@ -332,6 +358,21 @@ impl Env {
                 cx.notify();
             }
         });
+    }
+
+    /// Close whatever a press beside it closes: menus, lists, popovers and
+    /// dialogs, the last opened first. The keyboard goes back to where it was
+    /// before them. For keys of the app that act wherever the keyboard is.
+    pub fn dismiss_popups(&self, app: &mut App) {
+        let entries = &self.inner.overlay.read(app).entries;
+        let open = entries
+            .iter()
+            .rev()
+            .filter(|e| !matches!(e.phase, OverlayPhase::Leaving(_)));
+        let dismiss: Vec<Dismiss> = open.filter_map(|e| e.kind.dismiss()).collect();
+        for dismiss in dismiss {
+            dismiss(app);
+        }
     }
 
     /// Whether an overlay entry exists (shown or pending).
@@ -437,8 +478,8 @@ impl Render for WidgetRoot {
             };
             match (&e.kind, e.phase) {
                 (_, OverlayPhase::Pending(_)) => {}
-                (OverlayKind::Popup(build), _) => layer.extend(build(cx, appearing)),
-                (OverlayKind::Layer(build), _) => layer.extend(build(cx, look)),
+                (OverlayKind::Popup(build, _), _) => layer.extend(build(cx, appearing)),
+                (OverlayKind::Layer(build, _), _) => layer.extend(build(cx, look)),
                 (OverlayKind::Tooltip(t), _) => {
                     layer.push(tooltip::bubble(&env, cx, e.key, t, appearing));
                 }
@@ -482,7 +523,13 @@ impl Render for WidgetRoot {
             cx.notify();
         }
 
-        let (e1, e2, e3, e4, e5) = (env.clone(), env.clone(), env.clone(), env.clone(), env);
+        let (e1, e2, e3, e4, e5) = (
+            env.clone(),
+            env.clone(),
+            env.clone(),
+            env.clone(),
+            env.clone(),
+        );
         div()
             .name("widget-root")
             .w_full()
@@ -497,6 +544,9 @@ impl Render for WidgetRoot {
             })
             .on_pointer(PointerFilter::Move, Phase::Capture, move |ev, cx| {
                 e3.hide_tooltips(cx, Some(ev.time), |app, anchor| app.is_hovered(anchor));
+            })
+            .on_key(Phase::Capture, move |ev, cx| {
+                crate::menu::key_elsewhere(&env, cx, ev);
             })
             .on_key(Phase::Bubble, move |ev, cx| {
                 e4.sync_focus(cx);

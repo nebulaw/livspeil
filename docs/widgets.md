@@ -505,6 +505,12 @@ item (left at the window edge); pressing outside closes.
 `open_menu(env, app, menu, anchor)` opens a menu that fades in;
 `open_menu_by_keyboard` highlights the first item and shows the menu at
 once (menu bar keys, Shift+F10 and keyboard-opened submenus do the same).
+`open_menu_on_rest` is for a menu the pointer opened by resting: the keyboard
+stays where it is, the next key closes the menu and goes on (Escape only
+closes it), and a press in the menu gives it the keyboard. However a menu
+closes, the keyboard goes back to where it was. `Env::dismiss_popups` closes
+whatever a press beside it closes (menus, lists, popovers, dialogs with
+`dismiss_on_scrim`), for an app's keys that act wherever the keyboard is.
 Closing fades the levels out with the Standard spring; while they fade they
 take no input and have no names or semantics. Anchors: `Point` (context
 menus), `Below(rect)` (leading edges aligned, or trailing edges when the

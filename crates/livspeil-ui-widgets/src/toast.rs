@@ -242,7 +242,11 @@ impl Toasts {
             next_id: 1,
         });
         let build: LayerBuilder = Rc::new(move |_, _| vec![Element::view(&view).key(STACK_KEY)]);
-        env.show_overlay(app, OverlayKey::Popup(view.id()), OverlayKind::Layer(build));
+        env.show_overlay(
+            app,
+            OverlayKey::Popup(view.id()),
+            OverlayKind::Layer(build, None),
+        );
         view
     }
 
@@ -620,6 +624,7 @@ impl Render for Toasts {
                             Toasts::dismiss(view, cx, id);
                         })
                         .render(&theme)
+                        .keeps_focus()
                         .name(action_name(i, id))
                         .key(if i == 0 {
                             "action".to_owned()
@@ -648,6 +653,8 @@ impl Render for Toasts {
             let mut el = div()
                 .key(format!("toast-{id}"))
                 .name("toast")
+                // It is answered in passing: the keyboard stays with the work.
+                .keeps_focus()
                 .absolute(Rect::new(x, vp.height - look.margin - h, width, h))
                 .flex_row()
                 .items_center()
@@ -682,6 +689,7 @@ impl Render for Toasts {
                 .disabled(leaving)
                 .on_click(move |_, cx| Toasts::dismiss(view, cx, id))
                 .render(&theme)
+                .keeps_focus()
                 .name(format!("toast-close:{id}"))
                 .key("close");
             el = el.child(on_first_line(close, (close_slot(&look), line), text_h));

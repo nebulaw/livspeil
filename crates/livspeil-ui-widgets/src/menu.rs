@@ -9,15 +9,15 @@ use std::fmt;
 use std::rc::Rc;
 
 use livspeil_ui_core::{
-    App, Element, ElementId, EventCx, Key, KeyLabels, Keymap, Keystroke, MouseButton, NamedKey,
-    PointerKind, Render, Role as CoreRole, SharedString, View, ViewContext, actions as core, div,
-    icon, text,
+    App, Element, ElementId, EventCx, Key, KeyEvent, KeyLabels, Keymap, Keystroke, MouseButton,
+    NamedKey, Phase, PointerFilter, PointerKind, Render, Role as CoreRole, SharedString, View,
+    ViewContext, actions as core, div, icon, text,
 };
 use livspeil_ui_layout::{Point, Rect, Vec2};
 use livspeil_ui_text::{LayoutOptions, TextLayout};
 use livspeil_ui_theme::{Material, MotionClass, Theme};
 
-use crate::env::{Env, OverlayKey, OverlayKind, PopupBuilder};
+use crate::env::{Dismiss, Env, OverlayKey, OverlayKind, PopupBuilder};
 use crate::keymap::actions;
 use crate::scroll::ScrollView;
 use crate::semantics::{Role, SemanticAction, Semantics};
@@ -538,6 +538,9 @@ pub struct MenuPopup {
     /// one, then reused).
     scrolls: Vec<View<ScrollView>>,
     intent: Option<Intent>,
+    /// Whether it has the keyboard: one that opened by itself, under a resting
+    /// pointer, has it only once it is pressed.
+    keyboard: bool,
     restore: Option<ElementId>,
     bar: Option<(View<MenuBar>, usize)>,
 }
@@ -639,6 +642,7 @@ fn popup_view(env: &Env, app: &mut App) -> View<MenuPopup> {
         blinks: false,
         scrolls: Vec::new(),
         intent: None,
+        keyboard: false,
         restore: None,
         bar: None,
     });
@@ -649,7 +653,30 @@ fn popup_view(env: &Env, app: &mut App) -> View<MenuPopup> {
 /// Open `menu` at `anchor`; it takes keyboard focus (returned on close)
 /// and fades in. Replaces any open menu.
 pub fn open_menu(env: &Env, app: &mut App, menu: Menu, anchor: MenuAnchor) -> View<MenuPopup> {
-    open_with(env, app, Rc::new(menu), anchor, None, None)
+    open_with(env, app, Rc::new(menu), anchor, None, Take::Focus)
+}
+
+/// Open `menu` at `anchor` for a pointer that rests there. Nobody asked for
+/// it, so the keyboard stays where it is: typing goes on there and closes the
+/// menu, and Escape only closes it. A press in it gives it the keyboard.
+pub fn open_menu_on_rest(
+    env: &Env,
+    app: &mut App,
+    menu: Menu,
+    anchor: MenuAnchor,
+) -> View<MenuPopup> {
+    open_with(env, app, Rc::new(menu), anchor, None, Take::Nothing)
+}
+
+/// What of the keyboard a menu takes as it opens.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Take {
+    /// Nothing: the pointer opened it by resting.
+    Nothing,
+    /// The focus.
+    Focus,
+    /// The focus, with the first item highlighted.
+    FirstItem,
 }
 
 /// Open `menu` at `anchor` for the keyboard: its first enabled item is
@@ -660,7 +687,7 @@ pub fn open_menu_by_keyboard(
     menu: Menu,
     anchor: MenuAnchor,
 ) -> View<MenuPopup> {
-    open_with(env, app, Rc::new(menu), anchor, None, Some(true))
+    open_with(env, app, Rc::new(menu), anchor, None, Take::FirstItem)
 }
 
 fn open_with(
@@ -669,7 +696,7 @@ fn open_with(
     menu: Rc<Menu>,
     anchor: MenuAnchor,
     bar: Option<(View<MenuBar>, usize)>,
-    highlight_first: Option<bool>,
+    take: Take,
 ) -> View<MenuPopup> {
     let view = popup_view(env, app);
     let mut level = new_level(
@@ -678,7 +705,7 @@ fn open_with(
         menu,
         |size, vp| anchor.place(size, vp),
         None,
-        highlight_first == Some(true),
+        take == Take::FirstItem,
     );
     // A bar's menu is there with the press, and changes with the title.
     level.appearing &= bar.is_none();
@@ -694,33 +721,58 @@ fn open_with(
         p.bar = bar;
         // Keep the original focus when switching between open menus.
         p.restore = if was_open { restore_prev } else { focused };
+        p.keyboard = take != Take::Nothing || (was_open && p.keyboard);
         ensure_scroll(p, cx, view, 0);
         cx.notify();
     });
     reset_scroll(view, app, 0);
     let build: PopupBuilder = Rc::new(move |_, _| vec![Element::view(&view).key(POPUP_KEY)]);
-    env.show_overlay(app, OverlayKey::Popup(view.id()), OverlayKind::Popup(build));
-    if let Some(id) = env.overlay_child(app, POPUP_KEY) {
+    let dismiss: Dismiss = {
+        let env = env.clone();
+        Rc::new(move |app| close_menu(&env, app))
+    };
+    let kind = OverlayKind::Popup(build, dismiss);
+    env.show_overlay(app, OverlayKey::Popup(view.id()), kind);
+    if take != Take::Nothing
+        && let Some(id) = env.overlay_child(app, POPUP_KEY)
+    {
         env.focus(app, id);
     }
     view
 }
 
-/// Close every level; with `refocus`, focus returns to where it was.
-pub fn close_menu(env: &Env, app: &mut App, refocus: bool) {
-    close(env, app, refocus, None);
+/// A key on its way down to something else than the open menu: the menu is in
+/// nobody's way and closes, which is all Escape does. A modifier says nothing
+/// yet (the menu may be showing the keys to press with it).
+pub(crate) fn key_elsewhere(env: &Env, cx: &mut EventCx<'_>, ev: &KeyEvent) {
+    let elsewhere = env.menu_popup().is_some_and(|view| {
+        let menu = view.read(cx);
+        menu.is_open() && !menu.keyboard
+    });
+    if !elsewhere || !ev.pressed || ev.key == Key::Unnamed {
+        return;
+    }
+    close_menu(env, cx);
+    if ev.key == Key::Named(NamedKey::Escape) {
+        cx.stop_propagation();
+    }
+}
+
+/// Close every level; the keyboard goes back to where it was.
+pub fn close_menu(env: &Env, app: &mut App) {
+    close(env, app, None);
 }
 
 /// Close every level, for the choice of item `chosen` (its level and index)
 /// if it is for one.
-fn close(env: &Env, app: &mut App, refocus: bool, chosen: Option<(usize, usize)>) {
+fn close(env: &Env, app: &mut App, chosen: Option<(usize, usize)>) {
     let Some(view) = env.menu_popup() else {
         return;
     };
     if !view.read(app).is_open() {
         return;
     }
-    let (restore, bar) = view.update(app, |p, cx| {
+    let (had_keyboard, restore, bar) = view.update(app, |p, cx| {
         // The levels stay, inert, while they fade out.
         p.closing = std::mem::take(&mut p.levels);
         for l in &mut p.closing {
@@ -728,7 +780,8 @@ fn close(env: &Env, app: &mut App, refocus: bool, chosen: Option<(usize, usize)>
         }
         p.intent = None;
         cx.notify();
-        (p.restore.take(), p.bar.take())
+        let had_keyboard = std::mem::take(&mut p.keyboard);
+        (had_keyboard, p.restore.take(), p.bar.take())
     });
     match chosen {
         Some(item) if bar.is_some() && !app.motion().reduce_motion(None) => {
@@ -742,14 +795,8 @@ fn close(env: &Env, app: &mut App, refocus: bool, chosen: Option<(usize, usize)>
             cx.notify();
         });
     }
-    if refocus {
-        match restore {
-            Some(r) => env.focus(app, r),
-            None => {
-                app.blur();
-                env.sync_focus(app);
-            }
-        }
+    if had_keyboard {
+        env.give_back(app, restore);
     }
 }
 
@@ -806,7 +853,7 @@ fn choose(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
             open_submenu(view, app, level, index, item_rect, menu, true);
         }
         MenuEntry::Item(item) => {
-            close(&env, app, true, Some((level, index)));
+            close(&env, app, Some((level, index)));
             if let Some(f) = &item.on_select {
                 f(app);
             }
@@ -975,7 +1022,7 @@ fn let_go(view: View<MenuPopup>, app: &mut App, at: Point) {
         Some((level, Some(index))) => choose(view, app, level, index),
         Some((_, None)) => {}
         None if bar.is_some_and(|(bar, _)| bar.read(app).title_at(app, at).is_some()) => {}
-        None => close_menu(&env, app, true),
+        None => close_menu(&env, app),
     }
 }
 
@@ -1050,7 +1097,7 @@ fn key_escape(view: View<MenuPopup>, app: &mut App) {
             cx.notify();
         });
     } else {
-        close_menu(&env, app, true);
+        close_menu(&env, app);
     }
 }
 
@@ -1355,18 +1402,18 @@ impl Render for MenuPopup {
                 && let Some(i) = bar.read(cx).title_at(cx, pos)
             {
                 if i == at {
-                    close_menu(&env, cx, true);
+                    close_menu(&env, cx);
                 } else {
                     MenuBar::open_index(bar, cx, i, false);
                 }
             } else {
-                close_menu(
-                    &env,
-                    cx,
-                    !matches!(ev.kind, PointerKind::Down(MouseButton::Left)),
-                );
+                close_menu(&env, cx);
             }
             cx.stop_propagation();
+        })
+        // A press in it, wherever: it is used now, and the press focused it.
+        .on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
+            view.update(cx, |p, _| p.keyboard = true);
         })
         .on_pointer_move(move |ev, cx| {
             if cx.target() != cx.element_id() {
@@ -1401,10 +1448,10 @@ impl Render for MenuPopup {
             }
         })
         .on_action(core::CANCEL, move |cx| key_escape(view, cx))
-        .on_action(core::FOCUS_NEXT, move |cx| close_menu(&env2, cx, true))
+        .on_action(core::FOCUS_NEXT, move |cx| close_menu(&env2, cx))
         .on_action(core::FOCUS_PREV, move |cx| {
             let env = view.read(cx).env.clone();
-            close_menu(&env, cx, true);
+            close_menu(&env, cx);
         })
         .on_text_input(move |t, cx| type_ahead(view, cx, t))
     }
@@ -1576,7 +1623,11 @@ impl MenuBar {
             menu,
             MenuAnchor::Below(rect),
             Some((view, i)),
-            Some(keyboard),
+            if keyboard {
+                Take::FirstItem
+            } else {
+                Take::Focus
+            },
         );
     }
 
@@ -1586,7 +1637,7 @@ impl MenuBar {
             let b = view.read(app);
             (b.env.clone(), b.element_name().to_owned())
         };
-        close_menu(&env, app, false);
+        close_menu(&env, app);
         let prev = app.focused();
         if let Some(id) = app.find(&name) {
             view.update(app, |b, cx| {
@@ -1690,7 +1741,7 @@ impl Render for MenuBar {
                     let open = view.read(cx).open;
                     if open == Some(i) {
                         let env = view.read(cx).env.clone();
-                        close_menu(&env, cx, true);
+                        close_menu(&env, cx);
                     } else {
                         MenuBar::open_index(view, cx, i, false);
                     }
@@ -1745,13 +1796,7 @@ impl Render for MenuBar {
                     vcx.notify();
                     (b.env.clone(), b.restore.take())
                 });
-                match restore {
-                    Some(r) => env.focus(cx, r),
-                    None => {
-                        cx.blur();
-                        env.sync_focus(cx);
-                    }
-                }
+                env.give_back(cx, restore);
             })
     }
 }
@@ -1786,7 +1831,7 @@ impl ContextMenu {
                     m1.clone(),
                     MenuAnchor::Point(ev.position),
                     None,
-                    None,
+                    Take::Focus,
                 );
                 cx.stop_propagation();
             }
@@ -1800,7 +1845,7 @@ impl ContextMenu {
                 m2.clone(),
                 MenuAnchor::Point(at),
                 None,
-                Some(true),
+                Take::FirstItem,
             );
         })
     }

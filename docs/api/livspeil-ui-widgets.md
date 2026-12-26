@@ -307,6 +307,8 @@ impl Env {
     pub fn set_menubar(&self, bar: View<crate::menu::MenuBar>);
     /// The open-menu popup, if a menu was ever opened.
     pub fn menus(&self) -> Option<View<crate::menu::MenuPopup>>;
+    /// Close whatever a press beside it closes: menus, lists, popovers and dialogs, the last opened first.
+    pub fn dismiss_popups(&self, app: &mut App);
     /// Whether a tooltip is shown (not just pending) for `anchor`.
     pub fn tooltip_shown(&self, app: &App, anchor: ElementId) -> bool;
 }
@@ -558,8 +560,8 @@ impl MenuPopup {
 /// Delay before hovering an item opens its submenu (or closes another).
 pub const SUBMENU_DELAY: f32 = 0.2;
 
-/// Close every level; with `refocus`, focus returns to where it was.
-pub fn close_menu(env: &Env, app: &mut App, refocus: bool);
+/// Close every level; the keyboard goes back to where it was.
+pub fn close_menu(env: &Env, app: &mut App);
 
 /// Shortcut text of a keystroke in words (`Ctrl+Shift+Z`, `F10`, `Del`); see [`format_keystroke_as`].
 pub fn format_keystroke(k: &Keystroke) -> String;
@@ -577,6 +579,14 @@ pub fn open_menu(
 
 /// Open `menu` at `anchor` for the keyboard: its first enabled item is highlighted and it appears at once, without the fade.
 pub fn open_menu_by_keyboard(
+    env: &Env,
+    app: &mut App,
+    menu: Menu,
+    anchor: MenuAnchor,
+) -> View<MenuPopup>;
+
+/// Open `menu` at `anchor` for a pointer that rests there.
+pub fn open_menu_on_rest(
     env: &Env,
     app: &mut App,
     menu: Menu,

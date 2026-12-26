@@ -12,7 +12,7 @@ use livspeil_ui_core::{
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{Material, MotionClass, Theme};
 
-use crate::env::{Env, Look, OverlayKey, OverlayKind};
+use crate::env::{Dismiss, Env, Look, OverlayKey, OverlayKind};
 use crate::semantics::{Role, Semantics};
 
 /// Gap between the anchor and the popover.
@@ -253,7 +253,12 @@ impl Popover {
             p.env.clone()
         });
         let build: crate::env::LayerBuilder = Rc::new(move |app, look| layer(view, app, look));
-        env.show_overlay(app, OverlayKey::Popup(view.id()), OverlayKind::Layer(build));
+        let dismiss: Dismiss = Rc::new(move |app| Popover::close(view, app));
+        env.show_overlay(
+            app,
+            OverlayKey::Popup(view.id()),
+            OverlayKind::Layer(build, Some(dismiss)),
+        );
         if let Some(id) = env.overlay_child(app, &panel_key(view)) {
             env.focus(app, id);
         }
@@ -270,13 +275,7 @@ impl Popover {
             return;
         }
         env.leave_overlay(app, OverlayKey::Popup(view.id()));
-        match restore {
-            Some(r) => env.focus(app, r),
-            None => {
-                app.blur();
-                env.sync_focus(app);
-            }
-        }
+        env.give_back(app, restore);
         if let Some(f) = dismiss {
             f(app);
         }

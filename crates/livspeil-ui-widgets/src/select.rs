@@ -13,7 +13,7 @@ use livspeil_ui_core::{
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_theme::{Material, MotionClass};
 
-use crate::env::{Env, OverlayKey, OverlayKind, PopupBuilder};
+use crate::env::{Dismiss, Env, OverlayKey, OverlayKind, PopupBuilder};
 use crate::keymap::actions;
 use crate::semantics::{Role, SemanticAction, Semantics};
 use crate::style::{self, metrics};
@@ -219,7 +219,9 @@ fn open(view: View<Select>, cx: &mut EventCx<'_>) {
         s.env.clone()
     });
     let build: PopupBuilder = Rc::new(move |app, appearing| popup(view, app, appearing));
-    env.show_overlay(cx, OverlayKey::Popup(view.id()), OverlayKind::Popup(build));
+    let dismiss: Dismiss = Rc::new(move |app| close(view, app, true));
+    let kind = OverlayKind::Popup(build, dismiss);
+    env.show_overlay(cx, OverlayKey::Popup(view.id()), kind);
 }
 
 /// Close; with `refocus`, focus goes back to the trigger.
