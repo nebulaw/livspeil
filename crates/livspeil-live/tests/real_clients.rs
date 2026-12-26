@@ -111,6 +111,151 @@ fn foot_shared_memory() {
     probe("foot", "foot", &["sh", "-c", "seq 1 2000; sleep 2"], &[]);
 }
 
+/// A107: how real apps follow their window while the desktop changes its
+/// size. Run one with `motion_of_` and its name.
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn motion_of_alacritty() {
+    let env = [("WINIT_UNIX_BACKEND", "wayland")];
+    motion("alacritty", &["-e", "sh", "-c", "seq 1 60; sleep 20"], &env);
+}
+
+#[test]
+#[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn motion_of_foot() {
+    motion("foot", &["sh", "-c", "seq 1 60; sleep 20"], &[]);
+}
+
+#[test]
+#[ignore = "runs a real browser; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
+fn motion_of_firefox() {
+    let profile = tempfile::tempdir().expect("temporary Firefox profile");
+    let page = firefox_probe_page(profile.path());
+    let args = firefox_args(profile.path(), &page);
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    motion("firefox", &args, &[("MOZ_ENABLE_WAYLAND", "1")]);
+}
+
+/// One frame of a window in motion: how large its content is seen, and how
+/// large its app's picture is.
+#[derive(Clone, Copy)]
+struct Step {
+    content: (f32, f32),
+    picture: (f32, f32),
+    /// How long the host took to draw and show this frame.
+    took: Duration,
+}
+
+/// Start `program`, fill its window and restore it, at 60 frames a second, and
+/// print each frame of both: the size the window's content is seen at, the
+/// size of the app's picture, and how far the two are apart. A probe: it
+/// measures, and fails only where the picture is scaled.
+fn motion(program: &str, args: &[&str], extra: &[(&str, &str)]) {
+    let _serial = SERIAL.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(path) = find(program) else {
+        eprintln!("SKIPPING {program}: not installed");
+        return;
+    };
+    let Some(mut fx) = Fx::new_with_scale(false, 1.0) else {
+        eprintln!("SKIPPING {program}: no GPU that imports DMA-BUFs");
+        return;
+    };
+    let dir = tempfile::tempdir().expect("a directory");
+    let socket = fx.nested.socket_name().expect("listening").to_owned();
+    let log = dir.path().join("wire.log");
+    let limit = Duration::from_secs(40);
+    let _app = Spawned::start(&path, args, &socket, extra, None, &log, limit).expect("started");
+    let mut run = Run::default();
+    let live = fx.m.live;
+    let window = |fx: &Fx| {
+        let desktop = live.read(&fx.h.app).desktop();
+        let first = desktop.stack().next();
+        first.map(|s| (s.id(), s.title().to_owned()))
+    };
+    let opened = Instant::now();
+    while window(&fx).is_none() || !fx.nested.store().borrow().has(WindowId(1)) {
+        assert!(opened.elapsed() < Duration::from_secs(20), "no window");
+        fx.frame(&mut run);
+        std::thread::sleep(FRAME);
+    }
+    // Let it draw what it starts with.
+    for _ in 0..120 {
+        fx.frame(&mut run);
+        std::thread::sleep(FRAME);
+    }
+    let (id, _) = window(&fx).expect("open");
+    let seen = |fx: &Fx| -> Option<Step> {
+        let (_, title) = window(fx)?;
+        let content = fx.h.app.find(&format!("window:{title}"))?.child("content");
+        let picture = content.child("wayland").child("picture");
+        let content = fx.h.app.visual_bounds(content)?;
+        let picture = fx.h.app.visual_bounds(picture)?;
+        Some(Step {
+            content: (content.width, content.height),
+            picture: (picture.width, picture.height),
+            took: Duration::ZERO,
+        })
+    };
+    let fill = livspeil_desk::Command::Fill(id);
+    let restore = livspeil_desk::Command::Restore(id);
+    for (what, command) in [("fill", fill), ("restore", restore)] {
+        live.update(&mut fx.h.app, |l, cx| {
+            l.command(command).expect("done");
+            cx.notify();
+        });
+        let mut steps = Vec::new();
+        for _ in 0..75 {
+            let began = Instant::now();
+            fx.moving_frame(&mut run);
+            let took = began.elapsed();
+            steps.extend(seen(&fx).map(|step| Step { took, ..step }));
+            std::thread::sleep(FRAME.saturating_sub(began.elapsed()));
+        }
+        report_motion(program, what, &steps);
+    }
+}
+
+/// Print the frames of one motion and what they add up to.
+fn report_motion(program: &str, what: &str, steps: &[Step]) {
+    eprintln!("{program} {what}: frame  content      picture      bare      cut");
+    let (first, last) = (steps[0].content, steps[steps.len() - 1].content);
+    let far = |a: (f32, f32), b: (f32, f32)| (a.0 - b.0).abs() > 0.5 || (a.1 - b.1).abs() > 0.5;
+    // The frames in which the window is on its way.
+    let moving: Vec<&Step> = steps
+        .iter()
+        .filter(|s| far(s.content, first) && far(s.content, last))
+        .collect();
+    let mut pictures: Vec<(f32, f32)> = Vec::new();
+    let (mut bare, mut cut) = (0.0_f32, 0.0_f32);
+    for (n, s) in steps.iter().enumerate() {
+        let d = (s.picture.0 - s.content.0, s.picture.1 - s.content.1);
+        let b = (-d.0).max(-d.1).max(0.0);
+        let c = d.0.max(d.1).max(0.0);
+        if n < 45 {
+            eprintln!(
+                "{program} {what}: {n:>5}  {:>5.0}x{:<5.0}  {:>5.0}x{:<5.0}  {b:>6.0}  {c:>6.0}",
+                s.content.0, s.content.1, s.picture.0, s.picture.1
+            );
+        }
+        if moving.iter().any(|m| std::ptr::eq(*m, s)) {
+            (bare, cut) = (bare.max(b), cut.max(c));
+            if pictures.last() != Some(&s.picture) {
+                pictures.push(s.picture);
+            }
+        }
+    }
+    let ms = |d: Duration| d.as_secs_f32() * 1000.0;
+    let slowest = moving.iter().map(|s| s.took).max().unwrap_or_default();
+    let rest = steps.iter().rev().take(20).map(|s| s.took).max();
+    eprintln!(
+        "{program} {what}: SUMMARY {} frames on the way, {} pictures of different sizes in them, most bare {bare:.0} px, most cut {cut:.0} px, slowest frame {:.1} ms on the way and {:.1} ms at rest",
+        moving.len(),
+        pictures.len(),
+        ms(slowest),
+        ms(rest.unwrap_or_default())
+    );
+}
+
 #[test]
 #[ignore = "runs real apps; cargo test -p livspeil-live --test real_clients -- --ignored --nocapture"]
 fn firefox_wayland() {
@@ -558,6 +703,22 @@ impl Fx {
     /// One host frame: every known window is drawn through the picture
     /// source, the GPU work is waited for, then the Floor's messages.
     fn frame(&mut self, run: &mut Run) {
+        self.show(run);
+        self.step();
+        self.pictures.maintain();
+    }
+
+    /// One host frame of a motion: as [`Self::frame`], but the desktop goes
+    /// one frame on and no further, as on a screen.
+    fn moving_frame(&mut self, run: &mut Run) {
+        self.show(run);
+        self.nested.pump(&mut self.h.app);
+        self.h.step();
+        self.pictures.maintain();
+    }
+
+    /// Every known window is drawn through the picture source and shown.
+    fn show(&mut self, run: &mut Run) {
         let store = self.nested.store();
         let mut scene = livspeil_ui_core::Scene::default();
         for id in 1..=8 {
@@ -597,8 +758,6 @@ impl Fx {
         });
         // The frame is shown: its refresh answers every window it drew.
         self.pictures.presented(&scene);
-        self.step();
-        self.pictures.maintain();
     }
 }
 
