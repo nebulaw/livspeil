@@ -1134,6 +1134,7 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         self.poll_config();
+        self.app.run_timers(Instant::now());
         if self.blink.poll(Instant::now()) {
             self.request_redraw();
         }
@@ -1156,11 +1157,12 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
         {
             gfx.window.request_redraw();
         }
-        let wake = match (self.pacer.wake(), self.blink.deadline()) {
-            (Wake::Never, None) => None,
-            (Wake::At(t), None) | (Wake::Never, Some(t)) => Some(t),
-            (Wake::At(a), Some(b)) => Some(a.min(b)),
+        let pacer = match self.pacer.wake() {
+            Wake::Never => None,
+            Wake::At(t) => Some(t),
         };
+        let wake = [pacer, self.blink.deadline(), self.app.next_timer()];
+        let wake = wake.into_iter().flatten().min();
         event_loop.set_control_flow(match wake {
             None => ControlFlow::Wait,
             Some(t) => ControlFlow::WaitUntil(t),

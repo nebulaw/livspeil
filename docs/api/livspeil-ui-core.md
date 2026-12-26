@@ -307,6 +307,20 @@ impl App {
     pub fn has_text_measurer(&self) -> bool;
 }
 impl App {
+    /// Run `then` at `at`, or soon after.
+    pub fn at(
+        &mut self,
+        at: Instant,
+        owner: EntityId,
+        key: &'static str,
+        then: impl FnOnce(&mut App) + 'static,
+    );
+    /// When the first timer is due: hosts sleep no longer than that.
+    pub fn next_timer(&self) -> Option<Instant>;
+    /// Run the timers that are due at `now`, the earliest first (hosts, each time they wake).
+    pub fn run_timers(&mut self, now: Instant);
+}
+impl App {
     /// Ask the host for a window action.
     pub fn request_window(&mut self, request: WindowRequest);
     /// Retitle the window.

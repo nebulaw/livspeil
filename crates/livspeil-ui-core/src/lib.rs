@@ -64,6 +64,7 @@ mod paint;
 mod platform;
 mod semantics;
 mod text_measure;
+mod timer;
 mod tree;
 mod window;
 mod wire;

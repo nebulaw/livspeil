@@ -26,6 +26,7 @@ use crate::input::{
 use crate::keymap::{Keymap, actions};
 use crate::layer::{Layers, Task};
 use crate::paint::{PaintInput, PaintStats, Scene, paint};
+use crate::timer::Timer;
 use crate::tree::{Started, Targets, Tree, dump, hit_path, reconcile};
 
 /// Pointer travel (px) before a press becomes a drag.
@@ -179,6 +180,7 @@ pub struct App {
     pub(crate) layers: Layers,
     pub(crate) tasks: Vec<Task>,
     pub(crate) task_seq: u64,
+    pub(crate) timers: Vec<Timer>,
     /// A layer property changed since the last frame.
     pub(crate) positions_changed: bool,
     /// Counter behind the two revisions below.
@@ -269,6 +271,7 @@ impl App {
             layers: Layers::default(),
             tasks: Vec::new(),
             task_seq: 0,
+            timers: Vec::new(),
             positions_changed: false,
             revision: 0,
             content_revision: 0,
@@ -370,6 +373,7 @@ impl App {
             }
         }
         self.tasks.retain(|t| t.owner != id);
+        self.timers.retain(|t| t.owner != id);
         self.subscriptions.remove(&id);
         for sub in self.owned.remove(&id).unwrap_or_default() {
             self.unsubscribe(sub);

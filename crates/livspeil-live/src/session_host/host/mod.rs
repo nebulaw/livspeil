@@ -75,8 +75,9 @@ pub(in crate::session_host) struct Host<R> {
 
 impl<R: SceneRenderer> Host<R> {
     /// How long the loop may sleep: not at all when a frame may be drawn,
-    /// else until the held key's next repeat, the presenter's retry or the
-    /// pictures' next ask for a refused window (at most [`IDLE`]).
+    /// else until the held key's next repeat, the interface's next timer, the
+    /// presenter's retry or the pictures' next ask for a refused window (at
+    /// most [`IDLE`]).
     pub(in crate::session_host) fn wait(&mut self) -> Duration {
         let buffer_free = self
             .st
@@ -107,7 +108,8 @@ impl<R: SceneRenderer> Host<R> {
             .pictures
             .next_retry()
             .map(|at| at.saturating_duration_since(Instant::now()));
-        [retry, pictures]
+        let timer = (self.app.next_timer()).map(|at| at.saturating_duration_since(Instant::now()));
+        [retry, pictures, timer]
             .into_iter()
             .flatten()
             .fold(repeat, Duration::min)
@@ -124,6 +126,7 @@ impl<R: SceneRenderer> Host<R> {
         for event in self.st.input.devices.repeats(self.start.elapsed()) {
             self.app.dispatch(event);
         }
+        self.app.run_timers(Instant::now());
         self.st
             .input
             .move_cursor(self.app.pointer_grab(), self.st.scale, &self.sender);
