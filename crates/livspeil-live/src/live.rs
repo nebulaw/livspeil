@@ -850,9 +850,9 @@ impl Live {
 
     /// The stage shows `surface` at `size` (its frame included), `moving`
     /// while that changes, by hand or by the desktop: its client is told, so
-    /// that it draws for the size its window is seen at and not only for the
-    /// one it is placed at (D117). A window on no stage is seen where it is
-    /// placed.
+    /// that it draws for the sizes its window has on the way and not only for
+    /// the one it is placed at (D117, D118). A window on no stage is seen where
+    /// it is placed.
     ///
     /// One the desktop has just given another size is told by
     /// [`Self::settle_sizes`], when the stage has followed the desktop: what

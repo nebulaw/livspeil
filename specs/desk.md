@@ -246,41 +246,51 @@ How motion behaves (owner's decisions, 2026-12-03):
   round.
 - **What leaves takes no input.** The pointer goes through a window that is
   closing or sent away and meets what is under it.
-- **An app is resized for real while its window changes size** (owner,
-  2026-12-26, D117). A picture is never scaled: it is shown at its own size
-  from the top left, cut off at the frame, by the desktop as by hand. While
-  the desktop takes a window from one size to another, the stage says each
-  frame how large the window is seen (`Stage::ask`, `Show::telling`), and Live
-  asks its app for that size with `resizing`, then for the size it is placed
-  at without it, when the window is there (`Live::seen`); the Floor sends the
-  newest only once the app answered the last.
-  - *Growing*, each way, a window's app is asked for the size the window will
-    have when the picture after this one is there: twice as long ahead as the
-    app took to draw of late (`stage/pace.rs`; 100 ms before it ever answered,
-    and never more than 250 ms). A quick app follows its window closely, and a
-    slow one is asked for nearly the last size at once. It is never asked for
-    less than before, also when its app turns out quicker than was thought.
-  - *Shrinking*, it is asked for the whole size that covers what the window
-    has, down to the last part of a pixel.
-  - So on the way a picture is as large as its window or larger. Where it is
-    smaller (a slow app's first frames, an app of a fixed size) the window's
-    background shows (A108). At rest an app is asked for the nearest whole
-    size, which at a fractional scale can be part of a pixel less (A109).
-  - An app that draws for none of the sizes it is asked in a quarter of a
-    second counts as the slowest.
-  - The time an app takes is measured only while something moves, from a size
-    it was asked for to the picture drawn for it (`Client::drawn_for`); a
-    picture that was there before does not count.
-  - A slow or silent app holds nothing up, and no frame is drawn for it once
-    the window is there. Placed at once (Reduce Motion), an app is asked for
-    the last size only.
-  - A window held by its title bar, or leaving for another workspace, keeps
-    the size it has, also one that leaves on its way to another, and its app
-    hears of its new place when it is there.
+- **A window and what is in it are one thing** (owner, 2026-12-26, D117 and
+  D118). A picture is never scaled. While the desktop takes a window from one
+  size to another, its app is asked for the sizes on the way with `resizing`
+  (`Stage::ask`, `Show::telling`, `Live::seen`; the Floor sends the newest
+  only once the app answered the last), and the window is shown where its app
+  has drawn for (`stage/trail.rs`): frame and picture are the same size in
+  every frame.
+  - *The trail.* The stage keeps what the app was asked, each step a place
+    and a size in whole pixels. When a picture drawn for a step is there
+    (`Client::drawn_for`), the window is shown at that step; steps the app
+    passed over are dropped. An app that draws every frame has its window
+    move every frame, one that draws every other frame in steps twice as
+    large.
+  - *On time.* The app is asked for the step the clock will have reached when
+    it has drawn: as long ahead as it took at least of late, when it answered
+    in time (not ahead at all before it is known), the same from the first
+    step of a way to the last. So a window whose app keeps its pace is where
+    the clock has it, none is shown before its time, and tiles stay together;
+    where two apps are not equally quick their edges part for a moment. A slow
+    app's window that is turned round goes on for the step its app is drawing.
+  - *Whole pixels.* A step's size is whole, as a picture is. An edge that is
+    where it goes already stays there (a tile that grows to the left keeps
+    its right edge), and the other takes what rounding moves.
+  - *Patience.* An app has 100 ms to draw for a step, counted from when it
+    could hear of it (when it had answered the last). After that the window
+    goes on without its picture, which is then cut off or leaves part of the
+    window bare (A108). An app that did not answer in time has its window go
+    by the clock the next time, and is asked for what the clock has; when it
+    answers in time again, its window waits for it again.
+  - *The end.* When the clock has the window at rest, the last step is its
+    place; its app hears the size without `resizing` when the window is
+    there.
+  - *Not on a trail:* a window whose content is no picture (`drawn_for` is
+    none: it is laid out at any size and has nothing to wait for), one
+    resized by hand (it follows the pointer, and its picture is cut off or
+    leaves part bare, as before), one held by its title bar, one that leaves
+    or closes (each stays where it is seen, at that size), and one placed at
+    once (Reduce Motion): its app is asked for that size and no other.
+  - An app that draws in steps of its own (a terminal in whole cells) leaves
+    a strip narrower than one step, on the way as at rest. At rest an app is
+    asked for the nearest whole size, which at a fractional scale can be part
+    of a pixel off (A109).
   - In the frame the desktop gives a window another size its app is told
     once, after the stage has followed (`Live::settle_sizes`). A change of the
-    keyboard focus reaches a window on its way at once, with the size it is
-    seen at (A99).
+    keyboard focus reaches a window on its way at once (A99).
 - **Reduce Motion keeps fades**: windows are placed at once, but opening,
   closing and sending fade; a workspace switch is a crossfade.
 - **Workspaces are groups**, one per workspace, always mounted and placed

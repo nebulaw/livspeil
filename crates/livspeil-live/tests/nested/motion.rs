@@ -133,11 +133,24 @@ fn frames(fx: &mut Fx, mut check: impl FnMut(&mut Fx, &Seen, usize)) -> Seen {
     panic!("it never comes to rest");
 }
 
-/// Whether the picture covers the window's content: a picture is whole
-/// pixels, and its app is asked for the whole size that covers.
+/// Whether the picture covers the window's content.
 fn covers(seen: &Seen) -> bool {
     let (p, c) = (seen.picture, seen.content);
     p.width > c.width - 0.01 && p.height > c.height - 0.01
+}
+
+/// Whether the picture is as large as the window's content: the window is
+/// shown where its app has drawn for (D118). At a fractional scale that is to
+/// one real pixel, also at rest (A109).
+fn fills(fx: &Fx, seen: &Seen) -> bool {
+    let scale = fx.h.app.scale_factor();
+    let grain = if scale.fract() == 0.0 {
+        0.01
+    } else {
+        1.0 / scale + 0.01
+    };
+    let (p, c) = (seen.picture, seen.content);
+    (p.width - c.width).abs() < grain && (p.height - c.height).abs() < grain
 }
 
 /// The size of the content of window `id` as the desktop has it, on whatever
@@ -156,10 +169,17 @@ fn n238_an_app_is_asked_for_each_size_on_the_way_and_never_scaled() {
     let (mut fx, i, id) = opened((0, 0));
     let from = fx.client(i).history.len();
     command(&mut fx, Command::Fill(id));
-    let rest = frames(&mut fx, |_, seen, n| {
-        // It is asked ahead: from its second picture on nothing is bare.
-        assert!(n < 3 || covers(seen), "frame {n}: {seen:?}");
+    let mut sizes = Vec::new();
+    let rest = frames(&mut fx, |fx, seen, n| {
+        // The window is as large as its app's picture, from the first frame.
+        assert!(fills(fx, seen), "frame {n}: {seen:?}");
+        sizes.push(seen.content.width);
     });
+    sizes.dedup();
+    assert!(
+        sizes.len() > 8,
+        "it grows with its app, step by step: {sizes:?}"
+    );
     let filled = placed(&fx, id);
     assert_eq!((rest.picture.width, rest.picture.height), drawn(&fx));
     assert_eq!(drawn(&fx), (filled.0 as f32, filled.1 as f32));
@@ -169,14 +189,14 @@ fn n238_an_app_is_asked_for_each_size_on_the_way_and_never_scaled() {
     assert!(way.len() >= 4, "sizes on the way: {way:?}");
     assert!(way.iter().all(|c| c.2), "each on its way: {way:?}");
     assert!(way.is_sorted_by(|a, b| a.0 <= b.0 && a.1 <= b.1), "{way:?}");
-    assert!(way[0].0 > 480 && way[0].0 < filled.0, "the first: {way:?}");
+    assert!(way[1].0 > 480 && way[1].0 < filled.0, "the first: {way:?}");
     assert!(way.windows(2).all(|w| w[0] != w[1]), "none twice: {way:?}");
 
-    // Back: asked for no more than it has, so its picture covers all the way.
+    // And back.
     let from = fx.client(i).history.len();
     command(&mut fx, Command::Restore(id));
-    frames(&mut fx, |_, seen, n| {
-        assert!(covers(seen), "frame {n}: {seen:?}")
+    frames(&mut fx, |fx, seen, n| {
+        assert!(fills(fx, seen), "frame {n}: {seen:?}")
     });
     let told_shrinking = told(&fx, i, from);
     let (last, way) = told_shrinking.split_last().expect("told");
@@ -199,19 +219,19 @@ fn n239_a_window_turned_round_half_way_is_asked_back_from_there() {
     for _ in 0..3 {
         talk(&mut fx);
     }
-    let before = told(&fx, i, 0);
+    let filled = placed(&fx, id);
     let from = fx.client(i).history.len();
     command(&mut fx, Command::Restore(id));
-    frames(&mut fx, |_, seen, n| {
-        assert!(covers(seen), "frame {n}: {seen:?}")
+    frames(&mut fx, |fx, seen, n| {
+        assert!(fills(fx, seen), "frame {n}: {seen:?}")
     });
     let way = told(&fx, i, from);
-    let out = before.last().expect("asked on the way out");
+    // It never gets where it was going, and from where it turns it shrinks.
+    assert!(way.iter().all(|c| c.0 < filled.0), "{way:?}");
     assert!(
-        way[0].0 <= out.0 && way[0].1 <= out.1,
-        "no further: {way:?}"
+        way[1..].is_sorted_by(|a, b| a.0 >= b.0 && a.1 >= b.1),
+        "{way:?}"
     );
-    assert!(way.is_sorted_by(|a, b| a.0 >= b.0 && a.1 >= b.1), "{way:?}");
     assert_eq!(way.last(), Some(&(480, 300, false)));
 }
 
@@ -477,8 +497,8 @@ fn n249_at_a_fractional_scale_an_app_is_asked_for_whole_pixels() {
     assert!(tile.width.fract() > 0.5, "no whole number: {tile:?}");
     let from = fx.client(i).history.len();
     command(&mut fx, Command::SetLayout(livspeil_desk::Layout::Floating));
-    frames(&mut fx, |_, seen, n| {
-        assert!(covers(seen), "frame {n}: {seen:?}")
+    frames(&mut fx, |fx, seen, n| {
+        assert!(fills(fx, seen), "frame {n}: {seen:?}")
     });
     assert!(told(&fx, i, from).len() >= 4);
 }

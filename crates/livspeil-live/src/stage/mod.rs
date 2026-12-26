@@ -8,9 +8,11 @@
 //! alone knows where everything is seen. A window or a workspace moves in no
 //! other way.
 //!
-//! The stage also says what size each window is seen at, a little ahead while
-//! the desktop takes it to another, and its app draws for that
-//! ([`Show::telling`], D117): a picture is never scaled.
+//! A window and what its app shows in it are one thing. While the desktop
+//! takes a window to another size, the stage asks its app for the sizes on the
+//! way ([`Stage::ask`], [`Show::telling`]) and shows the window where the app
+//! has drawn for ([`trail::Trail`], D118): a picture is never scaled, and it
+//! fills its window.
 //!
 //! ```text
 //! root
@@ -21,12 +23,13 @@
 //! ```
 
 mod changes;
-mod pace;
 mod show;
 mod strip;
 #[cfg(test)]
 mod tests;
+mod trail;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
 use livspeil_desk::{Rect, Size, SurfaceId, WorkspaceId};
@@ -39,57 +42,51 @@ use livspeil_ui_theme::MotionConfig;
 pub(crate) use changes::Desk;
 use changes::{Book, Moves};
 pub(crate) use show::{SharedShow, Show, drive};
+use trail::Trail;
 
-/// What an app is asked to draw for (D117).
+/// Lengths less than this apart are the same: nobody sees it, and a length
+/// that does not change comes out of a motion that far off.
+const SAME: f32 = 0.01;
+
+/// What the app of a window is asked to draw for (D118).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Ask {
-    /// The size of its whole window.
-    size: Size,
-    /// Whether the window is on its way to another size.
-    moving: bool,
-    /// Whether the desktop takes it there: `size` is one it will have.
-    ahead: bool,
+enum Ask {
+    /// The pointer has the window at this size, and more sizes follow.
+    ByHand(Size),
+    /// The window is where it goes, held, or leaving: this size and no other.
+    There(Size),
+    /// The desktop takes it to another size: the size of this rect, where the
+    /// window is shown when its app has drawn for it.
+    OnTheWay(Rect),
+    /// The clock has it at rest here, and it is still shown on its way: the
+    /// last step.
+    Arriving(Rect),
 }
 
-impl Ask {
-    fn by_hand(size: Size) -> Self {
-        Ask {
-            size,
-            moving: true,
-            ahead: false,
-        }
-    }
-
-    fn at_rest(size: Size) -> Self {
-        Ask {
-            size,
-            moving: false,
-            ahead: false,
-        }
-    }
-
-    fn on_the_way(size: Size) -> Self {
-        Ask {
-            size,
-            moving: true,
-            ahead: true,
-        }
-    }
+/// One way of a window on its way, `length` long from `start`, in whole
+/// pixels as a picture is, where it goes to `to_length` from `to_start`: the
+/// last pixel is the length it goes to. An edge that is where it goes already
+/// stays there, and the other takes what rounding moves.
+fn whole_span(start: f32, length: f32, to_start: f32, to_length: f32) -> (f32, f32) {
+    let whole = if (length - to_length).abs() < 0.5 {
+        to_length
+    } else {
+        length.round().max(1.0)
+    };
+    let (end, to_end) = (start + length, to_start + to_length);
+    let far_rests = (end - to_end).abs() <= SAME && (start - to_start).abs() > SAME;
+    (if far_rests { to_end - whole } else { start }, whole)
 }
 
 /// How a window is seen now, in its workspace.
 #[derive(Clone, Copy, Debug)]
 struct Seen {
     frame: Rect,
-    /// The size it is to have.
-    to: Size,
     /// About the centre.
     scale: Vec2,
     opacity: f32,
     /// The pointer goes through it.
     inert: bool,
-    /// It is on its way to another size, however little is left of the way.
-    resizing: bool,
 }
 
 /// The scene of the desktop and the rules that write it.
@@ -100,6 +97,13 @@ pub(crate) struct Stage {
     moves: Moves,
     /// The settings `tree` and `moves` follow.
     config: MotionConfig,
+    /// The time of the last tick.
+    now: Duration,
+    /// What each window's app was asked on its way to another size, and how
+    /// long it takes to draw.
+    trails: BTreeMap<NodeId, Trail>,
+    /// The windows a trail shows elsewhere since [`Self::take_moved`].
+    trailed: BTreeSet<NodeId>,
 }
 
 impl Stage {
@@ -122,15 +126,31 @@ impl Stage {
         };
         let changes = self.book.follow(desk, self.moves, &shown_at);
         self.apply(changes);
+        self.leave_trails();
+    }
+
+    /// Windows that left or closed while they were shown after their apps
+    /// stay where they are seen, at the size their picture is for; those that
+    /// are gone are forgotten.
+    fn leave_trails(&mut self) {
+        let tree = &self.tree;
+        self.trails.retain(|node, _| tree.flags(*node).is_some());
+        let left = self.trails.iter().filter_map(|(node, trail)| {
+            let inert = tree.flags(*node)?.contains(NodeFlags::INERT);
+            trail.shown().filter(|_| inert).map(|rect| (*node, rect))
+        });
+        for (node, rect) in left.collect::<Vec<_>>() {
+            self.apply(vec![changes::stay(node, rect)]);
+            self.end_trail(node);
+        }
     }
 
     /// The pointer takes window `id`: it stops where it is seen. Returns
     /// where that is. With `dim` it lets what is behind it show through.
     pub(crate) fn hold(&mut self, id: SurfaceId, dim: bool) -> Option<Rect> {
-        let seen = self
-            .book
-            .node(id)
-            .and_then(|n| changes::seen(&self.tree, n))?;
+        let node = self.book.node(id)?;
+        let seen = self.seen(node)?.frame;
+        self.end_trail(node);
         let changes = self.book.hold(id, seen, dim);
         self.apply(changes);
         Some(seen)
@@ -178,13 +198,15 @@ impl Stage {
     pub(crate) fn tick(&mut self, now: Duration) -> bool {
         // A clock that went back moves nothing; the next tick is right again.
         let _ = self.tree.tick(now);
+        self.now = now;
         self.settle();
-        self.tree.is_animating()
+        self.walk_trails();
+        self.is_moving()
     }
 
-    /// Whether anything moves.
+    /// Whether anything moves, by the clock or after its app.
     pub(crate) fn is_moving(&self) -> bool {
-        self.tree.is_animating()
+        self.tree.is_animating() || self.trails.values().any(|t| t.shown().is_some())
     }
 
     fn node(&self, id: SurfaceId) -> Option<NodeId> {
@@ -220,24 +242,26 @@ impl Stage {
         self.book.take_arrived()
     }
 
-    /// How `node` is seen now; `None` once it is gone.
+    /// How the window of `node` is seen now: where the clock has it, or while
+    /// it is on its way to another size where its app has drawn for.
     fn seen(&self, node: NodeId) -> Option<Seen> {
-        let frame = changes::seen(&self.tree, node)?;
-        let (Prop::Scale(scale), Prop::Opacity(opacity), Prop::Dim(dim), Prop::Frame(to)) = (
+        let clock = changes::seen(&self.tree, node)?;
+        let (Prop::Scale(scale), Prop::Opacity(opacity), Prop::Dim(dim), Prop::Translate(by)) = (
             self.tree.shown(node, PropKind::Scale)?,
             self.tree.shown(node, PropKind::Opacity)?,
             self.tree.shown(node, PropKind::Dim)?,
-            self.tree.model(node, PropKind::Frame)?,
+            self.tree.shown(node, PropKind::Translate)?,
         ) else {
             return None;
         };
-        let far = |now: f32, then: f32| (now - then).abs() > pace::SAME;
+        let trailed = self.trails.get(&node).and_then(Trail::shown);
+        let frame = trailed.map_or(clock, |r| {
+            Rect::new(r.x + by.x, r.y + by.y, r.width, r.height)
+        });
         Some(Seen {
             frame,
             scale,
-            to: Size::new(to.width, to.height),
             opacity: opacity * (1.0 - dim),
-            resizing: far(frame.width, to.width) || far(frame.height, to.height),
             inert: self.tree.flags(node)?.contains(NodeFlags::INERT),
         })
     }
@@ -248,44 +272,144 @@ impl Stage {
         self.moves.spaces = false;
     }
 
-    /// What the app of window `id`, seen as `seen`, is asked to draw for now.
-    /// `lead` is how long it takes to draw, `said` the size it was asked for
-    /// last.
+    /// What the app of window `id` is asked to draw for now.
     ///
     /// By hand, and where the window is not on its way to another size, that
-    /// is the size it has; one that leaves or closes keeps the size it had
-    /// then. While the desktop takes it to another it is one that
-    /// covers the window when the app has drawn ([`pace::length`]): a picture
-    /// larger than its window is cut off at the frame, and a smaller one would
-    /// leave part of the window bare.
-    fn ask(&self, id: SurfaceId, seen: &Seen, lead: Duration, said: Option<Size>) -> Ask {
-        let now = Size::new(seen.frame.width, seen.frame.height);
-        if self.is_sized(id) {
-            return Ask::by_hand(now);
+    /// is the size it has; one that is held, leaves or closes keeps the size
+    /// it had then. While the desktop takes it to another, it is the size of
+    /// the step the clock will have reached when the app has drawn
+    /// ([`Trail::lead`]), in whole pixels as a picture is, and the window is
+    /// shown at that step when the picture is there ([`Self::asked`]).
+    fn ask(&mut self, id: SurfaceId) -> Option<Ask> {
+        let node = self.node(id)?;
+        let frame = self.frame_in(node, Duration::ZERO)?;
+        let Prop::Frame(to) = self.tree.model(node, PropKind::Frame)? else {
+            return None;
+        };
+        let inert = self.tree.flags(node)?.contains(NodeFlags::INERT);
+        if self.is_sized(id) || self.is_held(id) || inert {
+            self.end_trail(node);
+            let by_hand = self.is_sized(id);
+            let size = Size::new(frame.width, frame.height);
+            let kept = Size::new(to.width, to.height);
+            return Some(if by_hand {
+                Ask::ByHand(size)
+            } else {
+                Ask::There(kept)
+            });
         }
-        // One that leaves keeps the size it had, while its speed runs out.
-        if !seen.resizing || seen.inert {
-            return Ask::at_rest(seen.to);
+        if let Some(rest) = self.rest(node) {
+            let size = Size::new(rest.width, rest.height);
+            let behind = self.is_behind(id);
+            return Some(if behind {
+                Ask::Arriving(rest)
+            } else {
+                Ask::There(size)
+            });
         }
-        let (to, ahead) = (seen.to, self.size_in(id, lead).unwrap_or(seen.to));
-        Ask::on_the_way(Size::new(
-            pace::length(now.width, ahead.width, to.width, said.map(|s| s.width)),
-            pace::length(now.height, ahead.height, to.height, said.map(|s| s.height)),
-        ))
+        let lead = self.trails.entry(node).or_default().lead();
+        let ahead = self.frame_in(node, lead)?;
+        let (x, width) = whole_span(ahead.x, ahead.width, to.x, to.width);
+        let (y, height) = whole_span(ahead.y, ahead.height, to.y, to.height);
+        Some(Ask::OnTheWay(Rect::new(x, y, width, height)))
     }
 
-    /// How large window `id` will be seen `ahead` from now, if nothing changes
-    /// until then.
-    fn size_in(&self, id: SurfaceId, ahead: Duration) -> Option<Size> {
-        match self.tree.shown_in(self.node(id)?, PropKind::Frame, ahead)? {
-            Prop::Frame(frame) => Some(Size::new(frame.width, frame.height)),
+    /// Where the clock has the window of `node` at rest, if it has: at the
+    /// size it goes to.
+    fn rest(&self, node: NodeId) -> Option<Rect> {
+        let frame = self.frame_in(node, Duration::ZERO)?;
+        let Prop::Frame(to) = self.tree.model(node, PropKind::Frame)? else {
+            return None;
+        };
+        let near = |a: f32, b: f32| (a - b).abs() <= SAME;
+        let there = near(frame.width, to.width) && near(frame.height, to.height);
+        there.then(|| Rect::new(frame.x, frame.y, to.width, to.height))
+    }
+
+    /// The app of window `id` was asked for `content`, which is what a window
+    /// at `rect` holds ([`Ask::OnTheWay`], [`Ask::Arriving`]): the window is
+    /// shown there when the app has drawn for it.
+    fn asked(&mut self, id: SurfaceId, rect: Rect, content: Size) {
+        let Some(node) = self.node(id) else {
+            return;
+        };
+        let Some(from) = self.frame_in(node, Duration::ZERO) else {
+            return;
+        };
+        let trail = self.trails.entry(node).or_default();
+        trail.asked(from, rect, content, self.now);
+        self.trailed.insert(node);
+        self.arrive(node);
+    }
+
+    /// The picture of window `id` that is there now was drawn for `content`.
+    fn drew(&mut self, id: SurfaceId, content: Size) {
+        let Some(node) = self.node(id) else {
+            return;
+        };
+        if self.trails.entry(node).or_default().drew(content, self.now) {
+            self.trailed.insert(node);
+        }
+        self.arrive(node);
+    }
+
+    /// Whether window `id` is still shown on its way, after its app.
+    fn is_behind(&self, id: SurfaceId) -> bool {
+        let trail = self.node(id).and_then(|node| self.trails.get(&node));
+        trail.is_some_and(|trail| trail.shown().is_some())
+    }
+
+    /// Steps that waited long enough are taken, and windows that are where
+    /// the clock has them at rest have arrived. Every window still on its way
+    /// is looked at again.
+    fn walk_trails(&mut self) {
+        let tree = &self.tree;
+        self.trails.retain(|node, _| tree.flags(*node).is_some());
+        let behind = self.trails.iter().filter(|(_, t)| t.shown().is_some());
+        let nodes: Vec<NodeId> = behind.map(|(node, _)| *node).collect();
+        for node in nodes {
+            if let Some(trail) = self.trails.get_mut(&node) {
+                trail.wait(self.now);
+            }
+            self.trailed.insert(node);
+            self.arrive(node);
+        }
+    }
+
+    /// The window of `node` has arrived, if it is shown where the clock has
+    /// it at rest.
+    fn arrive(&mut self, node: NodeId) {
+        let Some(rest) = self.rest(node) else {
+            return;
+        };
+        if self.trails.get_mut(&node).is_some_and(|t| t.arrive(rest)) {
+            self.trailed.insert(node);
+        }
+    }
+
+    /// The window of `node` goes by the clock from now on.
+    fn end_trail(&mut self, node: NodeId) {
+        let behind = self.trails.get_mut(&node).filter(|t| t.shown().is_some());
+        if let Some(trail) = behind {
+            trail.end();
+            self.trailed.insert(node);
+        }
+    }
+
+    /// Where the clock has the frame of `node` in `ahead` from now, if nothing
+    /// changes until then.
+    fn frame_in(&self, node: NodeId, ahead: Duration) -> Option<Rect> {
+        match self.tree.shown_in(node, PropKind::Frame, ahead)? {
+            Prop::Frame(r) => Some(Rect::new(r.x, r.y, r.width, r.height)),
             _ => None,
         }
     }
 
     /// The nodes seen differently since the last call.
     pub(crate) fn take_moved(&mut self) -> Vec<NodeId> {
-        self.tree.take_moved()
+        let mut moved = std::mem::take(&mut self.trailed);
+        moved.extend(self.tree.take_moved());
+        moved.into_iter().collect()
     }
 
     fn apply(&mut self, changes: Vec<Change>) {

@@ -223,7 +223,7 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
-    /// The size of content that [`Client::content`] of `surface` was drawn for, if it is a picture drawn for one size: the stage learns from it how long the client takes to draw, to ask it that much ahead while its window changes size (D117).
+    /// The size of content that [`Client::content`] of `surface` was drawn for, if it is a picture drawn for one size: while the desktop changes its window's size, the window is shown where this says the picture is for (D118).
     fn drawn_for(&self, _surface: SurfaceId) -> Option<Size>;
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
     fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;

@@ -248,7 +248,7 @@ impl Render for WindowView {
             .live
             .update(cx, |l, _| (l.content(id, &theme), l.drawn_for(id)));
         if let Some(drawn_for) = drawn_for {
-            self.shared.stage.borrow_mut().drew(id, drawn_for);
+            self.shared.stage.borrow_mut().drew(cx, id, drawn_for);
         }
         let drawing = *self.shared.drawing.read(cx);
         let (surface, focused, interactive) = (&self.surface, self.focused, !self.leaving);

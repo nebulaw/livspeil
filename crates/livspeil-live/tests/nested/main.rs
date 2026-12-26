@@ -275,15 +275,13 @@ fn n22_the_desk_rect_becomes_a_configure_of_the_content() {
             .state
             .is_some_and(|s| s.contains(XdgState::TILED))
     });
+    // It hears the size of its tile when its window is there (D118).
     let rect = fx.window("one").expect("window").rect();
-    let asked = fx.client(i).asked;
-    assert_eq!(
-        asked,
-        (
-            Some(rect.width.round() as u32),
-            Some((rect.height - TITLE_BAR).round() as u32)
-        )
+    let tile = (
+        Some(rect.width.round() as u32),
+        Some((rect.height - TITLE_BAR).round() as u32),
     );
+    fx.until("the size of its tile", |fx| fx.client(i).asked == tile);
 }
 
 #[test]

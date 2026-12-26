@@ -79,9 +79,10 @@ pub trait Client {
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
 
     /// The size of content that [`Client::content`] of `surface` was drawn for,
-    /// if it is a picture drawn for one size: the stage learns from it how long
-    /// the client takes to draw, to ask it that much ahead while its window
-    /// changes size (D117). `None` for content that is laid out at any size.
+    /// if it is a picture drawn for one size: while the desktop changes its
+    /// window's size, the window is shown where this says the picture is for
+    /// (D118). `None` for content that is laid out at any size: such a window
+    /// goes by the clock.
     fn drawn_for(&self, _surface: SurfaceId) -> Option<Size> {
         None
     }
