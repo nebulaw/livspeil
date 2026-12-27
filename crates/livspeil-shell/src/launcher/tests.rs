@@ -24,6 +24,7 @@ struct Fx {
     h: TestHost,
     shell: Shell,
     core: CoreEnd,
+    toasts: View<Toasts>,
 }
 
 /// An empty desktop, as the core tells it.
@@ -71,6 +72,7 @@ fn fixture(catalog: Catalog) -> Fx {
         h: TestHost::new(app, Size::new(800.0, 600.0)),
         shell,
         core,
+        toasts,
     };
     f.hear();
     f
@@ -178,6 +180,79 @@ fn an_app_is_asked_for_by_its_id_and_remembered_once_it_started() {
     f.core.answer(*start, Ok(()));
     f.hear();
     assert_eq!(f.shell.recents(&f.h.app), ["two.desktop"]);
+}
+
+/// A core that has too much to do to take the request hears it later; until
+/// then the launcher stays closed.
+#[test]
+fn closed_while_the_core_is_busy_it_stays_closed() {
+    let mut f = two();
+    f.tell(Change::Launcher(true));
+    let core = f.shell.core;
+    for _ in 0..ASKS {
+        ask(&mut f.h.app, core, Ask::AddWorkspace).unwrap();
+    }
+    f.key("escape");
+    for (ask, what) in f.asked() {
+        assert_eq!(what, Ask::AddWorkspace);
+        f.core.answer(ask, Ok(()));
+    }
+    f.hear();
+    assert!(!f.open(), "it opened by itself");
+    let [(close, Ask::ShowLauncher(false))] = f.asked()[..] else {
+        panic!("it asks again");
+    };
+    f.core.tell(vec![Change::Launcher(false)]);
+    f.core.answer(close, Ok(()));
+    f.tell(Change::Launcher(true));
+    assert!(f.open());
+}
+
+/// The core closed it and opened it again before the shell read anything, and
+/// the shell fell behind: the state is as it was, and it is open again.
+#[test]
+fn opened_again_unseen_it_is_open() {
+    let mut f = two();
+    f.tell(Change::Launcher(true));
+    f.key("escape");
+    let [(close, _)] = f.asked()[..] else {
+        panic!("it asks once");
+    };
+    f.core.tell(vec![Change::Launcher(false)]);
+    f.core.answer(close, Ok(()));
+    f.core.tell(vec![Change::Launcher(true)]);
+    // One more than there is room for beside those three: the state is told,
+    // and it is the one the shell has.
+    for i in 0..TOLD - 2 {
+        f.core.tell(vec![Change::StartsApps(i % 2 == 1)]);
+    }
+    f.hear();
+    assert!(f.open());
+}
+
+/// An app that fails again is told once, and no longer once one starts.
+#[test]
+fn a_notice_does_not_stack_and_goes_when_an_app_starts() {
+    let mut f = two();
+    let start = |f: &mut Fx, result: Result<(), Refusal>| {
+        // Never until idle: a notice goes by itself after a while.
+        f.core.tell(vec![Change::Launcher(true)]);
+        f.shell.hear(&mut f.h.app);
+        f.briefly();
+        f.h.key("enter");
+        f.core.tell(vec![Change::Launcher(false)]);
+        for (ask, what) in f.asked() {
+            let start = matches!(what, Ask::Start(_));
+            f.core
+                .answer(ask, if start { result.clone() } else { Ok(()) });
+        }
+        f.shell.hear(&mut f.h.app);
+        f.briefly();
+        f.toasts.read(&f.h.app).active().len()
+    };
+    assert_eq!(start(&mut f, Err(Refusal::NotInstalled)), 1);
+    assert_eq!(start(&mut f, Err(Refusal::NotInstalled)), 1, "it stacks");
+    assert_eq!(start(&mut f, Ok(())), 0, "it stays");
 }
 
 /// Each refusal says which app and why, and is not remembered.

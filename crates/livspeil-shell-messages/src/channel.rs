@@ -99,10 +99,15 @@ impl CoreEnd {
 
     /// The next thing the shell asks, to be done and then answered
     /// ([`CoreEnd::answer`]). `None` also while the shell does not read its
-    /// answers, so that they cannot pile up.
+    /// answers, so that they cannot pile up. Changes it has not read hold
+    /// nothing back: they do not pile up, and nothing would say when to go on.
     pub fn next_ask(&mut self) -> Option<(AskId, Ask)> {
         loop {
-            if lock(&self.queues.told).len() >= TOLD {
+            let answers = lock(&self.queues.told)
+                .iter()
+                .filter(|told| matches!(told, Told::Answer { .. }))
+                .count();
+            if answers >= TOLD {
                 return None;
             }
             let sent = lock(&self.queues.sent).pop_front();

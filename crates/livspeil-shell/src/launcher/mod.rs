@@ -87,8 +87,18 @@ struct State {
     offer: Rc<RefCell<Offer>>,
     /// No answer yet; at most as many as the core lets wait.
     starting: Vec<Starting>,
-    /// The person closed it, and the core did not answer yet.
-    closing: Option<AskId>,
+    closing: Closing,
+}
+
+/// The person closed it, and the core is to agree.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Closing {
+    /// It did, or it was the core's word.
+    No,
+    /// It takes no more requests now: it is asked once it has answered some.
+    Wanted,
+    /// It did not answer yet.
+    Asked(AskId),
 }
 
 /// The launcher: a handle.
@@ -119,7 +129,7 @@ impl Launcher {
         let state = app.new_model(State {
             offer: Rc::clone(&offer),
             starting: Vec::new(),
-            closing: None,
+            closing: Closing::No,
         });
         let source = {
             let offer = Rc::clone(&offer);
@@ -169,7 +179,11 @@ impl Launcher {
             return;
         };
         let (open, starts_apps) = (state.launcher, state.starts_apps);
-        if self.state.read(app).closing.is_some() || open == self.is_open(app) {
+        let closing = self.state.read(app).closing;
+        if closing == Closing::Wanted {
+            closed(app, self.core, self.state);
+        }
+        if closing != Closing::No || open == self.is_open(app) {
             return;
         }
         if open {
@@ -185,7 +199,10 @@ impl Launcher {
     /// The core answered `ask`; whether it was the launcher's.
     pub(crate) fn answered(self, app: &mut App, ask: AskId, result: &Result<(), Refusal>) -> bool {
         let (closing, starting) = self.state.update(app, |s, _| {
-            let closing = s.closing.take_if(|closing| *closing == ask).is_some();
+            let closing = s.closing == Closing::Asked(ask);
+            if closing {
+                s.closing = Closing::No;
+            }
             let starting = s.starting.iter().position(|s| s.ask == ask);
             (closing, starting.map(|at| s.starting.remove(at)))
         });
@@ -236,13 +253,14 @@ fn start(
 }
 
 /// It closed. If that was not the core's word, the core is asked to agree.
-/// One that takes no more requests does not run; it opens again with it.
 fn closed(app: &mut App, core: Model<Core>, state: Model<State>) {
     let open = core.read(app).end.state().is_some_and(|s| s.launcher);
-    if open {
-        let closing = ask(app, core, Ask::ShowLauncher(false)).ok();
-        state.update(app, |s, _| s.closing = closing);
-    }
+    let closing = if open {
+        ask(app, core, Ask::ShowLauncher(false)).map_or(Closing::Wanted, Closing::Asked)
+    } else {
+        Closing::No
+    };
+    state.update(app, |s, _| s.closing = closing);
 }
 
 #[cfg(test)]

@@ -585,7 +585,7 @@ reasons to replace the existing Floor ledger.
 
 Shell restart is not survivable today: `Live` owns the Desk and client
 routes, `Nested` owns the Floor server receiver and picture store, and
-`Mounted` owns the shell views, launcher, modes and toasts in the same
+`Mounted` owns the shell, modes and toasts in the same
 process. Dropping that process drops the server and its client connections;
 only remembered floating places are persisted. The future private protocol
 must therefore let a new Shell attach to a still-running Core, read a

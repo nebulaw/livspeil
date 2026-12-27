@@ -330,7 +330,7 @@ and htop (`Terminal=true`).
 | K06 | No hook (augmented Live): open, Enter | Lists the apps with the note "Apps start only in nested Live"; Enter closes, starts nothing, remembers nothing, and a notice says "Apps start only in nested Live (make nested)" |
 | K07 | The hook fails | A notice "App not started", "Foot: <the error>"; nothing remembered |
 | K08 | Open, then Escape, frame by frame | Grows from 97% and fades in over about 150 ms, never above 100%; fades out (to 97%) in about 100 ms, faster than it came; gone after the leave time |
-| K09 | Type and Enter two frames after mod+Space, while it still fades in; Reduce Motion on | The app starts at once; under Reduce Motion it is seen only at its full size, fading |
+| K09 | Type and Enter two frames after mod+Space, while it still fades in; Reduce Motion on | The app starts with the next picture; under Reduce Motion it is seen only at its full size, fading |
 | K10 | Goldens (`tests/goldens.rs`): open with nothing typed and two recent apps; open in augmented Live with "te" typed and the second row selected | The pictures (`goldens/launcher-recent.png`, `goldens/launcher-query.png`) match |
 | K11 | The pointer over a row; a click; a slow second click; quick clicks on two rows; Enter; a double click (`in_a_launcher_a_click_selects_and_a_double_click_chooses`, the picker's tests) | Nothing changes; the row is selected and the keyboard stays in the query; still open both times; Enter and the double click open the selected one |
 | K20 | Desktop entries: names, generic names, keywords, `Terminal`, escapes, spaces around `=`, localised keys and other groups | Read as written; `Name[de]` and `[Desktop Action]` keys ignored |
@@ -348,6 +348,8 @@ and htop (`Terminal=true`).
 | K32 | Two letters typed before the launcher was first drawn; then more | The app gets none of them; the later ones filter (the first are lost, A117) |
 | K33 | The app is removed while the launcher shows it; Enter | "App not started", "Foot: it is not installed"; nothing is started or remembered |
 | K34 | The core opens and closes the launcher; the person closes it, and the core says something else before it heard | It follows the core, and does not open again until the core opens it anew, also when all of that is read at once or the shell fell behind |
+| K39 | Escape while the core takes no more requests; the core closes and opens it unseen by a shell that fell behind | It stays closed and asks again; it is open |
+| K40 | An app fails twice, then one starts | One notice; none |
 | K35 | Enter on an app | The core is asked to close the launcher and to start `two.desktop`; it is remembered once it started |
 | K36 | The start is refused in each way; the core takes no more requests | A toast with the app and the reason; nothing remembered |
 | K37 | Another app is installed, and read, while the list is up; Enter | The app of the row that is lit starts |
@@ -630,6 +632,7 @@ without the Xwayland binary.
 | Q2 | Tell what the shell knows | Nothing is sent |
 | Q3 | A shell that does not read, 768 changes | The queue stays bounded; it reads one snapshot, and every answer after it |
 | Q4 | A message is lost, then an answer comes | It keeps what it had, asks for everything, and hears the answer after it |
+| Q20 | A request while 256 changes wait to be read | It is heard, and answered |
 | Q5 | 64 requests, one more; a shell that asks and never reads | `Busy`; the core stops hearing it until it reads; no answer is lost |
 | Q6 | Every message to bytes and back | The same |
 | Q7 | Send a window away through the shell | "Done" is read after the change; the journal names the shell |

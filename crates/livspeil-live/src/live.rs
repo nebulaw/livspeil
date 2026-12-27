@@ -180,7 +180,7 @@ impl Popup {
 
 /// What a system notice is about. Notices of one kind do not stack: a
 /// second one while the first is shown is the same notice.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Topic {
     /// No tile has room for another window.
     TilesFull,

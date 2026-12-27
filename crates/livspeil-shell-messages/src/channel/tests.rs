@@ -162,9 +162,26 @@ fn asks_and_answers_are_bounded() {
             answered += 1;
         }
     }
-    assert!(lock(&core.queues.told).len() <= TOLD);
+    let waiting = lock(&core.queues.told).len();
+    assert!(waiting <= TOLD + 1, "the answers, and the state: {waiting}");
     assert_eq!(shell.poll().answers.len(), answered, "none is lost");
     assert!(core.next_ask().is_some(), "it is heard again");
+}
+
+/// What the shell has not read yet holds no request back, however much it is:
+/// nothing would say that it may go on once the shell has read it.
+#[test]
+fn unread_changes_hold_no_request_back() {
+    let start = state();
+    let (mut core, mut shell) = channel(start.clone());
+    for i in 1..TOLD {
+        core.tell(vec![titled(&start, format!("{i}"))]);
+    }
+    assert_eq!(lock(&core.queues.told).len(), TOLD, "it is full");
+    let asked = shell.ask(Ask::ShowLauncher(false)).unwrap();
+    let (id, _) = core.next_ask().expect("it is heard");
+    core.answer(id, Ok(()));
+    assert_eq!(shell.poll().answers, [(asked, Ok(()))]);
 }
 
 /// Two processes will send them as bytes (D112).
