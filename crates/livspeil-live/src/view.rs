@@ -12,7 +12,7 @@
 
 use crate::drawing::{self, Drawing};
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
 use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
@@ -22,14 +22,13 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::{Color, MotionClass};
-use livspeil_ui_widgets::{Env, Toast, ToastId, Toasts};
+use livspeil_ui_widgets::{Env, Toast, Toasts};
 
 use crate::client::Blank;
 use crate::fade::fade;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
-use crate::launcher::Launcher;
-use crate::live::{Live, Notice, Overlay, Topic, notice_for};
+use crate::live::{Live, Notice, Overlay, notice_for, show_launcher};
 use crate::stage::{Desk, SharedShow, Show, drive};
 use livspeil_shell::Shell;
 
@@ -95,11 +94,8 @@ pub(crate) struct DesktopView {
     repeat: Rc<Cell<bool>>,
     /// The tile a dragged tile would trade places with.
     target: Rc<Cell<Option<SurfaceId>>>,
-    /// Where system notices are shown, and the one shown per topic.
+    /// Where system notices are shown.
     toasts: Option<View<Toasts>>,
-    told: HashMap<Topic, (ToastId, String)>,
-    /// The app launcher mod+Space opens.
-    launcher: Option<Launcher>,
     /// The shell, whose menubar is at the top.
     shell: Option<Shell>,
 }
@@ -158,8 +154,6 @@ impl DesktopView {
             repeat,
             target: Rc::default(),
             toasts: None,
-            told: HashMap::new(),
-            launcher: None,
             shell: None,
         }
     }
@@ -189,65 +183,37 @@ impl DesktopView {
             .children(self.shell.map(Shell::menubar))
     }
 
-    /// Open `launcher` with mod+Space.
-    pub(crate) fn set_launcher(&mut self, launcher: Launcher) {
-        self.launcher = Some(launcher);
-    }
-
     /// Show system notices in `toasts`.
     pub(crate) fn set_toasts(&mut self, toasts: View<Toasts>) {
         self.toasts = Some(toasts);
     }
 
-    /// Show what the desktop has to tell the person. A notice whose topic
-    /// is still shown with the same words is not shown again, so
-    /// refusals in quick succession do not stack; new words about it
-    /// replace the old.
+    /// Show what the desktop has to tell the person, once for each topic: so
+    /// refusals in quick succession do not stack.
     fn tell(&mut self, cx: &mut ViewContext<'_, Self>, notices: Vec<Notice>) {
         let Some(toasts) = self.toasts else {
             return;
         };
         for notice in notices {
-            let topic = match &notice {
-                Notice::Show { topic, .. } | Notice::Clear(topic) => *topic,
-            };
-            let active = toasts.read(cx).active();
-            let shown = self
-                .told
-                .get(&topic)
-                .filter(|(id, _)| active.contains(id))
-                .cloned();
             match notice {
-                Notice::Clear(_) => {
-                    if let Some((id, _)) = shown {
-                        Toasts::dismiss(toasts, cx, id);
-                    }
-                    self.told.remove(&topic);
-                }
+                Notice::Clear(topic) => Toasts::dismiss_about(toasts, cx, &topic.subject()),
                 Notice::Show {
+                    topic,
                     title,
                     text,
                     sticky,
-                    ..
                 } => {
-                    if let Some((id, was)) = shown {
-                        if was == text {
-                            continue;
-                        }
-                        Toasts::dismiss(toasts, cx, id);
-                    }
-                    let mut toast = Toast::new(text.clone()).tone(topic.tone());
-                    if let Some(icon) = topic.icon() {
-                        toast = toast.icon(icon);
-                    }
+                    let mut toast = Toast::new(text)
+                        .about(topic.subject())
+                        .tone(topic.tone())
+                        .icon(topic.icon());
                     if let Some(title) = title {
                         toast = toast.title(title);
                     }
                     if sticky {
                         toast = toast.sticky();
                     }
-                    let id = Toasts::show(toasts, cx, toast);
-                    self.told.insert(topic, (id, text));
+                    Toasts::show(toasts, cx, toast);
                 }
             }
         }
@@ -705,7 +671,7 @@ impl DesktopView {
     fn desktop_root(&self, cx: &mut ViewContext<'_, Self>) -> Element {
         let live = self.live;
         let launched = self.launched.clone();
-        let launcher = self.launcher;
+        let shell = self.shell;
         let mut root = div()
             .name("desktop")
             .w_full()
@@ -756,8 +722,8 @@ impl DesktopView {
                 live.update(cx, |l, _| l.request_quit());
             })
             .on_action(keys::LAUNCHER, move |cx| {
-                if let Some(l) = launcher {
-                    l.open(cx);
+                if let Some(shell) = shell {
+                    show_launcher(cx, live, shell, true);
                 }
             });
         let ks = Keys {

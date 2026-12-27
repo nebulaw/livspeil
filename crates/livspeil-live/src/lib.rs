@@ -27,8 +27,9 @@
 //!   workspace dots, notices (toasts), the keys of [`MOD`], and the motion
 //!   (styles from the `windows` and `workspaces` motion scopes). Window
 //!   rules come from [`rules_path`] and are reloaded while it runs.
-//! - [`launcher`]: the app launcher mod+Space opens, over the apps of
-//!   `livspeil-apps` (their desktop entries); it starts them through a hook that
+//! - The shell (`livspeil-shell`: the menubar, the launcher mod+Space opens)
+//!   hears of the desktop and asks for changes by messages only. Live starts
+//!   the apps it asks for ([`Live::start_apps_with`]) through a hook that
 //!   nested Live sets, and none in augmented Live.
 //! - `nested` (Linux): runs the Floor's protocol server, turns its
 //!   messages into windows, pictures and input, and spawns clients.
@@ -48,7 +49,6 @@
 
 #![forbid(unsafe_code)]
 
-pub mod app_icon;
 pub mod client;
 pub mod config;
 mod drawing;
@@ -57,7 +57,6 @@ mod fade;
 pub mod floor_report;
 mod frame;
 mod keys;
-pub mod launcher;
 pub mod live;
 pub mod log_ring;
 mod log_text;
@@ -101,7 +100,6 @@ use livspeil_ui_widgets::Env;
 pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
-pub use launcher::Launcher;
 pub use live::{Live, OverlayLayer};
 
 /// Which host owns the desktop's external client boundary.
@@ -140,15 +138,29 @@ pub struct Mounted {
     pub live: Model<Live>,
     /// Where a host leaves the facts the Debug mode shows.
     pub modes: mode::Modes,
-    /// The app launcher (mod+Space), with no apps and no hook yet.
-    pub launcher: Launcher,
-    /// The shell: the menubar.
+    /// The shell: the menubar and the launcher, with no apps yet
+    /// ([`Mounted::set_apps`]).
     pub shell: Shell,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
     /// On the seat, the view that draws the pointer (notified when the
     /// cursor plane takes it over).
     pub pointer: Option<livspeil_ui_core::EntityId>,
+}
+
+impl Mounted {
+    /// The apps in `catalog` are the ones that can be started, and the shell
+    /// offers them.
+    pub fn set_apps(&self, app: &mut App, catalog: livspeil_apps::Catalog) {
+        let apps = catalog.clone();
+        self.live.update(app, |l, _| l.set_apps(apps));
+        self.shell.set_apps(app, catalog);
+    }
+
+    /// Open the launcher, or close it, as its key does.
+    pub fn show_launcher(&self, app: &mut App, open: bool) {
+        live::show_launcher(app, self.live, self.shell, open);
+    }
 }
 
 /// The width of the host window's own buttons at the left of an inset (the
@@ -177,10 +189,11 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         app.set_action_repeats(action, keys::repeats(action));
     }
     let live = app.new_model(live);
-    let launcher = Launcher::new(app, env, live);
+    // System notices, in the widget overlay: the desktop's and the shell's.
+    let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     let end = live.update(app, |l, _| l.connect_shell());
     let lights = if inset > 0.0 { LIGHTS } else { 0.0 };
-    let shell = Shell::mount(app, env, end, Clock::system(), lights);
+    let shell = Shell::mount(app, env, end, toasts, Clock::system(), lights);
     let drawing = app.new_model(drawing::Drawing::default());
     let repeat = Rc::new(Cell::new(false));
     let desktop = view::DesktopView::new(live, env.clone(), inset, drawing, repeat.clone());
@@ -198,7 +211,7 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         env: env.clone(),
         live,
         modes: staged,
-        launcher,
+        shell,
         repeat,
     };
     let root = app.new_view(match pointer {
@@ -206,11 +219,8 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         None => root::LiveRoot::new(widgets, keys),
     });
     app.set_root(root);
-    // System notices, in the widget overlay.
-    let toasts = livspeil_ui_widgets::Toasts::new(env, app);
     desktop.update(app, |d, cx| {
         d.set_toasts(toasts);
-        d.set_launcher(launcher);
         d.set_shell(cx, shell);
         cx.notify();
     });
@@ -234,7 +244,6 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
     Mounted {
         live,
         modes,
-        launcher,
         shell,
         toasts,
         pointer: pointer.map(|view| view.id()),

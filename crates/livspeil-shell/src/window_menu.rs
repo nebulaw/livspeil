@@ -15,7 +15,7 @@ pub fn menu(app: &App, entries: Vec<Entry>, ask: impl Fn(&mut App, Ask) + 'stati
     let ask = Rc::new(ask);
     let item = |action: Action| {
         let (ask, wanted) = (Rc::clone(&ask), action.ask);
-        let item = MenuItem::new(action.label).on_select(move |app| ask(app, wanted));
+        let item = MenuItem::new(action.label).on_select(move |app| ask(app, wanted.clone()));
         let keys = action.key.as_deref();
         match keys.and_then(|key| shortcut_for_as(app.keymap(), key, app.key_labels())) {
             Some(keys) => item.shortcut(keys),

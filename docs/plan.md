@@ -439,8 +439,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   import (D113); no file is edited by hand.
 - Today: none of it, apart from the launcher (L2) and settings as files
   (D100, which D113 replaces). Next, after S6 (December 26). The messages
-  between core and shell (D121) are built (December 26, `specs/desk.md` 5a);
-  the menubar is being built on them, its direction approved the same day.
+  between core and shell (D121) are built (December 26, `specs/desk.md` 5a),
+  and the menubar and the launcher are on them; next the apps' own menus in
+  the bar.
 
 ### Track L: Livspeil
 

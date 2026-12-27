@@ -49,6 +49,8 @@ fn state() -> State {
         }],
         workspaces: all,
         focus: Some(id),
+        launcher: false,
+        starts_apps: false,
     }
 }
 
@@ -186,6 +188,8 @@ fn every_message_survives_as_bytes() {
         },
         Change::Focus(None),
         Change::Screen(state.screen),
+        Change::Launcher(true),
+        Change::StartsApps(true),
     ];
     same(&Told::Changed { serial: 7, changes });
     same(&Told::Snapshot { serial: 7, state });
@@ -195,6 +199,9 @@ fn every_message_survives_as_bytes() {
         Err(Refusal::NotShown),
         Err(Refusal::Busy),
         Err(Refusal::Desk(Refused::Filled(window.id))),
+        Err(Refusal::NotInstalled),
+        Err(Refusal::NotHere),
+        Err(Refusal::NotStarted("No such file".to_owned())),
     ] {
         let ask = AskId(3);
         same(&Told::Answer { ask, result });
@@ -213,6 +220,8 @@ fn every_message_survives_as_bytes() {
     for ask in [
         Ask::ShowWorkspace(workspace),
         Ask::AddWorkspace,
+        Ask::ShowLauncher(true),
+        Ask::Start("foot.desktop".to_owned()),
         Ask::RemoveWorkspace(workspace),
         Ask::SetLayout(workspace, livspeil_desk::Layout::Dwindle),
         Ask::ReserveTop(28),

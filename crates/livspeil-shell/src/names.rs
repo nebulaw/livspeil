@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use livspeil_apps::{AppEntry, Installed, app_of};
+use livspeil_apps::{AppEntry, app_of};
 use livspeil_desk::clean_text;
 
 /// The most characters of a name that are shown.
@@ -18,8 +18,6 @@ const KNOWN: usize = 256;
 /// The names of apps, by what their windows say they are.
 #[derive(Debug, Default)]
 pub(crate) struct Names {
-    installed: Option<Installed>,
-    entries: Vec<AppEntry>,
     known: HashMap<String, String>,
     /// An app was asked for that is not among the entries. It may have been
     /// installed since they were read.
@@ -27,22 +25,13 @@ pub(crate) struct Names {
 }
 
 impl Names {
-    /// The names of the apps in `installed`, which are read now.
-    pub(crate) fn new(mut installed: Installed) -> Self {
-        Names {
-            entries: installed.scan(),
-            installed: Some(installed),
-            ..Names::default()
-        }
-    }
-
-    /// What the app whose windows say `app_id` is called. It reads nothing
-    /// from the disk: it is asked while the desktop is drawn.
-    pub(crate) fn of(&mut self, app_id: &str) -> String {
+    /// What the app whose windows say `app_id` is called, if it is
+    /// one of `entries`.
+    pub(crate) fn of(&mut self, entries: &[AppEntry], app_id: &str) -> String {
         if let Some(name) = self.known.get(app_id) {
             return name.clone();
         }
-        let entry = app_of(&self.entries, app_id);
+        let entry = app_of(entries, app_id);
         let name = entry.map_or_else(|| from_id(app_id), |e| clean_text(&e.name));
         let name = shortened(&name);
         if self.known.len() < KNOWN {
@@ -52,21 +41,15 @@ impl Names {
         name
     }
 
-    /// Whether [`Names::look_again`] may know more, once for each app that was
-    /// missed.
+    /// Whether an app was asked for that is not among the entries, once for
+    /// each.
     pub(crate) fn missed(&mut self) -> bool {
-        std::mem::take(&mut self.missed) && self.installed.is_some()
+        std::mem::take(&mut self.missed)
     }
 
-    /// Read the installed apps again if they changed, and whether they did.
-    pub(crate) fn look_again(&mut self) -> bool {
-        let changed = self.installed.as_mut().and_then(Installed::changed);
-        let Some(entries) = changed else {
-            return false;
-        };
-        self.entries = entries;
+    /// The entries are others now.
+    pub(crate) fn forget(&mut self) {
         self.known.clear();
-        true
     }
 }
 
@@ -101,22 +84,20 @@ mod tests {
             ("org.example.", "Example"),
             ("ßa", "SSa"),
         ] {
-            assert_eq!(Names::default().of(id), name, "{id}");
+            assert_eq!(Names::default().of(&[], id), name, "{id}");
         }
-        let long = Names::default().of(&"x".repeat(500));
+        let long = Names::default().of(&[], &"x".repeat(500));
         assert_eq!(long.chars().count(), MOST + 1);
     }
 
     #[test]
     fn an_installed_app_has_its_own_name() {
         let entry = "[Desktop Entry]\nType=Application\nName=Firefox Web Browser\nExec=firefox\n";
-        let mut names = Names {
-            entries: vec![livspeil_apps::parse("firefox.desktop", entry).unwrap()],
-            ..Names::default()
-        };
-        assert_eq!(names.of("firefox"), "Firefox Web Browser");
+        let entries = [livspeil_apps::parse("firefox.desktop", entry).unwrap()];
+        let mut names = Names::default();
+        assert_eq!(names.of(&entries, "firefox"), "Firefox Web Browser");
         for i in 0..10_000 {
-            names.of(&i.to_string());
+            names.of(&entries, &i.to_string());
         }
         assert!(names.known.len() <= KNOWN, "bounded");
     }
@@ -130,29 +111,12 @@ mod tests {
             );
             livspeil_apps::parse(id, &text).unwrap()
         };
-        let mut names = Names {
-            entries: vec![
-                entry("banking.desktop", "Banking"),
-                entry("firefox.desktop", "Fire\\nfox\u{202e}"),
-            ],
-            ..Names::default()
-        };
-        assert_eq!(names.of("firefox"), "Fire fox");
+        let entries = [
+            entry("banking.desktop", "Banking"),
+            entry("firefox.desktop", "Fire\\nfox\u{202e}"),
+        ];
+        let mut names = Names::default();
+        assert_eq!(names.of(&entries, "firefox"), "Fire fox");
         assert!(!names.missed());
-    }
-
-    #[test]
-    fn an_app_installed_later_is_found_when_looked_for_again() {
-        let dir = tempfile::tempdir().unwrap();
-        let apps = dir.path().join("applications");
-        std::fs::create_dir(&apps).unwrap();
-        let mut names = Names::new(Installed::new(vec![apps.clone()], None));
-        assert_eq!(names.of("org.example.late"), "Late");
-        assert!(names.missed() && !names.missed(), "once");
-        assert!(!names.look_again(), "nothing changed");
-        let entry = "[Desktop Entry]\nType=Application\nName=Better late\nExec=true\n";
-        std::fs::write(apps.join("org.example.late.desktop"), entry).unwrap();
-        assert!(names.look_again());
-        assert_eq!(names.of("org.example.late"), "Better late");
     }
 }

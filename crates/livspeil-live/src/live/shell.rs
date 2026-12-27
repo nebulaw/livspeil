@@ -8,10 +8,12 @@
 use std::collections::BTreeSet;
 
 use livspeil_desk::{Actor, Command, Desktop, Event, Surface, SurfaceId, WorkspaceId};
+use livspeil_shell::Shell;
 use livspeil_shell_messages::{
     Ask, Change, CoreEnd, Entry, Refusal, Screen, ShellEnd, State, Window, WindowAsk, WindowPlace,
     Workspace, arrange_entries, channel,
 };
+use livspeil_ui_core::{App, Model};
 
 use super::Live;
 
@@ -27,17 +29,24 @@ pub(super) struct Port {
     /// The pointer went to the top edge over a fullscreen window and is still
     /// in that room.
     revealed: bool,
+    /// The launcher is open.
+    launcher: bool,
 }
 
 impl Port {
-    fn connect(desktop: &Desktop) -> (Port, ShellEnd) {
-        let (end, shell) = channel(state(desktop));
+    fn connect(desktop: &Desktop, starts_apps: bool) -> (Port, ShellEnd) {
+        let state = State {
+            starts_apps,
+            ..state(desktop)
+        };
+        let (end, shell) = channel(state);
         let port = Port {
             end,
             windows: BTreeSet::new(),
             workspaces: false,
             top: 0.0,
             revealed: false,
+            launcher: false,
         };
         (port, shell)
     }
@@ -76,7 +85,8 @@ impl Port {
     }
 }
 
-/// The desktop as the shell knows it, but for the pointer.
+/// The desktop as the shell knows it, but for what is not the desktop's: the
+/// pointer, the launcher and the apps that can be started.
 fn state(desktop: &Desktop) -> State {
     let (all, shown) = workspaces(desktop);
     State {
@@ -85,6 +95,8 @@ fn state(desktop: &Desktop) -> State {
         workspaces: all,
         shown,
         focus: desktop.focus(),
+        launcher: false,
+        starts_apps: false,
     }
 }
 
@@ -130,7 +142,7 @@ fn screen(desktop: &Desktop) -> Screen {
 
 /// The desktop command that does `ask`; `None` when it is so already, or
 /// not the desktop's to do.
-fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
+fn command(desktop: &Desktop, ask: &Ask) -> Result<Option<Command>, Refusal> {
     let position = |id: WorkspaceId| {
         let position = desktop.workspaces().iter().position(|w| w.id() == id);
         position.ok_or(Refusal::Gone)
@@ -139,7 +151,7 @@ fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
         index if index == desktop.shown_workspace() => Ok(()),
         _ => Err(Refusal::NotShown),
     };
-    Ok(Some(match ask {
+    Ok(Some(match *ask {
         Ask::ShowWorkspace(id) => Command::ShowWorkspace(position(id)?),
         Ask::AddWorkspace => Command::AddWorkspace,
         Ask::RemoveWorkspace(id) => {
@@ -150,7 +162,11 @@ fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
             shown(id)?;
             Command::SetLayout(layout)
         }
-        Ask::ReserveTop(_) | Ask::CloseApp(_) | Ask::LogOut => return Ok(None),
+        Ask::ReserveTop(_)
+        | Ask::CloseApp(_)
+        | Ask::ShowLauncher(_)
+        | Ask::Start(_)
+        | Ask::LogOut => return Ok(None),
         Ask::Window(id, ask) => {
             let now = window(desktop.surface(id).ok_or(Refusal::Gone)?).place;
             match ask {
@@ -176,12 +192,24 @@ fn command(desktop: &Desktop, ask: Ask) -> Result<Option<Command>, Refusal> {
     }))
 }
 
+/// Open the launcher, or close it, and whether it was open. What the shell
+/// asked before comes first, and it hears of this at once: the next key is
+/// already the launcher's, or the desktop's again.
+pub(crate) fn show_launcher(app: &mut App, live: Model<Live>, shell: Shell, open: bool) -> bool {
+    let was = live.update(app, |l, _| {
+        l.hear_shell();
+        l.set_launcher(open)
+    });
+    shell.hear(app);
+    was
+}
+
 impl Live {
     /// Connect the shell: it hears of the desktop as it is now, and then of
     /// what changes. One that was connected before hears nothing more.
     #[must_use]
     pub fn connect_shell(&mut self) -> ShellEnd {
-        let (port, shell) = Port::connect(&self.desktop);
+        let (port, shell) = Port::connect(&self.desktop, self.starter.can());
         self.shell = Some(port);
         shell
     }
@@ -189,7 +217,7 @@ impl Live {
     /// Do what the shell asked, each answered after what it changed is told.
     pub fn hear_shell(&mut self) {
         while let Some((id, ask)) = self.shell.as_mut().and_then(|p| p.end.next_ask()) {
-            let result = self.do_ask(Actor::Shell, ask);
+            let result = self.do_ask(Actor::Shell, &ask);
             if let Err(refusal) = &result {
                 tracing::debug!(%refusal, ?ask, "the shell's request is refused");
             }
@@ -201,14 +229,18 @@ impl Live {
 
     /// Do `ask` for `actor`: the shell, or the person through a menu of the
     /// core's own that offers the same.
-    pub(crate) fn do_ask(&mut self, actor: Actor, ask: Ask) -> Result<(), Refusal> {
+    pub(crate) fn do_ask(&mut self, actor: Actor, ask: &Ask) -> Result<(), Refusal> {
         match ask {
             Ask::ReserveTop(height) => {
                 if let Some(port) = &mut self.shell {
-                    port.top = f32::from(height);
+                    port.top = f32::from(*height);
                 }
             }
-            Ask::CloseApp(id) => self.close_app(actor, id)?,
+            Ask::CloseApp(id) => self.close_app(actor, *id)?,
+            Ask::ShowLauncher(open) => {
+                self.set_launcher(*open);
+            }
+            Ask::Start(app) => self.start_app(app)?,
             Ask::LogOut => self.request_quit(),
             _ => {}
         }
@@ -233,6 +265,30 @@ impl Live {
             }
         }
         Ok(())
+    }
+
+    /// Whether the launcher is open: the core's word, which the shell follows.
+    #[must_use]
+    pub fn launcher_is_open(&self) -> bool {
+        self.shell.as_ref().is_some_and(|port| port.launcher)
+    }
+
+    /// Open the launcher, or close it, and whether it was open. Without a
+    /// shell there is none.
+    fn set_launcher(&mut self, open: bool) -> bool {
+        let Some(port) = &mut self.shell else {
+            return false;
+        };
+        port.end.tell(vec![Change::Launcher(open)]);
+        std::mem::replace(&mut port.launcher, open)
+    }
+
+    /// Tell the shell that apps can be started, or no longer.
+    pub(super) fn tell_starts_apps(&mut self) {
+        let can = self.starter.can();
+        if let Some(port) = &mut self.shell {
+            port.end.tell(vec![Change::StartsApps(can)]);
+        }
     }
 
     /// What the arrange button of window `id` offers.

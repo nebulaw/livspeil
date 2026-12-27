@@ -899,7 +899,7 @@ fn arrange_menu(app: &App, live: Model<Live>, id: SurfaceId) -> Menu {
         // needs words is told by Live.
         let _ = live.update(app, |l, cx| {
             cx.notify();
-            l.do_ask(Actor::User, ask)
+            l.do_ask(Actor::User, &ask)
         });
     })
 }

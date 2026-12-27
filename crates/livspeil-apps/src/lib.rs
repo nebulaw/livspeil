@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! Installed apps, read from their desktop entries (the XDG Desktop Entry
-//! specification, version 1.5): what the launcher offers, and the name of
-//! the app behind a window ([`Installed`], [`AppEntry::is_of`]).
+//! specification, version 1.5): what the launcher offers and starts, and the
+//! name of the app behind a window. A [`Catalog`] holds them as last read.
 //!
 //! Entries are read from `applications/` under `$XDG_DATA_HOME` (default
 //! `~/.local/share`) and then under each of `$XDG_DATA_DIRS` (default
@@ -23,9 +23,13 @@
 
 #![forbid(unsafe_code)]
 
+mod catalog;
+
 use std::collections::HashSet;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+
+pub use catalog::Catalog;
 
 /// The desktop's name for `OnlyShowIn` and `NotShowIn`.
 pub const DESKTOP: &str = "Livspeil";
@@ -406,17 +410,10 @@ pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>
     apps
 }
 
-/// The apps installed for this user, from the folders of [`data_dirs`]
-/// with this process's environment.
-#[must_use]
-pub fn installed() -> Vec<AppEntry> {
-    Installed::from_env().scan()
-}
-
 /// The installed apps, read again when they change: an app installed or
 /// removed while the session runs adds or removes its `.desktop` file,
 /// which changes its folder's modification time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Installed {
     dirs: Vec<PathBuf>,
     path: Option<std::ffi::OsString>,

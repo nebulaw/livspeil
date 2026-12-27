@@ -62,9 +62,12 @@ fn asked(live: &mut Live, shell: &mut ShellEnd, ask: Ask) -> Result<(), Refusal>
 
 /// The desktop as a state, made anew.
 fn as_it_is(live: &Live) -> State {
-    let (_, mut shell) = Port::connect(live.desktop());
+    let (_, mut shell) = Port::connect(live.desktop(), live.starter.can());
     let _ = shell.poll();
-    sorted(shell.state().unwrap())
+    State {
+        launcher: live.launcher_is_open(),
+        ..sorted(shell.state().unwrap())
+    }
 }
 
 fn sorted(state: &State) -> State {
@@ -137,7 +140,7 @@ fn asking_for_what_is_so_does_nothing() {
     ] {
         for _ in 0..2 {
             let ask = Ask::Window(id, ask);
-            assert_eq!(asked(&mut live, &mut shell, ask), Ok(()), "{ask:?}");
+            assert_eq!(asked(&mut live, &mut shell, ask.clone()), Ok(()), "{ask:?}");
             assert_eq!(place(&shell), then, "{ask:?}");
         }
     }
@@ -180,7 +183,7 @@ fn an_app_is_asked_to_close_all_its_windows_and_no_others() {
     let away = Ask::Window(windows[0], WindowAsk::SendTo(second));
     assert_eq!(asked(&mut live, &mut shell, away), Ok(()));
     let quit = Ask::CloseApp(windows[2]);
-    assert_eq!(asked(&mut live, &mut shell, quit), Ok(()));
+    assert_eq!(asked(&mut live, &mut shell, quit.clone()), Ok(()));
     let titles = shell.state().unwrap().windows.iter().map(|w| &w.title);
     assert_eq!(titles.collect::<Vec<_>>(), ["Other"], "on any workspace");
     assert_eq!(asked(&mut live, &mut shell, quit), Err(Refusal::Gone));
@@ -259,6 +262,73 @@ fn the_keys_in_the_menus_are_the_desktops() {
     assert!(seen > 20, "{seen}");
 }
 
+/// Whether the launcher is open is the core's to say, and one state: asked
+/// twice, or by the key and the shell, it is the same.
+#[test]
+fn the_core_says_whether_the_launcher_is_open() {
+    let (mut live, mut shell, _) = fixture();
+    assert!(!live.launcher_is_open());
+    assert!(!live.set_launcher(true) && live.set_launcher(true));
+    let _ = shell.poll();
+    assert!(shell.state().unwrap().launcher && live.launcher_is_open());
+    for _ in 0..2 {
+        let close = Ask::ShowLauncher(false);
+        assert_eq!(asked(&mut live, &mut shell, close), Ok(()));
+        assert!(!shell.state().unwrap().launcher && !live.launcher_is_open());
+    }
+    // A shell that starts again has nothing open.
+    live.set_launcher(true);
+    let mut again = live.connect_shell();
+    let _ = again.poll();
+    assert!(!again.state().unwrap().launcher && !live.launcher_is_open());
+}
+
+/// An app is started by its id only, once it is known how, and a refusal says
+/// why.
+#[test]
+fn an_app_is_started_by_its_id() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    let (mut live, mut shell, _) = fixture();
+    let foot = || Ask::Start("foot.desktop".to_owned());
+    assert_eq!(asked(&mut live, &mut shell, foot()), Err(Refusal::NotHere));
+    assert!(!shell.state().unwrap().starts_apps);
+
+    let started = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&started);
+    live.start_apps_with(move |argv| {
+        log.borrow_mut().push(argv.join(" "));
+        match log.borrow().len() {
+            1 => Ok(()),
+            _ => Err(std::io::Error::other("no room")),
+        }
+    });
+    assert_eq!(
+        asked(&mut live, &mut shell, foot()),
+        Err(Refusal::NotInstalled)
+    );
+    assert!(shell.state().unwrap().starts_apps);
+
+    let entry = "[Desktop Entry]\nType=Application\nName=Foot\nExec=foot %u\n";
+    let foot_entry = livspeil_apps::parse("foot.desktop", entry).unwrap();
+    live.set_apps(livspeil_apps::Catalog::fixed(vec![foot_entry]));
+    assert_eq!(asked(&mut live, &mut shell, foot()), Ok(()));
+    let refused = Err(Refusal::NotStarted("no room".to_owned()));
+    assert_eq!(asked(&mut live, &mut shell, foot()), refused);
+    for command in ["foot", "/usr/bin/foot", "", "sh -c foot"] {
+        let ask = Ask::Start(command.to_owned());
+        let refused = Err(Refusal::NotInstalled);
+        assert_eq!(asked(&mut live, &mut shell, ask), refused, "{command}");
+    }
+    assert_eq!(*started.borrow(), ["foot", "foot"]);
+
+    // One that connects later knows it too.
+    let mut later = live.connect_shell();
+    let _ = later.poll();
+    assert!(later.state().unwrap().starts_apps);
+}
+
 /// Whatever the person, the apps and the shell do, in any order, and however
 /// seldom the shell looks: its copy is the desktop.
 #[test]
@@ -283,7 +353,7 @@ fn the_shells_copy_is_the_desktop() {
             }
             let place = places[next(places.len())];
             let on = next(2) == 0;
-            let ask = match next(12) {
+            let ask = match next(13) {
                 0 => Ask::ShowWorkspace(place),
                 1 => Ask::AddWorkspace,
                 2 => Ask::RemoveWorkspace(place),
@@ -300,6 +370,7 @@ fn the_shells_copy_is_the_desktop() {
                     let _ = live.launch(Launch::Background, Box::new(Opens(1)));
                     continue;
                 }
+                11 => Ask::ShowLauncher(on),
                 _ => {
                     let direction = [Direction::Left, Direction::Down][next(2)];
                     let _ = live.command(match next(5) {

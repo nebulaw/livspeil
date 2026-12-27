@@ -2410,7 +2410,6 @@ dependencies = [
  "livspeil-ui-theme",
  "livspeil-ui-widgets",
  "pollster",
- "resvg",
  "rustix 1.1.6",
  "serde",
  "smithay-client-toolkit",
@@ -2507,11 +2506,14 @@ dependencies = [
  "livspeil-apps",
  "livspeil-desk",
  "livspeil-shell-messages",
+ "livspeil-state-file",
  "livspeil-ui-core",
  "livspeil-ui-layout",
  "livspeil-ui-theme",
  "livspeil-ui-widgets",
+ "resvg",
  "tempfile",
+ "toml",
  "tracing",
 ]
 

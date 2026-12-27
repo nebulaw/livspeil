@@ -1,0 +1,120 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The installed apps as the shell shows them: the name of the app behind a
+//! window, and each app's icon.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use livspeil_apps::{AppEntry, Catalog};
+use livspeil_ui_core::ImageData;
+use livspeil_ui_theme::Theme;
+
+use crate::icons::Icons;
+use crate::names::Names;
+
+/// One reading of them for every part of the shell.
+pub(crate) type SharedApps = Rc<RefCell<Apps>>;
+
+/// The side icons are read at, in pixels: twice the side they are shown at,
+/// so they are sharp at a scale of 2 and halve evenly at 1.
+#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+pub(crate) fn icon_px(theme: &Theme) -> u32 {
+    (theme.tokens.components.picker.icon_size * 2.0).round() as u32
+}
+
+/// The installed apps, their names and their icons.
+#[derive(Debug, Default)]
+pub(crate) struct Apps {
+    catalog: Catalog,
+    names: Names,
+    icons: Icons,
+}
+
+impl Apps {
+    /// Show the apps of `catalog`, with icons `px` pixels a side.
+    pub(crate) fn set(&mut self, catalog: Catalog, px: u32) {
+        self.catalog = catalog;
+        self.names.forget();
+        self.read_icons(px);
+    }
+
+    /// Look for apps installed or removed since, and read the icons again for
+    /// those or for another size. Whether the apps are others now.
+    pub(crate) fn refresh(&mut self, px: u32) -> bool {
+        let changed = self.catalog.refresh();
+        if changed {
+            self.names.forget();
+        }
+        if changed || px != self.icons.px() {
+            self.read_icons(px);
+        }
+        changed
+    }
+
+    fn read_icons(&mut self, px: u32) {
+        // Without folders there is nothing to read them from.
+        if self.catalog.follows_the_disk() {
+            let entries = self.catalog.entries().to_vec();
+            self.icons.reload(entries, self.catalog.data_dirs(), px);
+        }
+    }
+
+    pub(crate) fn entries(&self) -> &[AppEntry] {
+        self.catalog.entries()
+    }
+
+    /// What the app whose windows say `app_id` is called. It reads nothing
+    /// from the disk: it is asked while the desktop is drawn.
+    pub(crate) fn name_of(&mut self, app_id: &str) -> String {
+        self.names.of(self.catalog.entries(), app_id)
+    }
+
+    /// Whether a name was asked for that [`Apps::refresh`] may find, once for
+    /// each.
+    pub(crate) fn missed(&mut self) -> bool {
+        self.names.missed() && self.catalog.follows_the_disk()
+    }
+
+    /// Take over the icons read since the last call.
+    pub(crate) fn take_icons(&mut self) {
+        self.icons.poll();
+    }
+
+    /// Use `icons`, by app id.
+    pub(crate) fn set_icons(&mut self, icons: HashMap<String, ImageData>) {
+        self.icons.set(icons);
+    }
+
+    /// The icon of the app `id`, if it has one that is read.
+    pub(crate) fn icon(&self, id: &str) -> Option<&ImageData> {
+        self.icons.get(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use livspeil_apps::Installed;
+
+    use super::*;
+
+    #[test]
+    fn an_app_installed_later_is_found_when_looked_for_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("applications");
+        std::fs::create_dir(&folder).unwrap();
+        let mut apps = Apps::default();
+        let installed = Installed::new(vec![folder.clone()], None);
+        apps.set(Catalog::read(installed), 40);
+        assert_eq!(apps.name_of("org.example.late"), "Late");
+        assert!(apps.missed() && !apps.missed(), "once");
+        assert!(!apps.refresh(40), "nothing changed");
+        let entry = "[Desktop Entry]\nType=Application\nName=Better late\nExec=true\n";
+        std::fs::write(folder.join("org.example.late.desktop"), entry).unwrap();
+        assert!(apps.refresh(40));
+        assert_eq!(apps.name_of("org.example.late"), "Better late");
+        assert!(!apps.refresh(80) && apps.icons.px() == 80, "another size");
+    }
+}

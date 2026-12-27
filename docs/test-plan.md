@@ -31,8 +31,8 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-shell-messages`, `crates/livspeil-live/src/live/shell` | Q |
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
-| `crates/livspeil-live/tests/launcher.rs`   | K01 to K09, K27 to K30 (the launcher, and who has the keyboard) |
-| `crates/livspeil-live/src/apps.rs`, `src/launcher.rs` (unit tests) | K20 to K26 (desktop entries, matching, recents) |
+| `crates/livspeil-live/tests/launcher.rs`   | K01 to K09, K27 to K33 (the launcher, and who has the keyboard) |
+| `crates/livspeil-apps`, `crates/livspeil-shell/src/launcher`, `crates/livspeil-state-file` (unit tests) | K20 to K26 (desktop entries, matching, recents), K34 to K38 |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232, N252 to N255 (nested Live; N36, N37 and N39 on this machine's GPU) |
@@ -344,6 +344,14 @@ and htop (`Terminal=true`).
 | K28 | With the launcher open: the key that closes a window; fill; focus left (a key the query field has too); a key before the launcher was drawn | Only the launcher closes; the window fills; the focus moves; the key is not lost |
 | K29 | Close a toast by its button; type at once, and after it is gone; fill | The app gets both letters; the window fills |
 | K30 | Press beside an open menu, and on the words of a toast; type after each | The app gets the letters |
+| K31 | Escape, then mod+Space before anything is drawn; then mod+Space twice | Open again with an empty query; closed and opened |
+| K32 | Two letters typed before the launcher was first drawn; then more | The app gets none of them; the later ones filter (the first are lost, A117) |
+| K33 | The app is removed while the launcher shows it; Enter | "App not started", "Foot: it is not installed"; nothing is started or remembered |
+| K34 | The core opens and closes the launcher; the person closes it, and the core says something else before it heard | It follows the core, and does not open again until the core opens it anew, also when all of that is read at once or the shell fell behind |
+| K35 | Enter on an app | The core is asked to close the launcher and to start `two.desktop`; it is remembered once it started |
+| K36 | The start is refused in each way; the core takes no more requests | A toast with the app and the reason; nothing remembered |
+| K37 | Another app is installed, and read, while the list is up; Enter | The app of the row that is lit starts |
+| K38 | A state file: no home, a relative `XDG_STATE_HOME`, too large, not text | None; ignored; not read; nothing is left beside it |
 
 ## N. Nested: real Wayland clients (Linux)
 
@@ -614,7 +622,7 @@ without the Xwayland binary.
 ## Q. Core and shell messages (D121)
 
 `livspeil-shell-messages/src/channel/tests.rs` (Q1 to Q6) and
-`livspeil-live/src/live/shell/tests.rs` (Q7 to Q16).
+`livspeil-live/src/live/shell/tests.rs` (Q7 to Q18).
 
 | # | Do | Expect |
 | - | -- | ------ |
@@ -634,6 +642,8 @@ without the Xwayland binary.
 | Q14 | Ask for 28 px, 65535 px and none at the top | 28, a quarter of the screen, none |
 | Q15 | The pointer at the top edge with and without a fullscreen window, along the bar, off it, gone | The bar is called out over a fullscreen window only, and until the pointer leaves it; not still out the next time |
 | Q16 | Every key named in the Window menu, for a window floating, filled and fullscreen | The desktop has it |
+| Q17 | The launcher is opened and closed by the core and by the shell, twice each; the shell connects again | One state, the same for both; closed after connecting |
+| Q18 | An app is asked for before Live can start any, before it is installed, then so that it starts, so that it fails, and as a command line | `NotHere`, `NotInstalled`, done, `NotStarted` with the reason, `NotInstalled`; the shell knows whether apps can be started |
 
 ## R. Local releases (D93)
 

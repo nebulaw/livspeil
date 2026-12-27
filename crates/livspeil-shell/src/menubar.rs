@@ -21,8 +21,8 @@ use livspeil_ui_layout::style::{Dimension, JustifyContent};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{Env, Menu, MenuBar};
 
+use crate::apps::Apps;
 use crate::clock::Clock;
-use crate::names::Names;
 use crate::slide::Slide;
 use crate::window_menu::menu;
 use crate::{Core, ask};
@@ -77,11 +77,11 @@ struct Look {
 }
 
 impl Facts {
-    pub(crate) fn of(state: &State, names: &mut Names) -> Facts {
+    pub(crate) fn of(state: &State, apps: &mut Apps) -> Facts {
         let window = state.focused();
         let (titles, menus) = match window {
             Some(window) => {
-                let app = names.of(&window.app);
+                let app = apps.name_of(&window.app);
                 let entries = app_entries(state, window, &app);
                 let menus = vec![entries, window_entries(state, window)];
                 (vec![app, "Window".to_owned()], menus)
@@ -245,7 +245,7 @@ pub(crate) fn show(bar: View<Menubar>, app: &mut App, facts: Facts) {
     let titled: Vec<(SharedString, Menu)> = (facts.look.titles.iter().zip(&facts.menus))
         .map(|(title, entries)| {
             let menu = menu(app, entries.clone(), move |app, wanted| {
-                ask(app, core, wanted);
+                let _ = ask(app, core, wanted);
             });
             (title.clone().into(), menu)
         })
@@ -430,7 +430,9 @@ impl Menubar {
             .justify_center()
             .style(|s| s.flex_shrink = 0.0)
             .semantics(move |_| Semantics::new(Role::Button).label(&*label).selected(shown))
-            .on_click(move |_, cx| ask(cx, core, Ask::ShowWorkspace(id)))
+            .on_click(move |_, cx| {
+                let _ = ask(cx, core, Ask::ShowWorkspace(id));
+            })
             .child(mark)
     }
 }

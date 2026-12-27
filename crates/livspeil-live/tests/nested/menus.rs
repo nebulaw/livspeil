@@ -1327,7 +1327,7 @@ fn n254_a_desktop_key_closes_the_clients_menus() {
         ..Modifiers::NONE
     };
     fx.key(Key::Named(NamedKey::Space), alt, 57);
-    assert!(fx.m.launcher.is_open(&fx.h.app));
+    assert!(fx.m.shell.shows_launcher(&fx.h.app));
     fx.until("closed", |fx| fx.client(i).popup_done);
 }
 

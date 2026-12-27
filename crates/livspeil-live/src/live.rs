@@ -5,6 +5,9 @@
 //! carried to the clients, their requests come back through policy.
 
 mod shell;
+mod start;
+
+pub(crate) use shell::show_launcher;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -70,6 +73,8 @@ pub struct Live {
     keys_locked: bool,
     /// The core's end of what is told to the shell, once it is connected.
     shell: Option<shell::Port>,
+    /// How apps are started.
+    starter: start::Starter,
 }
 
 /// The largest places file read.
@@ -185,8 +190,6 @@ pub(crate) enum Topic {
     Clients,
     /// `rules.toml` could not be read, or parts of it cannot apply.
     Rules,
-    /// The launcher could not start an app.
-    Launcher,
     /// A settings file (named) could not be applied (D100).
     Settings(&'static str),
     /// There is no room for a window in the memory apps may have (A77, A93).
@@ -194,15 +197,19 @@ pub(crate) enum Topic {
 }
 
 impl Topic {
-    /// The icon that says what it is about; `None`: its tone's.
-    pub(crate) fn icon(self) -> Option<&'static str> {
+    /// What its toast is about ([`livspeil_ui_widgets::Toast::about`]).
+    pub(crate) fn subject(self) -> String {
+        format!("{self:?}")
+    }
+
+    /// The icon that says what it is about.
+    pub(crate) fn icon(self) -> &'static str {
         match self {
-            Topic::TilesFull => Some("filled/bx-layout"),
-            Topic::Workspaces => Some("filled/bx-layers"),
-            Topic::Clients => Some("filled/bx-windows"),
-            Topic::Rules | Topic::Settings(_) => Some("filled/bx-file-cog"),
-            Topic::Memory => Some("filled/bx-circuit-board"),
-            Topic::Launcher => None,
+            Topic::TilesFull => "filled/bx-layout",
+            Topic::Workspaces => "filled/bx-layers",
+            Topic::Clients => "filled/bx-windows",
+            Topic::Rules | Topic::Settings(_) => "filled/bx-file-cog",
+            Topic::Memory => "filled/bx-circuit-board",
         }
     }
 
@@ -211,9 +218,7 @@ impl Topic {
     /// is no memory for.
     pub(crate) fn tone(self) -> ToastTone {
         match self {
-            Topic::Launcher | Topic::Rules | Topic::Settings(_) | Topic::Memory => {
-                ToastTone::Warning
-            }
+            Topic::Rules | Topic::Settings(_) | Topic::Memory => ToastTone::Warning,
             _ => ToastTone::Info,
         }
     }
@@ -359,6 +364,7 @@ impl Live {
             emulated: None,
             keys_locked: false,
             shell: None,
+            starter: start::Starter::default(),
         }
     }
 
@@ -1184,32 +1190,24 @@ mod overlay_tests {
 mod tests {
     use super::*;
 
-    /// A87: every notice has an icon that is in the set, by its topic or its
-    /// tone; an app that did not start and a refused file are warnings.
+    /// A87: every notice has an icon that is in the set, by its topic; a
+    /// refused file is a warning.
     #[test]
     fn a_topic_says_what_it_is_about_with_an_icon_of_the_set() {
         let topics = [
-            (Topic::TilesFull, Some("filled/bx-layout")),
-            (Topic::Workspaces, Some("filled/bx-layers")),
-            (Topic::Clients, Some("filled/bx-windows")),
-            (Topic::Rules, Some("filled/bx-file-cog")),
-            (Topic::Settings("theme.toml"), Some("filled/bx-file-cog")),
-            (Topic::Memory, Some("filled/bx-circuit-board")),
-            (Topic::Launcher, None),
+            (Topic::TilesFull, "filled/bx-layout"),
+            (Topic::Workspaces, "filled/bx-layers"),
+            (Topic::Clients, "filled/bx-windows"),
+            (Topic::Rules, "filled/bx-file-cog"),
+            (Topic::Settings("theme.toml"), "filled/bx-file-cog"),
+            (Topic::Memory, "filled/bx-circuit-board"),
         ];
         for (topic, icon) in topics {
             assert_eq!(topic.icon(), icon);
-            if let Some(name) = icon {
-                assert!(
-                    livspeil_ui_icons::IconId::from_name(name).is_some(),
-                    "{name}"
-                );
-            }
+            let known = livspeil_ui_icons::IconId::from_name(icon);
+            assert!(known.is_some(), "{icon}");
             let warns = topic.tone() == ToastTone::Warning;
-            let refused = matches!(
-                topic,
-                Topic::Launcher | Topic::Rules | Topic::Settings(_) | Topic::Memory
-            );
+            let refused = matches!(topic, Topic::Rules | Topic::Settings(_) | Topic::Memory);
             assert_eq!(warns, refused);
         }
     }

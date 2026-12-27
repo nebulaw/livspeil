@@ -46,8 +46,9 @@ cannot misuse.
 livspeil-desk     headless model, commands, policy, layouts, rules.
 (GPL)             No UI, no platform. Tested like the kernel.
       |
-Shell and chrome  window frames, the arrange menu, later the menubar and
-(Livspeil UI)     launcher: views that render the model and send commands.
+Shell and chrome  the menubar and the launcher (livspeil-shell, over the
+(Livspeil UI)     messages of section 5a); window frames and the arrange
+                  menu, in Live.
       |
 backend           livspeil-live, started with `livspeil wake`, in one of
                   three ways (below). livspeil-floor is the Wayland side:
@@ -81,8 +82,8 @@ need `unsafe`, kept to one small crate (D88).
 - `livspeil-desk` depends on no UI, windowing or GPU crate, like the
   kernel crates. Live depends on it; the Floor does not: it knows windows only
   by Live's messages.
-- The Shell and frames start inside `livspeil-live` and move to a crate of
-  their own when the Floor needs them.
+- The Shell is a crate of its own, `livspeil-shell`, which knows the desktop
+  by the messages of section 5a only. The window frames stay in Live (D112).
 
 ## 4. The model
 
@@ -170,7 +171,7 @@ Every change is a command with an origin: `user`, `shell`, `client(id)`,
 ## 5a. The messages between core and shell
 
 Built 2026-12-26 (D121): `livspeil-shell-messages`, and the core's side in
-`livspeil-live/src/live/shell.rs`. The core owns the desktop; the shell
+`livspeil-live/src/live/shell.rs`. The menubar and the launcher are on them. The core owns the desktop; the shell
 (menubar, dock, launcher) keeps a copy it can always rebuild. A part of the
 shell uses these messages only and never sees `Live`.
 
@@ -185,6 +186,20 @@ shell uses these messages only and never sees `Live`.
   copy may be a moment old. What is gone is refused (`Gone`), and so is
   removing or laying out a workspace that is no longer the shown one
   (`NotShown`).
+- **Whether the launcher is open** is the core's to say, as part of the state:
+  the desktop's keys open and close it, and what they do depends on it
+  (section 8). A message "open it" could be lost with the ones a snapshot
+  replaces; a state cannot. The shell closes it at once when the person does
+  (Escape, a press outside, a choice) and asks the core to agree
+  (`ShowLauncher(false)`); until that is answered, what the core said before
+  does not open it again. The core reads what was asked before it acts on the
+  launcher's key, and the shell hears of it at once, not with the next
+  picture, so that the next key goes to the right place.
+- **Starting an app** is asked for by its desktop file id (`Start`), never as a
+  command: the core has its own reading of the installed apps, looks again
+  before it starts one, and refuses what is not installed (`NotInstalled`),
+  what the system refuses, with its words (`NotStarted`), and everything where
+  no app can be started (`NotHere`; the state says so before, `starts_apps`).
 - **Order:** an answer comes after the changes it caused, so a shell that
   reads "done" sees the result.
 - **Falling behind:** both queues are bounded (256 and 64). A full one towards
@@ -697,7 +712,7 @@ One piece of work each, on `main` when the checks pass.
   (section 8). The focused app does not have the keyboard while it is open,
   so one that holds the pointer (a game) lets it go, and has it again when
   the launcher closes.
-  Apps (`apps.rs`): desktop entries (XDG Desktop Entry 1.5) under
+  Apps (`livspeil-apps`): desktop entries (XDG Desktop Entry 1.5) under
   `$XDG_DATA_HOME/applications` (default `~/.local/share`) then each of
   `$XDG_DATA_DIRS` (default `/usr/local/share:/usr/share`), subfolders
   included (id `kde-foo.desktop` for `kde/foo.desktop`); the first folder
@@ -709,8 +724,10 @@ One piece of work each, on `main` when the checks pass.
   quoting; field codes removed, an argument of only codes dropped, `%%`
   is `%`; an unknown code or an open quote skips the entry), `Terminal`.
   Files are untrusted: not UTF-8, over 64 KB, past 8192 files or four
-  folders deep are skipped. Localised keys and icons are not read yet.
-  Matching (`launcher::rank`): an exact name, then a name starting with
+  folders deep are skipped. Localised keys are not read yet. They are read
+  again when the launcher opens and a folder changed; each app's icon is read
+  on a thread (`livspeil-shell/src/icons`).
+  Matching (`launcher/rank.rs`): an exact name, then a name starting with
   the query, a word of the name starting with it, the generic name or a
   keyword (or a word of them) starting with it, the query's letters in
   order in the name, then in the generic name; ties by recency, then by
@@ -718,9 +735,9 @@ One piece of work each, on `main` when the checks pass.
   by name. Recents: `$XDG_STATE_HOME/livspeil/launcher.toml` (default
   `~/.local/state`), `recent = [ids]`, most recent first, at most 32,
   written through a file beside it; a missing or broken file is no
-  recents. Launching: Live decides nothing about starting a program; the
-  launcher gives the command (`Exec`, inside `foot -e` when `Terminal`)
-  to a hook its runner sets (`Launcher::set_hook`). Nested Live starts
+  recents. Launching: the launcher asks the core to start the app by its id
+  (section 5a). Live gives the command (`Exec`, inside `alacritty -e` when
+  `Terminal`) to a hook its runner sets (`Live::start_apps_with`). Nested Live starts
   it as a client of its socket (`Children::spawn_args`: no shell,
   `WAYLAND_DISPLAY` set, the parent's display removed, empty input,
   ended programs reaped); session Live will do the same. Augmented Live
@@ -728,9 +745,8 @@ One piece of work each, on `main` when the checks pass.
   nested Live" and Enter starts nothing (a notice says so). A failed start
   is a notice. The app's window opens on the shown workspace, as every new
   window does. Rows show the name and the generic name (or the program).
-  Not yet: icons, localised names, desktop actions, `DBusActivatable`
-  apps without `Exec`, and watching the folders for new apps (they are
-  read when Live starts).
+  Not yet: localised names, desktop actions, and `DBusActivatable` apps
+  without `Exec`.
 
 - **N3: input between apps, pointer lock, fullscreen.** Built
   (2026-12-05), step 2.1 of the desktop plan.

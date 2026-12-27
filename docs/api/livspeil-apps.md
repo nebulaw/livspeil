@@ -14,6 +14,26 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
+/// The installed apps as last read, ordered by name.
+#[derive(Clone, Debug, Default)]
+pub struct Catalog { /* private fields */ }
+impl Catalog {
+    /// The apps in `installed`, which are read now.
+    pub fn read(mut installed: Installed) -> Self;
+    /// Always `entries`.
+    pub fn fixed(entries: Vec<AppEntry>) -> Self;
+    /// Read them again if an app was installed or removed since, and whether one was: a few `stat` calls when none was.
+    pub fn refresh(&mut self) -> bool;
+    /// The apps, by name.
+    pub fn entries(&self) -> &[AppEntry];
+    /// The app with the desktop file id `id`.
+    pub fn get(&self, id: &str) -> Option<&AppEntry>;
+    /// Whether [`Catalog::refresh`] can find anything new.
+    pub fn follows_the_disk(&self) -> bool;
+    /// The data folders the apps are in, which hold their icons too.
+    pub fn data_dirs(&self) -> Vec<PathBuf>;
+}
+
 /// The desktop's name for `OnlyShowIn` and `NotShowIn`.
 pub const DESKTOP: &str = "Livspeil";
 
@@ -81,11 +101,8 @@ pub fn data_dirs(env: impl Fn(&str) -> Option<String>) -> Vec<PathBuf>;
 /// The apps in `dirs` (first first, see [`data_dirs`]) that are offered, ordered by name.
 pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>;
 
-/// The apps installed for this user, from the folders of [`data_dirs`] with this process's environment.
-pub fn installed() -> Vec<AppEntry>;
-
 /// The installed apps, read again when they change: an app installed or removed while the session runs adds or removes its `.desktop` file, which changes its folder's modification time.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Installed { /* private fields */ }
 impl Installed {
     /// The folders of [`data_dirs`] and the `PATH` of this process's environment, not read yet.

@@ -3,7 +3,7 @@
 
 //! Each app's own icon: the `Icon` of its desktop entry, found where apps
 //! install theirs ([`find`]) and decoded ([`decode`]) on a thread of its
-//! own, so neither the session's start nor the launcher waits for it.
+//! own, so neither the shell's start nor the launcher waits for it.
 
 mod decode;
 mod find;
@@ -35,14 +35,14 @@ pub fn load(apps: &[AppEntry], dirs: &[PathBuf], px: u32) -> HashMap<String, Ima
 
 /// The icons read so far, and the ones being read.
 #[derive(Debug, Default)]
-pub(crate) struct AppIcons {
+pub(crate) struct Icons {
     ready: HashMap<String, ImageData>,
     /// The side in pixels they were last asked for.
     px: u32,
     loading: Option<Receiver<HashMap<String, ImageData>>>,
 }
 
-impl AppIcons {
+impl Icons {
     /// The side in pixels the icons were last read for.
     pub(crate) fn px(&self) -> u32 {
         self.px

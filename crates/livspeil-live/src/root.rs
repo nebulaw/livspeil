@@ -14,14 +14,14 @@
 use std::cell::Cell;
 use std::rc::Rc;
 
+use livspeil_shell::Shell;
 use livspeil_ui_core::{
     App, Element, EventCx, KeyEvent, Model, Phase, Render, View, ViewContext, div,
 };
 use livspeil_ui_widgets::Env;
 
 use crate::keys;
-use crate::launcher::Launcher;
-use crate::live::Live;
+use crate::live::{Live, show_launcher};
 use crate::mode::ModeView;
 
 /// Who takes the desktop's keys, and what they close.
@@ -29,9 +29,9 @@ use crate::mode::ModeView;
 pub(crate) struct Keys {
     /// Where menus and the launcher open.
     pub(crate) env: Env,
+    pub(crate) shell: Shell,
     pub(crate) live: Model<Live>,
     pub(crate) modes: View<ModeView>,
-    pub(crate) launcher: Launcher,
     /// Whether the last key pressed was a held one's repeat.
     pub(crate) repeat: Rc<Cell<bool>>,
 }
@@ -83,7 +83,7 @@ impl Keys {
 
     /// Do `action`, on the desktop: not on what was open over it.
     fn take(&self, action: &'static str, app: &mut App) {
-        let launcher_was_open = self.launcher.is_open(app);
+        let launcher_was_open = show_launcher(app, self.live, self.shell, false);
         self.live.update(app, |l, _| l.close_menus());
         self.env.dismiss_popups(app);
         if let Some(desktop) = app.find("desktop") {

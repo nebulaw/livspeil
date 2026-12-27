@@ -20,7 +20,6 @@ Also here, listed in their own module below:
 - `client::ClientEvent`
 - `client::Configure`
 - `client::Outbox`
-- `launcher::Launcher`
 - `live::Live`
 - `live::OverlayLayer`
 
@@ -52,14 +51,18 @@ pub struct Mounted {
     pub live: Model<Live>,
     /// Where a host leaves the facts the Debug mode shows.
     pub modes: mode::Modes,
-    /// The app launcher (mod+Space), with no apps and no hook yet.
-    pub launcher: Launcher,
-    /// The shell: the menubar.
+    /// The shell: the menubar and the launcher, with no apps yet ([`Mounted::set_apps`]).
     pub shell: Shell,
     /// The desktop's toasts (notices, the release offer).
     pub toasts: livspeil_ui_core::View<livspeil_ui_widgets::Toasts>,
     /// On the seat, the view that draws the pointer (notified when the cursor plane takes it over).
     pub pointer: Option<livspeil_ui_core::EntityId>,
+}
+impl Mounted {
+    /// The apps in `catalog` are the ones that can be started, and the shell offers them.
+    pub fn set_apps(&self, app: &mut App, catalog: livspeil_apps::Catalog);
+    /// Open the launcher, or close it, as its key does.
+    pub fn show_launcher(&self, app: &mut App, open: bool);
 }
 
 /// Make `live` the app's root view, with the desktop's keys added to the keymap.
@@ -82,13 +85,6 @@ pub fn load_rules(live: &mut Live, path: &std::path::Path);
 
 /// Apply a changed `rules.toml` (a config event under [`RULES_TAG`]); a file that cannot be read leaves the rules as they were and says why in a notice, which the next version that parses clears.
 pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
-```
-
-## `app_icon`
-
-```rust
-/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), each `px` pixels a side.
-pub fn load(apps: &[AppEntry], dirs: &[PathBuf], px: u32) -> HashMap<String, ImageData>;
 ```
 
 ## `client`
@@ -220,67 +216,6 @@ pub struct FloorReport { /* private fields */ }
 // impl Inspect
 ```
 
-## `launcher`
-
-```rust
-/// The terminal a `Terminal=true` app runs in, with its argument before the app's command.
-pub const TERMINAL: [&str; 2] = ["alacritty", "-e"];
-
-/// Starts a command: given the program and its arguments.
-pub type LaunchHook = Rc<dyn Fn(&[String]) -> std::io::Result<()>>;
-
-/// The command that starts `app`: its `Exec`, inside [`TERMINAL`] when it runs in a terminal.
-pub fn command(app: &AppEntry) -> Vec<String>;
-
-/// The indices of the `apps` that `query` finds, best first.
-pub fn rank(apps: &[AppEntry], query: &str, recent: &[String]) -> Vec<usize>;
-
-/// The apps launched last, kept in a file between runs (best effort: a file that is missing or cannot be read is no recents, one that cannot be written is left as it was).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Recents { /* private fields */ }
-impl Recents {
-    /// Recents in memory only, most recent first.
-    pub fn new(ids: Vec<String>) -> Self;
-    /// The recents kept in the file at `path` (see [`recents_path`]); launches are written back to it.
-    pub fn load(path: PathBuf) -> Self;
-    /// The desktop file ids, most recent first.
-    pub fn ids(&self) -> &[String];
-    /// `id` was launched: it comes first, and the file is written.
-    pub fn note(&mut self, id: &str);
-}
-
-/// Where the recents are kept: `livspeil/launcher.toml` under `$XDG_STATE_HOME` (default `~/.local/state`).
-pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
-
-/// The app launcher of a mounted desktop ([`crate::Mounted::launcher`]).
-#[derive(Clone, Copy, Debug)]
-pub struct Launcher { /* private fields */ }
-impl Launcher {
-    /// Offer `apps` (see [`livspeil_apps::installed`]).
-    pub fn set_apps(self, app: &App, apps: Vec<AppEntry>);
-    /// Show the apps with `icons`, by app id (see [`crate::app_icon::load`]).
-    pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>);
-    /// Offer the apps `installed` finds now, and read them again whenever the launcher opens after an app was installed or removed.
-    pub fn watch_installed(self, app: &App, mut installed: livspeil_apps::Installed);
-    /// Put the apps launched last first, and remember launches there.
-    pub fn set_recents(self, app: &App, recents: Recents);
-    /// The apps launched last, most recent first.
-    pub fn recents(self, app: &App) -> Vec<String>;
-    /// Start chosen apps with `hook`, given the program and its arguments ([`command`]).
-    pub fn set_hook(
-        self,
-        app: &App,
-        hook: impl Fn(&[String]) -> std::io::Result<()> + 'static,
-    );
-    /// Open it with an empty query and the keyboard in it.
-    pub fn open(self, app: &mut App);
-    /// Close it without launching anything.
-    pub fn close(self, app: &mut App);
-    /// Whether it is open.
-    pub fn is_open(self, app: &App) -> bool;
-}
-```
-
 ## `live`
 
 ```rust
@@ -385,6 +320,17 @@ impl Live {
     pub fn connect_shell(&mut self) -> ShellEnd;
     /// Do what the shell asked, each answered after what it changed is told.
     pub fn hear_shell(&mut self);
+    /// Whether the launcher is open: the core's word, which the shell follows.
+    pub fn launcher_is_open(&self) -> bool;
+}
+impl Live {
+    /// The apps that can be started.
+    pub fn set_apps(&mut self, apps: Catalog);
+    /// Start apps with `start`, given the program and its arguments.
+    pub fn start_apps_with(
+        &mut self,
+        start: impl Fn(&[String]) -> std::io::Result<()> + 'static,
+    );
 }
 // impl Debug
 
@@ -941,9 +887,9 @@ impl Nested {
 }
 // impl Debug, Drop
 
-/// Serve real apps for `mounted`: start the Floor's Wayland server with `options` (`wake` is called after each of its messages), start `spawn` as its clients once the host's GPU is known ([`Nested::start_when_ready`]), and give the launcher a ...
+/// Serve real apps for `mounted`: start the Floor's Wayland server with `options` (`wake` is called after each of its messages), start `spawn` as its clients once the host's GPU is known ([`Nested::start_when_ready`]), and have Live start apps...
 pub fn serve(
-    app: &App,
+    app: &mut App,
     mounted: crate::Mounted,
     options: ServerOptions,
     spawn: &[String],

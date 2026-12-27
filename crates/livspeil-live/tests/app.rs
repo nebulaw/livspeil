@@ -3652,10 +3652,10 @@ fn j95_desktop_keys_act_from_an_open_menu() {
     assert_eq!(f.h.app.focused(), Some(f.el("desktop")));
     f.key("1");
     from_menu(&mut f, "space");
-    assert!(f.m.launcher.is_open(&f.h.app));
+    assert!(f.m.shell.shows_launcher(&f.h.app));
     // A key of the Debug mode's, which is not shown, is nobody's.
     f.key("0");
-    assert!(f.m.launcher.is_open(&f.h.app));
+    assert!(f.m.shell.shows_launcher(&f.h.app));
     f.h.key("escape");
     f.settle();
     assert_eq!(f.h.app.focused(), Some(f.el("desktop")), "not the menu's");

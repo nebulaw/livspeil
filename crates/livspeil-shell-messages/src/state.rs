@@ -22,6 +22,13 @@ pub struct State {
     pub windows: Vec<Window>,
     /// The window with the keyboard.
     pub focus: Option<SurfaceId>,
+    /// The launcher is open. The core says so, because the desktop's keys
+    /// open and close it; the shell shows it, and asks for it to be closed
+    /// ([`Ask::ShowLauncher`](crate::Ask::ShowLauncher)).
+    pub launcher: bool,
+    /// The core can start apps ([`Ask::Start`](crate::Ask::Start)). A desktop
+    /// with sample clients only cannot.
+    pub starts_apps: bool,
 }
 
 /// The screen, in its logical coordinates.
@@ -112,6 +119,8 @@ impl State {
             }
             Change::Focus(now) => replace(&mut self.focus, now),
             Change::Screen(now) => replace(&mut self.screen, now),
+            Change::Launcher(now) => replace(&mut self.launcher, now),
+            Change::StartsApps(now) => replace(&mut self.starts_apps, now),
         }
     }
 }

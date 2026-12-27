@@ -3,7 +3,7 @@
 
 [package]
 name = "livspeil-shell"
-description = "Livspeil's shell: the menubar, over the messages with the core"
+description = "Livspeil's shell: the menubar and the launcher, over the messages with the core"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -17,12 +17,17 @@ publish.workspace = true
 livspeil-apps = { path = "../livspeil-apps" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-shell-messages = { path = "../livspeil-shell-messages" }
+livspeil-state-file = { path = "../livspeil-state-file" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-layout = { path = "../livspeil-ui-layout" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
 # The clock: the system's time zone and its rules.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
+# Apps' own icons, drawings and PNGs.
+resvg = { version = "0.51.0", default-features = false, features = ["raster-images"] }
+# The launcher's recent apps.
+toml = { version = "1.2.2", default-features = false, features = ["std", "parse"] }
 tracing = "0.1"
 
 [dev-dependencies]

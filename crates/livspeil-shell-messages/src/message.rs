@@ -55,6 +55,10 @@ pub enum Change {
     Focus(Option<SurfaceId>),
     /// The screen.
     Screen(Screen),
+    /// Whether the launcher is open.
+    Launcher(bool),
+    /// Whether apps can be started.
+    StartsApps(bool),
 }
 
 /// Names one [`Ask`] in its answer.
@@ -64,7 +68,7 @@ pub struct AskId(pub(crate) u64);
 /// What the shell may ask. It says what is wanted, never "the other way
 /// round", which would do the opposite when the shell's copy is a moment old;
 /// and it names windows and workspaces by handle, never by position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ask {
     /// About one window.
     Window(SurfaceId, WindowAsk),
@@ -81,6 +85,11 @@ pub enum Ask {
     ReserveTop(u16),
     /// Ask the app of this window to close all of its windows.
     CloseApp(SurfaceId),
+    /// Open the launcher, or close it.
+    ShowLauncher(bool),
+    /// Start the installed app with this desktop file id (`foot.desktop`).
+    /// Never a command: what runs is the core's to look up.
+    Start(String),
     /// End the session, as its key does.
     LogOut,
 }
@@ -115,6 +124,12 @@ pub enum Refusal {
     Busy,
     /// The desktop refused it.
     Desk(Refused),
+    /// No app with that id is installed.
+    NotInstalled,
+    /// Apps cannot be started on this desktop ([`State::starts_apps`]).
+    NotHere,
+    /// The app did not start; what the system says about it.
+    NotStarted(String),
 }
 
 impl fmt::Display for Refusal {
@@ -124,6 +139,9 @@ impl fmt::Display for Refusal {
             Refusal::NotShown => write!(f, "another workspace is shown now"),
             Refusal::Busy => write!(f, "too many requests wait for an answer"),
             Refusal::Desk(refused) => refused.fmt(f),
+            Refusal::NotInstalled => write!(f, "it is not installed"),
+            Refusal::NotHere => write!(f, "apps cannot be started here"),
+            Refusal::NotStarted(why) => why.fmt(f),
         }
     }
 }

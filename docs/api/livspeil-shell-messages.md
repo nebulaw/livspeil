@@ -57,7 +57,7 @@ pub const TOLD: usize = 256;
 pub fn channel(state: State) -> (CoreEnd, ShellEnd);
 
 /// What the shell may ask.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Ask {
     /// About one window.
     Window(SurfaceId, WindowAsk),
@@ -73,6 +73,10 @@ pub enum Ask {
     ReserveTop(u16),
     /// Ask the app of this window to close all of its windows.
     CloseApp(SurfaceId),
+    /// Open the launcher, or close it.
+    ShowLauncher(bool),
+    /// Start the installed app with this desktop file id (`foot.desktop`).
+    Start(String),
     /// End the session, as its key does.
     LogOut,
 }
@@ -111,6 +115,10 @@ pub enum Change {
     Focus(Option<SurfaceId>),
     /// The screen.
     Screen(Screen),
+    /// Whether the launcher is open.
+    Launcher(bool),
+    /// Whether apps can be started.
+    StartsApps(bool),
 }
 
 /// Why something that was asked is not done.
@@ -124,6 +132,12 @@ pub enum Refusal {
     Busy,
     /// The desktop refused it.
     Desk(Refused),
+    /// No app with that id is installed.
+    NotInstalled,
+    /// Apps cannot be started on this desktop ([`State::starts_apps`]).
+    NotHere,
+    /// The app did not start; what the system says about it.
+    NotStarted(String),
 }
 // impl Display, Error
 
@@ -198,6 +212,10 @@ pub struct State {
     pub windows: Vec<Window>,
     /// The window with the keyboard.
     pub focus: Option<SurfaceId>,
+    /// The launcher is open.
+    pub launcher: bool,
+    /// The core can start apps ([`Ask::Start`](crate::Ask::Start)).
+    pub starts_apps: bool,
 }
 impl State {
     /// The window `id`.

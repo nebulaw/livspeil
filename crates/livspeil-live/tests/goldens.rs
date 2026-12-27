@@ -9,14 +9,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
 
-use livspeil_apps::{AppEntry, parse};
+use livspeil_apps::{AppEntry, Catalog, parse};
 use livspeil_desk::{Command, Launch, Layout, Rect, Request, Rules, Size, SurfaceId};
-use livspeil_live::app_icon::load;
-use livspeil_live::launcher::Recents;
 use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
 use livspeil_shell::Clock;
+use livspeil_shell::{Recents, load_icons};
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -378,17 +377,18 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
             parse(&format!("{id}.desktop"), &text).unwrap()
         })
         .collect();
-    let launcher = f.m.launcher;
-    launcher.set_icons(&f.h.app, logos(&apps));
-    launcher.set_apps(&f.h.app, apps);
+    let shell = f.m.shell;
+    shell.set_icons(&f.h.app, logos(&apps));
+    f.m.set_apps(&mut f.h.app, Catalog::fixed(apps));
     let recent = recent.iter().map(|s| (*s).to_owned()).collect();
-    launcher.set_recents(&f.h.app, Recents::new(recent));
+    shell.set_recents(&f.h.app, Recents::new(recent));
     if hooked {
-        launcher.set_hook(&f.h.app, |_| Ok(()));
+        let live = f.m.live;
+        live.update(&mut f.h.app, |l, _| l.start_apps_with(|_| Ok(())));
     }
     f.h.key(&format!("{MOD}-space"));
     f.h.run_until_idle(2000);
-    assert!(launcher.is_open(&f.h.app));
+    assert!(shell.shows_launcher(&f.h.app));
     f
 }
 
@@ -422,7 +422,7 @@ fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
         );
         std::fs::write(folder.join(format!("{name}.svg")), svg).unwrap();
     }
-    load(apps, &[data.path().to_owned()], 48)
+    load_icons(apps, &[data.path().to_owned()], 48)
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn t48_damage_covers_every_change() {
     let mut tracker = DamageTracker::new();
     let (scene, mut before) = f.shot();
     assert_eq!(tracker.damage(&scene, f.size, |_| false), Damage::Full);
-    let launcher = f.m.launcher;
+    let (m, same) = (f.m.clone(), f.m.clone());
     let toasts = f.m.toasts;
     type Change = Box<dyn Fn(&mut Fx)>;
     let changes: Vec<(&str, Change)> = vec![
@@ -584,14 +584,14 @@ fn t48_damage_covers_every_change() {
         (
             "the launcher",
             Box::new(move |f: &mut Fx| {
-                launcher.open(&mut f.h.app);
+                m.show_launcher(&mut f.h.app, true);
                 f.h.run_until_idle(2000);
             }),
         ),
         (
             "its close",
             Box::new(move |f: &mut Fx| {
-                launcher.close(&mut f.h.app);
+                same.show_launcher(&mut f.h.app, false);
                 f.h.run_until_idle(2000);
             }),
         ),
@@ -712,10 +712,10 @@ fn t49_a_fullscreen_window_covers_the_screen_alone() {
     assert_eq!(covering(&mut f), None, "a toast");
     livspeil_ui_widgets::Toasts::dismiss(toasts, &mut f.h.app, toast);
     assert_eq!(covering(&mut f), Some(id), "the toast gone");
-    let launcher = f.m.launcher;
-    launcher.open(&mut f.h.app);
+    let m = f.m.clone();
+    m.show_launcher(&mut f.h.app, true);
     assert_eq!(covering(&mut f), None, "the launcher");
-    launcher.close(&mut f.h.app);
+    m.show_launcher(&mut f.h.app, false);
     assert_eq!(covering(&mut f), Some(id), "the launcher closed");
     // Fullscreen no more.
     f.command(Command::ToggleFullscreen(window));

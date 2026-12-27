@@ -11,11 +11,12 @@ use std::cell::RefCell;
 use std::process::ExitCode;
 use std::rc::Rc;
 
+use livspeil_apps::{Catalog, Installed};
 use livspeil_desk::{Launch, Rect};
 use livspeil_live::config::{ConfigFiles, settings_changed};
-use livspeil_live::launcher::{Recents, recents_path};
 use livspeil_live::releases::{Offers, ReleaseMonitor, Restart};
 use livspeil_live::{Blank, HostMode, Live, load_rules, mount_for_mode, rules_path};
+use livspeil_shell::{Recents, recents_path};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -162,16 +163,11 @@ fn main() -> ExitCode {
         HostMode::Augmented
     };
     let mounted = mount_for_mode(&mut app, &env, live, inset, mode);
-    // The launcher's apps and the ones opened last (a missing or bad
-    // recents file is no recents).
-    mounted
-        .launcher
-        .watch_installed(&app, livspeil_apps::Installed::from_env());
-    mounted
-        .shell
-        .watch_installed(&mut app, livspeil_apps::Installed::from_env());
+    // The installed apps, and the ones opened last (a missing or bad recents
+    // file is no recents).
+    mounted.set_apps(&mut app, Catalog::read(Installed::from_env()));
     if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
-        mounted.launcher.set_recents(&app, Recents::load(path));
+        mounted.shell.set_recents(&app, Recents::load(path));
     }
 
     // Run from an installed release, Live offers newer ones (D93); from
@@ -286,7 +282,7 @@ fn main() -> ExitCode {
     });
     #[cfg(target_os = "linux")]
     if args.nested {
-        return match nested(&app, mounted, &args.spawn, options, &programs) {
+        return match nested(&mut app, mounted, &args.spawn, options, &programs) {
             Ok(options) => finish(run(app, renderer, options)),
             Err(e) => {
                 tracing::error!(error = %e, "nested mode ended with an error");
@@ -415,7 +411,7 @@ fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
 /// draws their pictures and what reads the Floor's messages.
 #[cfg(target_os = "linux")]
 fn nested(
-    app: &App,
+    app: &mut App,
     mounted: livspeil_live::Mounted,
     spawn: &[String],
     options: HostOptions,

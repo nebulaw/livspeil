@@ -8,10 +8,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use livspeil_apps::{AppEntry, parse};
+use livspeil_apps::{AppEntry, Catalog, Installed, parse};
 use livspeil_desk::{Command, Launch, Rect, Request, Size, SurfaceId};
-use livspeil_live::launcher::Recents;
 use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
+use livspeil_shell::Recents;
 use livspeil_ui_core::{App, Element, ElementId, KeyEvent, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -118,26 +118,26 @@ fn fx_with(hook: Hook, recent: &[&str], motion: MotionConfig) -> Fx {
     live.launch(Launch::User, Box::new(KeyLog(keys.clone())))
         .unwrap();
     let m = mount(&mut app, &env, live, 0.0);
-    m.launcher.set_apps(&app, apps());
-    m.launcher.set_recents(
+    m.set_apps(&mut app, Catalog::fixed(apps()));
+    m.shell.set_recents(
         &app,
         Recents::new(recent.iter().map(|s| (*s).to_owned()).collect()),
     );
     let launched = Rc::new(RefCell::new(Vec::new()));
     let log = launched.clone();
-    match hook {
+    m.live.update(&mut app, |l, _| match hook {
         Hook::None => {}
-        Hook::Records => m.launcher.set_hook(&app, move |argv| {
+        Hook::Records => l.start_apps_with(move |argv| {
             log.borrow_mut().push(argv.to_vec());
             Ok(())
         }),
-        Hook::Fails => m.launcher.set_hook(&app, |_| {
+        Hook::Fails => l.start_apps_with(|_| {
             Err(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "No such file or directory",
             ))
         }),
-    }
+    });
     let mut h = TestHost::new(app, ViewSize::new(W, H));
     h.run_until_idle(1000);
     let mut f = Fx {
@@ -211,8 +211,12 @@ impl Fx {
         }
     }
 
+    /// Whether it is open, on which the core and the shell agree.
     fn open(&self) -> bool {
-        self.m.launcher.is_open(&self.h.app)
+        let shown = self.m.shell.shows_launcher(&self.h.app);
+        let said = self.m.live.read(&self.h.app).launcher_is_open();
+        assert_eq!(shown, said, "the shell shows what the core says");
+        shown
     }
 
     fn find(&self, name: &str) -> Option<ElementId> {
@@ -311,7 +315,7 @@ fn k03_arrows_and_enter_launch_the_selected_app() {
         *f.launched.borrow(),
         [vec!["firefox".to_owned(), "--new-window".to_owned()]]
     );
-    assert_eq!(f.m.launcher.recents(&f.h.app), ["firefox.desktop"]);
+    assert_eq!(f.m.shell.recents(&f.h.app), ["firefox.desktop"]);
     // The app launched last comes first next time.
     f.chord("space");
     assert_eq!(f.rows()[0], "Firefox");
@@ -323,7 +327,7 @@ fn k03_arrows_and_enter_launch_the_selected_app() {
         ["alacritty", "-e", "htop"].map(str::to_owned)
     );
     assert_eq!(
-        f.m.launcher.recents(&f.h.app),
+        f.m.shell.recents(&f.h.app),
         ["htop.desktop", "firefox.desktop"]
     );
 }
@@ -388,7 +392,7 @@ fn k06_without_a_hook_it_lists_apps_and_launches_nothing() {
     assert!(f.says("Apps start only in nested Live"));
     f.key_briefly("enter");
     assert!(!f.open());
-    assert!(f.m.launcher.recents(&f.h.app).is_empty());
+    assert!(f.m.shell.recents(&f.h.app).is_empty());
     assert!(f.says("Apps start only in nested Live (make nested)"));
     let windows = f.m.live.read(&f.h.app).desktop().stack().count();
     assert_eq!(windows, 2);
@@ -403,7 +407,7 @@ fn k07_an_app_that_cannot_start_is_told() {
     assert!(!f.open());
     assert!(f.says("App not started"));
     assert!(f.says("Foot: No such file or directory"));
-    assert!(f.m.launcher.recents(&f.h.app).is_empty());
+    assert!(f.m.shell.recents(&f.h.app).is_empty());
 }
 
 /// The scale and opacity of the launcher's panel on each frame until it
@@ -477,6 +481,8 @@ fn k09_keys_do_not_wait_for_the_opening() {
     assert!(f.h.app.opacity_of(panel).unwrap() < 1.0);
     f.h.type_text("htop");
     f.h.key("enter");
+    // It is asked for with the next picture.
+    f.h.step();
     assert_eq!(
         *f.launched.borrow(),
         [["alacritty", "-e", "htop"].map(str::to_owned).to_vec()]
@@ -616,4 +622,60 @@ fn k30_after_a_press_beside_a_menu_the_app_has_the_keyboard() {
     f.h.click(toast.x + 40.0, toast.center().y);
     f.h.key("z");
     assert_eq!(f.keys.borrow().len(), 3, "{:?}", f.keys.borrow());
+}
+
+/// Escape, and its key again before anything was drawn: it is open again, and
+/// starts over.
+#[test]
+fn k31_its_key_right_after_escape_opens_it_again() {
+    let mut f = fx(Hook::Records, &[]);
+    f.chord("space");
+    f.type_text("fire");
+    f.h.key("escape");
+    f.h.key(&format!("{MOD}-space"));
+    assert!(f.m.shell.shows_launcher(&f.h.app));
+    f.settle();
+    assert!(f.open());
+    assert_eq!(f.rows().len(), 4);
+    f.h.key(&format!("{MOD}-space"));
+    f.h.key(&format!("{MOD}-space"));
+    f.settle();
+    assert!(f.open(), "closed and opened");
+}
+
+/// Letters typed before the launcher was ever drawn are not the app's.
+#[test]
+fn k32_the_first_letters_do_not_go_to_the_app() {
+    let mut f = fx(Hook::Records, &[]);
+    f.h.key(&format!("{MOD}-space"));
+    f.h.type_text("fi");
+    f.settle();
+    assert!(f.keys.borrow().is_empty(), "{:?}", f.keys.borrow());
+    // They are lost (A117); the next ones are the launcher's.
+    f.type_text("fox");
+    assert_eq!(f.rows(), ["Firefox"]);
+}
+
+/// An app that is removed while the launcher shows it: the core looks before
+/// it starts anything.
+#[test]
+fn k33_an_app_removed_meanwhile_is_told() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("applications");
+    std::fs::create_dir(&folder).unwrap();
+    let file = folder.join("foot.desktop");
+    let entry = "[Desktop Entry]\nType=Application\nName=Foot\nExec=foot\n";
+    std::fs::write(&file, entry).unwrap();
+    let mut f = fx(Hook::Records, &[]);
+    let catalog = Catalog::read(Installed::new(vec![folder], None));
+    f.m.set_apps(&mut f.h.app, catalog);
+    f.chord("space");
+    assert_eq!(f.rows(), ["Foot"]);
+    std::fs::remove_file(file).unwrap();
+    f.key_briefly("enter");
+    assert!(f.says("App not started") && f.says("Foot: it is not installed"));
+    assert!(f.launched.borrow().is_empty());
+    assert!(f.m.shell.recents(&f.h.app).is_empty());
+    f.chord("space");
+    assert!(f.rows().is_empty());
 }

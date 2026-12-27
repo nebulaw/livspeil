@@ -2366,7 +2366,7 @@ fn n253_the_launcher_frees_a_held_pointer() {
         // Before the launcher was ever drawn.
         fx.h.pointer_move(x + 1.0, y);
         fx.until("free", free);
-        assert!(fx.m.launcher.is_open(&fx.h.app));
+        assert!(fx.m.shell.shows_launcher(&fx.h.app));
         for step in 0..8_u8 {
             fx.h.pointer_move(x + f32::from(step), y);
             fx.step();
