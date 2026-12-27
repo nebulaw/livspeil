@@ -257,12 +257,7 @@ pub(crate) fn show(bar: View<Menubar>, app: &mut App, facts: Facts) {
             cx.notify();
         }
     });
-    menus.update(app, |m, cx| {
-        m.set_menus(titled);
-        if !same_look {
-            cx.notify();
-        }
-    });
+    MenuBar::set_menus(menus, app, titled);
     go_out_or_in(bar, app);
 }
 

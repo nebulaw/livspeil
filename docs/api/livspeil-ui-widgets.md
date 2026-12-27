@@ -454,6 +454,7 @@ pub struct Menu {
     /// The rows.
     pub entries: Vec<MenuEntry>,
 }
+// (and private fields)
 impl Menu {
     /// An empty menu.
     pub fn new() -> Self;
@@ -463,6 +464,8 @@ impl Menu {
     pub fn separator(mut self) -> Self;
     /// Add a submenu.
     pub fn submenu(mut self, label: impl Into<SharedString>, menu: Menu) -> Self;
+    /// Call `f` with true when this menu is opened, as one or as a submenu, and with false when it closes, for whatever reason.
+    pub fn on_show(mut self, id: u64, f: impl Fn(&mut App, bool) + 'static) -> Self;
 }
 
 /// Called when an item is chosen (after the menu closed).

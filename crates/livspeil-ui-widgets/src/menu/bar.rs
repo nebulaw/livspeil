@@ -13,7 +13,8 @@ use livspeil_ui_core::{
 use livspeil_ui_layout::{Point, Rect};
 use livspeil_ui_theme::Material;
 
-use super::popup::{Take, let_go, open_with, point};
+use super::place::Place;
+use super::popup::{Take, change, let_go, open_with, point};
 use super::{Menu, MenuAnchor, MenuPopup, close_menu};
 use crate::env::Env;
 use crate::keymap::actions;
@@ -99,28 +100,83 @@ impl MenuBar {
         self
     }
 
-    /// Have these menus from now on. An open popup keeps showing the menu it
-    /// was opened with until it is reopened.
-    pub fn set_menus(&mut self, menus: Vec<(SharedString, Menu)>) {
-        self.menus = (menus.into_iter())
-            .map(|(title, menu)| (title, Rc::new(menu)))
-            .collect();
-        let there = |i: &usize| *i < self.menus.len();
-        self.open = self.open.filter(there);
-        self.highlighted = self.highlighted.filter(there);
+    /// Have these menus from now on. The open one is the one with its title,
+    /// and shows what is in it now, or closes when there is none; so does
+    /// each submenu, by the words of its item.
+    pub fn set_menus(view: View<MenuBar>, app: &mut App, menus: Vec<(SharedString, Menu)>) {
+        let menus = menus
+            .into_iter()
+            .map(|(title, menu)| (title, Rc::new(menu)));
+        let popup = MenuBar::popup(view, app);
+        let moved = view.update(app, |b, cx| {
+            let was = std::mem::replace(&mut b.menus, menus.collect());
+            let now = |i: Option<usize>| {
+                let (title, _) = was.get(i?)?;
+                b.menus.iter().position(|(t, _)| t == title)
+            };
+            let (open, highlighted) = (now(b.open), now(b.highlighted));
+            (b.open, b.highlighted) = (open, highlighted);
+            let titles = |menus: &[(SharedString, Rc<Menu>)]| -> Vec<SharedString> {
+                menus.iter().map(|(title, _)| title.clone()).collect()
+            };
+            let (was, now) = (titles(&was), titles(&b.menus));
+            if was != now {
+                cx.notify();
+            }
+            open.is_some_and(|i| was.get(..=i) != now.get(..=i))
+        });
+        let Some(popup) = popup else {
+            return;
+        };
+        MenuBar::show_open(view, app, popup);
+        if moved {
+            MenuBar::follow_title(view, app);
+        }
     }
 
     /// Replace menu `index` (for example to update check marks after a
-    /// choice); an open popup keeps showing the old menu until reopened.
-    /// Returns whether `index` exists.
-    pub fn replace_menu(&mut self, index: usize, menu: Menu) -> bool {
-        match self.menus.get_mut(index) {
-            Some(slot) => {
-                slot.1 = Rc::new(menu);
-                true
-            }
-            None => false,
+    /// choice), also in the open popup. Returns whether `index` exists.
+    pub fn replace_menu(view: View<MenuBar>, app: &mut App, index: usize, menu: Menu) -> bool {
+        let popup = MenuBar::popup(view, app);
+        let there = view.update(app, |b, _| {
+            let slot = b.menus.get_mut(index);
+            slot.map(|slot| slot.1 = Rc::new(menu)).is_some()
+        });
+        if let (true, Some(popup)) = (there, popup) {
+            MenuBar::show_open(view, app, popup);
         }
+        there
+    }
+
+    /// Show in `popup` what the open menu is now, or close it when it is gone.
+    fn show_open(view: View<MenuBar>, app: &mut App, popup: View<MenuPopup>) {
+        let b = view.read(app);
+        match b.open {
+            Some(i) => {
+                let menu = Rc::clone(&b.menus[i].1);
+                change(popup, app, menu, None, Some((view, i)));
+            }
+            None => close_menu(&b.env.clone(), app),
+        }
+    }
+
+    /// Hang the open menu from where its title is once the titles have been
+    /// laid out: the frame after the next.
+    fn follow_title(view: View<MenuBar>, app: &mut App) {
+        let mut laid_out = false;
+        app.animate(view.id(), "follow", move |app, _| {
+            if !std::mem::replace(&mut laid_out, true) {
+                return true;
+            }
+            let b = view.read(app);
+            if let (Some(i), Some(popup)) = (b.open, MenuBar::popup(view, app))
+                && let Some(rect) = b.title_rect(app, i)
+            {
+                let (menu, place) = (Rc::clone(&b.menus[i].1), Place::At(MenuAnchor::Below(rect)));
+                change(popup, app, menu, Some(place), Some((view, i)));
+            }
+            false
+        });
     }
 
     /// The open menu's index.
@@ -136,9 +192,9 @@ impl MenuBar {
     }
 
     /// The popup, while it shows a menu of this bar.
-    fn popup(&self, app: &App) -> Option<View<MenuPopup>> {
-        let popup = self.env.menu_popup()?;
-        (self.open.is_some() && popup.read(app).is_open()).then_some(popup)
+    fn popup(view: View<MenuBar>, app: &App) -> Option<View<MenuPopup>> {
+        let popup = view.read(app).env.menu_popup()?;
+        popup.read(app).is_of(view).then_some(popup)
     }
 
     fn element_name(&self) -> &str {
@@ -315,13 +371,13 @@ impl Render for MenuBar {
                 })
                 // The press holds the pointer: it goes on to the menu here.
                 .on_pointer_move(move |ev, cx| {
-                    if let Some(popup) = view.read(cx).popup(cx) {
+                    if let Some(popup) = MenuBar::popup(view, cx) {
                         point(popup, cx, ev.position);
                     }
                 })
                 .on_pointer_up(move |ev, cx| {
                     if ev.kind == PointerKind::Up(MouseButton::Left)
-                        && let Some(popup) = view.read(cx).popup(cx)
+                        && let Some(popup) = MenuBar::popup(view, cx)
                     {
                         let_go(popup, cx, ev.position);
                     }

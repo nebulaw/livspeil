@@ -90,11 +90,29 @@ pub enum MenuAnchor {
 }
 
 impl MenuAnchor {
-    pub(super) fn place(self, size: Vec2, viewport: Vec2) -> Rect {
+    fn place(self, size: Vec2, viewport: Vec2) -> Rect {
         match self {
             MenuAnchor::Point(p) => place_menu(p, size, viewport),
             MenuAnchor::Below(r) => place_below(r, size, viewport),
             MenuAnchor::BelowTrailing(r) => place_below_trailing(r, size, viewport),
+        }
+    }
+}
+
+/// What an open menu is beside, so that it can be placed again.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum Place {
+    /// Where it was opened.
+    At(MenuAnchor),
+    /// A submenu, beside its item.
+    Beside(Rect),
+}
+
+impl Place {
+    pub(super) fn rect(self, size: Vec2, viewport: Vec2) -> Rect {
+        match self {
+            Place::At(anchor) => anchor.place(size, viewport),
+            Place::Beside(item) => place_submenu(item, size, viewport),
         }
     }
 }

@@ -11,7 +11,7 @@ use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_text::{LayoutOptions, TextLayout};
 use livspeil_ui_theme::Theme;
 
-use super::place::MARGIN;
+use super::place::{MARGIN, Place};
 use super::popup::{MenuPopup, choose, hover};
 use super::{Menu, MenuEntry, MenuItem, shortcut_for_as};
 use crate::env::Env;
@@ -27,7 +27,7 @@ const MARK: f32 = 14.0;
 /// Gap between label and shortcut.
 const SHORTCUT_GAP: f32 = 24.0;
 
-pub(super) fn item_height(theme: &Theme) -> f32 {
+fn item_height(theme: &Theme) -> f32 {
     (metrics(theme).height - 4.0).max(22.0)
 }
 
@@ -81,8 +81,11 @@ fn shortcut_text(app: &App, i: &MenuItem) -> Option<String> {
 #[derive(Clone, Debug)]
 pub(super) struct Level {
     pub(super) menu: Rc<Menu>,
+    pub(super) place: Place,
     pub(super) rect: Rect,
     pub(super) highlighted: Option<usize>,
+    /// The keyboard opened it before it had an item to highlight.
+    first: bool,
     /// The item of the parent level that opened it.
     pub(super) parent: Option<usize>,
     pub(super) appearing: bool,
@@ -99,39 +102,97 @@ pub(super) fn row_top(menu: &Menu, i: usize, theme: &Theme) -> f32 {
         .sum()
 }
 
-/// A level for `menu` at its natural size placed by `place`, or, when it
-/// is taller than the window minus its margins, capped to that and
-/// scrolling.
-pub(super) fn new_level(
-    env: &Env,
-    app: &App,
-    menu: Rc<Menu>,
-    place: impl FnOnce(Vec2, Vec2) -> Rect,
-    parent: Option<usize>,
-    keyboard: bool,
-) -> Level {
-    let vp = app.viewport();
-    let natural = menu_size(env, app, &menu);
-    let max_h = (vp.height - 2.0 * MARGIN).max(item_height(app.theme()) + 2.0 * PAD);
-    let scrolls = natural.y > max_h;
-    let rect = place(
-        Vec2::new(natural.x, natural.y.min(max_h)),
-        Vec2::new(vp.width, vp.height),
-    );
-    let highlighted = if keyboard {
-        style::edge_enabled(&menu.enabled(), 1)
-    } else {
-        None
-    };
-    Level {
-        menu,
-        rect,
-        highlighted,
-        parent,
-        // Opened from the keyboard: shown at once, without the fade.
-        appearing: !keyboard,
-        scrolls,
+impl Level {
+    /// `menu`, just opened: at its natural size, or, when it is taller than
+    /// the window minus its margins, capped to that and scrolling. One opened
+    /// by `keyboard` has its first item highlighted and does not fade in.
+    pub(super) fn new(
+        env: &Env,
+        app: &App,
+        menu: Rc<Menu>,
+        place: Place,
+        parent: Option<usize>,
+        keyboard: bool,
+    ) -> Level {
+        let (rect, scrolls) = fit(env, app, &menu, place);
+        let mut level = Level {
+            menu,
+            place,
+            rect,
+            highlighted: None,
+            first: keyboard,
+            parent,
+            appearing: !keyboard,
+            scrolls,
+        };
+        level.take_first();
+        level
     }
+
+    /// The same level with what is in it now, and your place in it.
+    pub(super) fn changed(
+        &self,
+        env: &Env,
+        app: &App,
+        menu: Rc<Menu>,
+        place: Place,
+        parent: Option<usize>,
+    ) -> Level {
+        let (rect, scrolls) = fit(env, app, &menu, place);
+        let mut level = Level {
+            highlighted: self
+                .row_now(self.highlighted, &menu)
+                .filter(|i| menu.entries[*i].enabled()),
+            menu,
+            place,
+            rect,
+            first: self.first,
+            parent,
+            appearing: self.appearing,
+            scrolls,
+        };
+        level.take_first();
+        level
+    }
+
+    /// Where row `i` is in `menu`, a later state of this level's.
+    pub(super) fn row_now(&self, i: Option<usize>, menu: &Menu) -> Option<usize> {
+        menu.find(self.menu.entries.get(i?)?, i?)
+    }
+
+    /// Nothing is in it (yet), and nothing of it is seen.
+    pub(super) fn is_empty(&self) -> bool {
+        self.menu.entries.is_empty()
+    }
+
+    /// Highlight the first item, once there is one.
+    fn take_first(&mut self) {
+        if self.first && !self.is_empty() {
+            self.first = false;
+            self.highlighted = style::edge_enabled(&self.menu.enabled(), 1);
+        }
+    }
+
+    /// Item `i` in window coordinates, with the rows scrolled by `offset`.
+    pub(super) fn item_rect(&self, theme: &Theme, i: usize, offset: f32) -> Rect {
+        let entry = self.menu.entries.get(i);
+        Rect::new(
+            self.rect.x + PAD,
+            self.rect.y + PAD + row_top(&self.menu, i, theme) - offset,
+            self.rect.width - 2.0 * PAD,
+            entry.map_or(0.0, |e| row_height(e, theme)),
+        )
+    }
+}
+
+/// Where `menu` is, and whether its rows scroll.
+fn fit(env: &Env, app: &App, menu: &Menu, place: Place) -> (Rect, bool) {
+    let vp = app.viewport();
+    let natural = menu_size(env, app, menu);
+    let max_h = (vp.height - 2.0 * MARGIN).max(item_height(app.theme()) + 2.0 * PAD);
+    let size = Vec2::new(natural.x, natural.y.min(max_h));
+    let rect = place.rect(size, Vec2::new(vp.width, vp.height));
+    (rect, natural.y > max_h)
 }
 
 pub(super) fn level_semantics(l: &Level) -> Semantics {
@@ -189,11 +250,11 @@ pub(super) fn level_rows(
     let item_h = item_height(theme);
     let sem = level_semantics(l);
     let mut rows = Vec::with_capacity(l.menu.entries.len());
-    for (i, e) in l.menu.entries.iter().enumerate() {
+    for (i, (e, key)) in l.menu.entries.iter().zip(l.menu.keys()).enumerate() {
         let row = match e {
             MenuEntry::Separator => {
                 let row = div()
-                    .key(format!("item-{i}"))
+                    .key(key)
                     .h(SEPARATOR)
                     .flex_col()
                     .justify_center()
@@ -239,7 +300,7 @@ pub(super) fn level_rows(
                         .text_color(fg),
                 };
                 let mut row = div()
-                    .key(format!("item-{i}"))
+                    .key(key)
                     .h(item_h)
                     .px((m.pad_x - PAD).max(4.0))
                     .flex_row()

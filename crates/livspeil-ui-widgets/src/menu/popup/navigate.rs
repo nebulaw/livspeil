@@ -6,15 +6,16 @@
 use livspeil_ui_core::{App, View};
 use livspeil_ui_layout::{Point, Rect};
 
-use super::{Intent, MenuPopup, choose, close_menu};
+use super::{Intent, MenuPopup, SUBMENU_DELAY, choose, close_menu, open_submenu, show};
 use crate::menu::MenuEntry;
 use crate::menu::bar::MenuBar;
 use crate::menu::level::{row_height, row_top};
 use crate::scroll::ScrollView;
 
-/// The pointer is over item `index` of `level`.
+/// The pointer is over item `index` of `level`. Resting there opens its
+/// submenu, or closes another's.
 pub(in crate::menu) fn hover(view: View<MenuPopup>, app: &mut App, level: usize, index: usize) {
-    view.update(app, |p, cx| {
+    let rests = view.update(app, |p, cx| {
         // Moving into a submenu keeps its parent item highlighted.
         if level > 0
             && let Some(parent) = p.levels.get(level).and_then(|l| l.parent)
@@ -23,7 +24,7 @@ pub(in crate::menu) fn hover(view: View<MenuPopup>, app: &mut App, level: usize,
             up.highlighted = Some(parent);
         }
         let Some(l) = p.levels.get_mut(level) else {
-            return;
+            return false;
         };
         let enabled = l.menu.entries.get(index).is_some_and(MenuEntry::enabled);
         let new = enabled.then_some(index);
@@ -46,10 +47,44 @@ pub(in crate::menu) fn hover(view: View<MenuPopup>, app: &mut App, level: usize,
         } else if !is_sub && open_child.is_none() {
             p.intent = None;
         }
-        if changed || p.intent.is_some() {
+        if changed {
             cx.notify();
         }
+        p.intent.is_some()
     });
+    if rests {
+        app.animate(view.id(), "rest", move |app, dt| {
+            let due = view.update(app, |p, _| {
+                let intent = p.intent.as_mut()?;
+                intent.elapsed += dt.max(0.0);
+                let due = intent.elapsed >= SUBMENU_DELAY;
+                due.then(|| p.intent.take()).flatten()
+            });
+            if let Some(intent) = due {
+                rested(view, app, intent);
+            }
+            view.read(app).intent.is_some()
+        });
+    }
+}
+
+/// The pointer rested on an item: its submenu opens, or, if it has none, the
+/// one of another item closes.
+fn rested(view: View<MenuPopup>, app: &mut App, Intent { level, index, .. }: Intent) {
+    let submenu = {
+        let p = view.read(app);
+        match p.levels.get(level) {
+            Some(l) if l.highlighted == Some(index) => p.submenu(app, level, l, index),
+            _ => return,
+        }
+    };
+    match submenu {
+        Some((menu, item)) => open_submenu(view, app, level, index, item, menu, false),
+        None => show(view, app, |p, cx| {
+            p.levels.truncate(level + 1);
+            cx.notify();
+        }),
+    }
 }
 
 /// The pointer is at `at`, on a menu or off them all.
@@ -81,15 +116,19 @@ pub(super) fn point_off(view: View<MenuPopup>, app: &mut App, at: Point) {
     });
 }
 
-/// The press that opened a bar's menu ended at `at`. On an item it chooses
-/// that; on the title the menu stays, for a click; elsewhere it closes and
-/// nothing is done.
+/// The press that opened a bar's menu ended at `at`. On the item that is lit
+/// it chooses that; on another, which has just come there, nothing; on the
+/// title the menu stays, for a click; elsewhere it closes and nothing is done.
 pub(in crate::menu) fn let_go(view: View<MenuPopup>, app: &mut App, at: Point) {
-    let (env, bar) = {
+    let (env, bar, under) = {
         let p = view.read(app);
-        (p.env.clone(), p.bar)
+        let under = p.under(app, at).map(|(level, index)| {
+            let lit = p.levels[level].highlighted;
+            (level, index.filter(|i| Some(*i) == lit))
+        });
+        (p.env.clone(), p.bar, under)
     };
-    match view.read(app).under(app, at) {
+    match under {
         Some((level, Some(index))) => choose(view, app, level, index),
         Some((_, None)) => {}
         None if bar.is_some_and(|(bar, _)| bar.read(app).title_at(app, at).is_some()) => {}
@@ -146,7 +185,7 @@ pub(super) fn key_left(view: View<MenuPopup>, app: &mut App) {
         (p.levels.len(), p.bar)
     };
     if depth > 1 {
-        view.update(app, |p, cx| {
+        show(view, app, |p, cx| {
             p.levels.pop();
             p.intent = None;
             cx.notify();
@@ -163,8 +202,9 @@ pub(super) fn key_escape(view: View<MenuPopup>, app: &mut App) {
         (p.levels.len(), p.env.clone())
     };
     if depth > 1 {
-        view.update(app, |p, cx| {
+        show(view, app, |p, cx| {
             p.levels.pop();
+            p.intent = None;
             cx.notify();
         });
     } else {

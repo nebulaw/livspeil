@@ -285,10 +285,7 @@ fn view_menu(app: &App, log: Model<String>, checks: MenuChecks, bar: View<MenuBa
 
 fn refresh_view_menu(app: &mut App, log: Model<String>, checks: MenuChecks, bar: View<MenuBar>) {
     let menu = view_menu(app, log, checks, bar);
-    bar.update(app, |b, cx| {
-        b.replace_menu(VIEW_MENU, menu);
-        cx.notify();
-    });
+    MenuBar::replace_menu(bar, app, VIEW_MENU, menu);
 }
 
 fn context_menu(app: &App, log: Model<String>, checks: MenuChecks) -> Menu {

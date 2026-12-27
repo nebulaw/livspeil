@@ -16,9 +16,9 @@ use livspeil_ui_layout::{Point, Rect, Vec2};
 use livspeil_ui_theme::{Material, MotionClass};
 
 use super::bar::MenuBar;
-use super::level::{Level, PAD, level_rows, level_semantics, new_level, row_height, row_top};
-use super::place::{MenuAnchor, place_submenu};
-use super::{Menu, MenuEntry, MenuItem};
+use super::level::{Level, PAD, level_rows, level_semantics};
+use super::place::{MenuAnchor, Place};
+use super::{Menu, MenuEntry, MenuItem, OnShow};
 use crate::env::{Dismiss, Env, OverlayKey, OverlayKind, PopupBuilder};
 use crate::keymap::actions;
 use crate::scroll::ScrollView;
@@ -183,21 +183,15 @@ pub(super) fn open_with(
     take: Take,
 ) -> View<MenuPopup> {
     let view = popup_view(env, app);
-    let mut level = new_level(
-        env,
-        app,
-        menu,
-        |size, vp| anchor.place(size, vp),
-        None,
-        take == Take::FirstItem,
-    );
+    let keyboard = take == Take::FirstItem;
+    let mut level = Level::new(env, app, menu, Place::At(anchor), None, keyboard);
     // A bar's menu is there with the press, and changes with the title.
     level.appearing &= bar.is_none();
     app.stop_animation(view.id(), "blink");
     let was_open = view.read(app).is_open();
     let focused = app.focused();
     let restore_prev = view.read(app).restore;
-    view.update(app, |p, cx| {
+    show(view, app, |p, cx| {
         p.levels = vec![level];
         p.closing.clear();
         p.blinks = false;
@@ -223,6 +217,72 @@ pub(super) fn open_with(
         env.focus(app, id);
     }
     view
+}
+
+/// Change which menus are open, and tell those that are now and those that are
+/// no longer, the deepest first ([`Menu::on_show`]).
+fn show<R>(
+    view: View<MenuPopup>,
+    app: &mut App,
+    change: impl FnOnce(&mut MenuPopup, &mut ViewContext<'_, MenuPopup>) -> R,
+) -> R {
+    let told = |app: &App| -> Vec<OnShow> {
+        let levels = view.read(app).levels.iter();
+        levels.filter_map(|l| l.menu.on_show.clone()).collect()
+    };
+    let before = told(app);
+    let result = view.update(app, change);
+    let after = told(app);
+    let not_in = |all: &[OnShow], menu: &OnShow| all.iter().all(|m| m.id != menu.id);
+    for menu in before.iter().rev().filter(|m| not_in(&after, m)) {
+        (menu.call)(app, false);
+    }
+    for menu in after.iter().filter(|m| not_in(&before, m)) {
+        (menu.call)(app, true);
+    }
+    result
+}
+
+/// The open menu is `menu` now, the same one with something else in it, at
+/// `place` if it moved. Each submenu stays open beside its item for as long as
+/// there is one.
+pub(super) fn change(
+    view: View<MenuPopup>,
+    app: &mut App,
+    menu: Rc<Menu>,
+    place: Option<Place>,
+    bar: Option<(View<MenuBar>, usize)>,
+) {
+    let (levels, intent) = {
+        let p = view.read(app);
+        let mut now: Vec<Level> = Vec::with_capacity(p.levels.len());
+        for (li, was) in p.levels.iter().enumerate() {
+            let (menu, place, parent) = match li.checked_sub(1) {
+                None => (Rc::clone(&menu), place.unwrap_or(was.place), None),
+                Some(up) => {
+                    let parent = p.levels[up].row_now(was.parent, &now[up].menu);
+                    let Some((menu, item)) = parent.and_then(|i| p.submenu(app, up, &now[up], i))
+                    else {
+                        break;
+                    };
+                    (menu, Place::Beside(item), parent)
+                }
+            };
+            now.push(was.changed(&p.env, app, menu, place, parent));
+        }
+        let intent = p.intent.and_then(|it| {
+            let (was, now) = (p.levels.get(it.level)?, now.get(it.level)?);
+            let index = was.row_now(Some(it.index), &now.menu)?;
+            Some(Intent { index, ..it })
+        });
+        (now, intent)
+    };
+    show(view, app, |p, cx| {
+        p.levels = levels;
+        p.intent = intent;
+        p.bar = bar;
+        cx.notify();
+    });
 }
 
 /// A key on its way down to something else than the open menu: the menu is in
@@ -256,7 +316,7 @@ fn close(env: &Env, app: &mut App, chosen: Option<(usize, usize)>) {
     if !view.read(app).is_open() {
         return;
     }
-    let (had_keyboard, restore, bar) = view.update(app, |p, cx| {
+    let (had_keyboard, restore, bar) = show(view, app, |p, cx| {
         // The levels stay, inert, while they fade out.
         p.closing = std::mem::take(&mut p.levels);
         for l in &mut p.closing {
@@ -286,7 +346,7 @@ fn close(env: &Env, app: &mut App, chosen: Option<(usize, usize)>) {
 
 /// Blink the chosen item of the closed menu once, and then let it fade.
 fn blink(env: &Env, app: &mut App, view: View<MenuPopup>, (level, index): (usize, usize)) {
-    let show = move |app: &mut App, lit: bool| {
+    let light = move |app: &mut App, lit: bool| {
         view.update(app, |p, cx| {
             let new = lit.then_some(index);
             if let Some(l) = p.closing.get_mut(level)
@@ -298,12 +358,12 @@ fn blink(env: &Env, app: &mut App, view: View<MenuPopup>, (level, index): (usize
         });
     };
     view.update(app, |p, _| p.blinks = true);
-    show(app, false);
+    light(app, false);
     let (env, mut time) = (env.clone(), 0.0);
     app.animate(view.id(), "blink", move |app, dt| {
         time += dt.max(0.0);
         if time < 2.0 * BLINK {
-            show(app, time >= BLINK);
+            light(app, time >= BLINK);
             return true;
         }
         view.update(app, |p, cx| {
@@ -358,15 +418,9 @@ fn open_submenu(
     keyboard: bool,
 ) {
     let env = view.read(app).env.clone();
-    let mut sub = new_level(
-        &env,
-        app,
-        menu,
-        |size, vp| place_submenu(item, size, vp),
-        Some(index),
-        keyboard,
-    );
-    view.update(app, |p, cx| {
+    let place = Place::Beside(item);
+    let mut sub = Level::new(&env, app, menu, place, Some(index), keyboard);
+    show(view, app, |p, cx| {
         sub.appearing &= p.bar.is_none();
         p.levels.truncate(level + 1);
         if let Some(l) = p.levels.get_mut(level) {
@@ -416,6 +470,11 @@ fn level_content(view: View<MenuPopup>, app: &App, li: usize) -> Element {
 }
 
 impl MenuPopup {
+    /// Whether it shows a menu of `bar`.
+    pub(super) fn is_of(&self, bar: View<MenuBar>) -> bool {
+        self.is_open() && self.bar.is_some_and(|(its, _)| its.id() == bar.id())
+    }
+
     /// The levels on screen: the open ones, or a closed menu's while it
     /// fades out (then inert).
     fn shown(&self) -> (&[Level], bool) {
@@ -428,26 +487,40 @@ impl MenuPopup {
 
     /// The deepest level at `at`, and its item there.
     fn under(&self, app: &App, at: Point) -> Option<(usize, Option<usize>)> {
-        let li = self.levels.iter().rposition(|l| l.rect.contains(at))?;
+        let at_it = |l: &Level| !l.is_empty() && l.rect.contains(at);
+        let li = self.levels.iter().rposition(at_it)?;
         let on = |i: &usize| self.item_rect(app, li, *i).is_some_and(|r| r.contains(at));
         Some((li, (0..self.levels[li].menu.entries.len()).find(on)))
+    }
+
+    /// How far the rows of `level`, number `li`, are scrolled.
+    fn scrolled(&self, app: &App, li: usize, level: &Level) -> f32 {
+        match self.scrolls.get(li) {
+            Some(sv) if level.scrolls => sv.read(app).offset().y,
+            _ => 0.0,
+        }
+    }
+
+    /// The submenu of item `i` of `level`, number `li`, and where that item
+    /// is, if it can be opened.
+    fn submenu(&self, app: &App, li: usize, level: &Level, i: usize) -> Option<(Rc<Menu>, Rect)> {
+        match level.menu.entries.get(i)? {
+            MenuEntry::Submenu {
+                menu,
+                disabled: false,
+                ..
+            } => {
+                let offset = self.scrolled(app, li, level);
+                Some((Rc::clone(menu), level.item_rect(app.theme(), i, offset)))
+            }
+            _ => None,
+        }
     }
 
     /// Item `i` of level `li` in window coordinates, after scrolling.
     fn item_rect(&self, app: &App, li: usize, i: usize) -> Option<Rect> {
         let l = self.levels.get(li)?;
-        let theme = app.theme();
-        let offset = match (l.scrolls, self.scrolls.get(li)) {
-            (true, Some(sv)) => sv.read(app).offset().y,
-            _ => 0.0,
-        };
-        let h = l.menu.entries.get(i).map_or(0.0, |e| row_height(e, theme));
-        Some(Rect::new(
-            l.rect.x + PAD,
-            l.rect.y + PAD + row_top(&l.menu, i, theme) - offset,
-            l.rect.width - 2.0 * PAD,
-            h,
-        ))
+        Some(l.item_rect(app.theme(), i, self.scrolled(app, li, l)))
     }
 }
 
@@ -456,48 +529,6 @@ impl Render for MenuPopup {
         let view = cx.view();
         let theme = cx.theme().clone();
         let vp = cx.viewport();
-
-        // Hover intent: open or switch submenus after the delay.
-        if let Some(mut it) = self.intent {
-            it.elapsed += cx.frame_delta();
-            if it.elapsed >= SUBMENU_DELAY {
-                self.intent = None;
-                let level = self.levels.get(it.level).cloned();
-                let item = self.item_rect(cx, it.level, it.index);
-                if let (Some(l), Some(item)) =
-                    (level.filter(|l| l.highlighted == Some(it.index)), item)
-                {
-                    self.levels.truncate(it.level + 1);
-                    if let Some(MenuEntry::Submenu {
-                        menu,
-                        disabled: false,
-                        ..
-                    }) = l.menu.entries.get(it.index)
-                    {
-                        let mut sub = new_level(
-                            &self.env,
-                            cx,
-                            menu.clone(),
-                            |size, vp| place_submenu(item, size, vp),
-                            Some(it.index),
-                            false,
-                        );
-                        sub.appearing &= self.bar.is_none();
-                        let scrolls = sub.scrolls;
-                        self.levels.push(sub);
-                        let li = self.levels.len() - 1;
-                        ensure_scroll(self, cx, view, li);
-                        if scrolls && let Some(sv) = self.scrolls.get(li).copied() {
-                            ScrollView::jump_to(sv, cx, Vec2::ZERO);
-                        }
-                    }
-                }
-                cx.notify();
-            } else {
-                self.intent = Some(it);
-                cx.notify();
-            }
-        }
 
         let inert = self.levels.is_empty();
         let blinks = self.blinks;
@@ -516,7 +547,8 @@ impl Render for MenuPopup {
         } else {
             &mut self.levels
         };
-        for (li, l) in levels.iter_mut().enumerate() {
+        let seen = levels.iter_mut().enumerate().filter(|(_, l)| !l.is_empty());
+        for (li, l) in seen {
             let appearing = std::mem::replace(&mut l.appearing, false);
             if appearing {
                 cx.notify();

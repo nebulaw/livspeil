@@ -12,6 +12,7 @@ mod place;
 mod popup;
 mod shortcut;
 
+use std::collections::HashMap;
 use std::fmt;
 use std::rc::Rc;
 
@@ -147,6 +148,12 @@ impl MenuEntry {
         }
     }
 
+    /// Whether it is the same row as `other`, a moment earlier or later.
+    fn is_same_row(&self, other: &MenuEntry) -> bool {
+        std::mem::discriminant(self) == std::mem::discriminant(other)
+            && self.label() == other.label()
+    }
+
     fn enabled(&self) -> bool {
         match self {
             MenuEntry::Item(i) => !i.disabled,
@@ -157,10 +164,30 @@ impl MenuEntry {
 }
 
 /// A menu: items, separators and submenus.
+///
+/// It may be open before it has any rows; it is seen once it has
+/// ([`MenuBar::set_menus`]).
 #[derive(Clone, Debug, Default)]
 pub struct Menu {
     /// The rows.
     pub entries: Vec<MenuEntry>,
+    on_show: Option<OnShow>,
+}
+
+/// What hears that a menu is open now, or closed.
+type Shown = dyn Fn(&mut App, bool);
+
+/// Who hears that a menu is opened and closed.
+#[derive(Clone)]
+struct OnShow {
+    id: u64,
+    call: Rc<Shown>,
+}
+
+impl fmt::Debug for OnShow {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "OnShow({})", self.id)
+    }
 }
 
 impl Menu {
@@ -193,6 +220,39 @@ impl Menu {
             disabled: false,
         });
         self
+    }
+
+    /// Call `f` with true when this menu is opened, as one or as a submenu,
+    /// and with false when it closes, for whatever reason. `id` says which
+    /// menu it is: one that takes the place of an open menu of another id is
+    /// opened, and that one closed.
+    #[must_use]
+    pub fn on_show(mut self, id: u64, f: impl Fn(&mut App, bool) + 'static) -> Self {
+        self.on_show = Some(OnShow {
+            id,
+            call: Rc::new(f),
+        });
+        self
+    }
+
+    /// Where `row`, which was at `at`, is in this menu now.
+    fn find(&self, row: &MenuEntry, at: usize) -> Option<usize> {
+        let same = |e: &MenuEntry| e.is_same_row(row);
+        if self.entries.get(at).is_some_and(same) {
+            return Some(at);
+        }
+        self.entries.iter().position(same)
+    }
+
+    /// A name for each row that is its own wherever it is: so a press on a row
+    /// that moves is not let go on the one that takes its place.
+    fn keys(&self) -> impl Iterator<Item = String> {
+        let mut seen: HashMap<&str, usize> = HashMap::new();
+        self.entries.iter().map(move |e| {
+            let nth = seen.entry(e.label()).or_default();
+            *nth += 1;
+            format!("item-{nth}-{}", e.label())
+        })
     }
 
     fn enabled(&self) -> Vec<bool> {

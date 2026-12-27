@@ -562,7 +562,7 @@ fn a_chosen_item_blinks_and_holds_nothing_up() {
     let level = find(&f.h, "menu-popup").child("level-0");
     let mut seen = Vec::new();
     while f.h.app.opacity_of(level) == Some(1.0) {
-        let row = f.h.app.background(level.child("item-3")).unwrap();
+        let row = f.h.app.background(level.child("item-1-Show Grid")).unwrap();
         if seen.last() != Some(&(row.alpha > 0.0)) {
             seen.push(row.alpha > 0.0);
         }
