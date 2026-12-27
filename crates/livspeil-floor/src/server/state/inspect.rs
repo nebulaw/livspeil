@@ -63,7 +63,7 @@ impl Inspect for ServerState {
                 )
                 .row(
                     "pointer constraint",
-                    window_ref(self.constraint.as_ref().map(|(w, _)| *w)),
+                    window_ref(self.constraint.as_ref().map(|held| held.window)),
                 )
                 .row(
                     "drag",

@@ -436,6 +436,26 @@ impl TestClient {
         }
     }
 
+    /// `surface` takes the pointer in `rects` (x, y, width, height) but not in
+    /// `holes`, from its next commit, which this is not.
+    pub fn take_pointer_in(
+        &self,
+        surface: &wl_surface::WlSurface,
+        rects: &[(i32, i32, i32, i32)],
+        holes: &[(i32, i32, i32, i32)],
+    ) {
+        let Ok(region) = Region::new(&self.compositor) else {
+            return;
+        };
+        for &(x, y, w, h) in rects {
+            region.add(x, y, w, h);
+        }
+        for &(x, y, w, h) in holes {
+            region.subtract(x, y, w, h);
+        }
+        surface.set_input_region(Some(region.wl_region()));
+    }
+
     /// Unmap a subsurface without replacing its buffer.
     pub fn unmap_subsurface(&self, child: &wl_surface::WlSurface) {
         child.attach(None, 0, 0);

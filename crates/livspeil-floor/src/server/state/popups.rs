@@ -42,7 +42,7 @@ pub(super) struct Popup {
 }
 
 impl ServerState {
-    fn index(&self, window: WindowId) -> Option<usize> {
+    pub(super) fn index(&self, window: WindowId) -> Option<usize> {
         self.windows.iter().position(|w| w.id == window)
     }
 
@@ -101,10 +101,10 @@ impl ServerState {
             .chain([owner])
             .filter_map(|id| self.window(id).filter(|w| w.mapped))
             .find_map(|w| {
-                let (width, height) = w.content.view?.logical;
-                let (x, y) = from(w);
-                let inside = x >= 0.0 && y >= 0.0 && x < f64::from(width) && y < f64::from(height);
-                inside.then_some((w.id, (x, y)))
+                let place = from(w);
+                let index = self.index(w.id)?;
+                let taken = self.pointer_target(index, place).is_some();
+                taken.then_some((w.id, place))
             })
             .unwrap_or((window, at))
     }
@@ -402,12 +402,6 @@ impl ServerState {
 /// Where `geometry`, relative to a parent at `origin`, is on the output.
 fn placed_at(origin: (i32, i32), geometry: Rectangle<i32, Logical>) -> Option<(i32, i32)> {
     checked_point_add(origin, (geometry.loc.x, geometry.loc.y))
-}
-
-/// Where a window's root surface starts on the output: its visible
-/// rectangle's place less the root's own geometry offset.
-pub(super) fn root_surface_origin(window: &Window) -> Option<(i32, i32)> {
-    checked_point_sub(window.position, window.content.offset)
 }
 
 /// Calculate popup geometry without allowing client-controlled positioner

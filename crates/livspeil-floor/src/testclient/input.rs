@@ -130,10 +130,20 @@ impl TestClient {
     /// for as long as the object lives, and listen to relative motion.
     /// False without the protocols or a pointer.
     pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool {
+        let surface = self.window.wl_surface().clone();
+        self.constrain_on(qh, &surface, confine)
+    }
+
+    /// [`Self::constrain`] on another surface of the client's.
+    pub fn constrain_on(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        confine: bool,
+    ) -> bool {
         let (Some(constraints), Some(pointer)) = (&self.constraints, &self.pointer) else {
             return false;
         };
-        let surface = self.window.wl_surface();
         let lifetime = zwp_pointer_constraints_v1::Lifetime::Persistent;
         if confine {
             self.confined =

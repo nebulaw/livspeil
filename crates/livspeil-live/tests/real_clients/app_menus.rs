@@ -41,9 +41,9 @@ impl Drop for Daemon {
 }
 
 /// An app and the desktop that shows its menus.
-struct Shown {
+pub(super) struct Shown {
     name: &'static str,
-    fx: Fx,
+    pub(super) fx: Fx,
     run: Run,
     _app: Spawned,
     _bus: Daemon,
@@ -52,7 +52,12 @@ struct Shown {
 impl Shown {
     /// `program` with a home of its own, or `None` (said) if something needed
     /// is not here.
-    fn start(name: &'static str, program: &str, args: &[&str], home: &Path) -> Option<Self> {
+    pub(super) fn start(
+        name: &'static str,
+        program: &str,
+        args: &[&str],
+        home: &Path,
+    ) -> Option<Self> {
         let (Some(path), Some(bus)) = (find(program), Daemon::start()) else {
             eprintln!("SKIPPING: {program} or dbus-daemon is not installed");
             return None;
@@ -86,7 +91,7 @@ impl Shown {
     }
 
     /// Draw until `there` is something, and say how long that took.
-    fn until<T>(&mut self, what: &str, there: impl Fn(&Self) -> Option<T>) -> T {
+    pub(super) fn until<T>(&mut self, what: &str, there: impl Fn(&Self) -> Option<T>) -> T {
         let start = Instant::now();
         loop {
             if let Some(found) = there(self) {
@@ -101,7 +106,7 @@ impl Shown {
         }
     }
 
-    fn windows(&self) -> Vec<String> {
+    pub(super) fn windows(&self) -> Vec<String> {
         let desktop = self.fx.m.live.read(&self.fx.h.app).desktop();
         desktop.stack().map(|s| s.title().to_owned()).collect()
     }

@@ -23,6 +23,7 @@ mod live;
 #[cfg(test)]
 mod output_tests;
 mod pictures;
+mod pointer_target;
 #[cfg(test)]
 mod pointer_tests;
 mod popups;
@@ -755,7 +756,7 @@ pub(crate) struct ServerState {
     _constraints: PointerConstraintsState,
     _relative: RelativePointerManagerState,
     /// The pointer constraint active now, as Live was told.
-    constraint: Option<(WindowId, Constraint)>,
+    constraint: Option<input::HeldPointer>,
     /// The focus requested by Live before layer-shell's exclusive policy is
     /// applied. Keeping the request separate from the effective seat focus
     /// lets a temporary lock screen/panel take the keyboard without losing
@@ -766,6 +767,8 @@ pub(crate) struct ServerState {
     /// coordinates in the parent window's coordinate space.
     popup_manager: PopupManager,
     popup_grab: Option<PopupGrab<ServerState>>,
+    /// The buttons held now.
+    held_buttons: HashSet<u32>,
     /// The last presses clients heard, for an `xdg_popup.grab`.
     presses: input::Presses,
     /// The latest absolute logical pointer position supplied by Live. This

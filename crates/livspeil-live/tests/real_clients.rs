@@ -49,6 +49,8 @@ use livspeil_ui_widgets::Env;
 
 #[path = "real_clients/app_menus.rs"]
 mod app_menus;
+#[path = "real_clients/pages.rs"]
+mod pages;
 
 const W: f32 = 1200.0;
 const H: f32 = 800.0;

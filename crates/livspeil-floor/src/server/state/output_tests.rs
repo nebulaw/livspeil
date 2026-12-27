@@ -311,8 +311,12 @@ pub(super) fn x11_app(display: u32) -> RustConnection {
 }
 
 pub(super) fn x11_window(conn: &RustConnection, window: u32) {
+    x11_window_with(conn, window, CreateWindowAux::new());
+}
+
+fn x11_window_with(conn: &RustConnection, window: u32, aux: CreateWindowAux) {
     let root = conn.setup().roots[0].root;
-    let aux = CreateWindowAux::new().background_pixel(0x0040_4040);
+    let aux = aux.background_pixel(0x0040_4040);
     conn.create_window(
         0,
         window,
@@ -363,4 +367,46 @@ fn n127_an_x11_window_leaves_the_output_with_its_surface() {
     });
     assert_eq!(replaced, 1, "the replaced surface stayed on the output");
     assert_eq!(unmapped, 0, "the unmapped window stayed on the output");
+}
+
+/// N265 (A120): an X11 window that takes no clicks (an overlay) still has the
+/// pointer as far as the Floor goes: XWayland finds the X11 window that takes
+/// them, which may be the one below, and cannot without the pointer.
+#[test]
+fn n265_an_x11_window_without_input_leaves_the_choice_to_xwayland() {
+    use x11rb::protocol::shape::{ConnectionExt as _, SK, SO};
+    use x11rb::protocol::xproto::ClipOrdering;
+
+    let floor = Floor::start();
+    let Some(conn) = floor.x11() else {
+        return;
+    };
+    let window = conn.generate_id().expect("id");
+    // Without a frame of the window manager's, as overlays are: XWayland
+    // tells only of the outermost window's shape.
+    x11_window_with(&conn, window, CreateWindowAux::new().override_redirect(1));
+    floor.until("the window", |state| state.windows.iter().any(|w| w.mapped));
+    let (order, kind) = (ClipOrdering::UNSORTED, SK::INPUT);
+    conn.shape_rectangles(SO::SET, kind, order, window, 0, 0, &[])
+        .expect("shaped");
+    // XWayland says its shape with the window's next picture.
+    conn.clear_area(false, window, 0, 0, 0, 0).expect("drawn");
+    conn.flush().expect("flush");
+    floor.until("a window that takes nothing", |state| {
+        let window = state.windows.iter().find(|w| w.mapped);
+        window.is_some_and(|w| {
+            with_states(w.surface.as_ref().expect("surface"), |states| {
+                let mut attributes = states.cached_state.get::<SurfaceAttributes>();
+                let region = attributes.current().input_region.as_ref();
+                region.is_some_and(|region| !region.contains((5, 5)))
+            })
+        })
+    });
+    let has_it = floor.ask(|state| {
+        let window = state.windows.iter().position(|w| w.mapped);
+        state
+            .pointer_target(window.expect("open"), (5.0, 5.0))
+            .is_some()
+    });
+    assert!(has_it);
 }

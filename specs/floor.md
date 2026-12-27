@@ -311,6 +311,7 @@ draws, not seen here yet):
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
 | Multi-plane buffers, buffer transforms | Linear non-disjoint NV12 is sampled and converted in Live when advertised; tiled/disjoint/other multi-plane layouts and transforms are not served | Hardware video formats, camera buffers, rotated buffers and physical output acceptance remain open | Video players |
+| Which surface has the pointer (`wl_surface.set_input_region`) | Served: the topmost surface of the window that takes the pointer at the place, in the order and at the places the window is drawn with (`server/state/pointer_target.rs`, N258 to N265); who heard a press hears its release; among X11 windows XWayland decides | Where no surface of a window takes it, nobody has it: it does not go to the window behind | Browsers, video players, GTK 4 graphics offload |
 | Pointer lock and relative motion | Served; relative motion with every move | Seen: Minecraft's mouse look (through XWayland) failed before 2c4d22a; retest pending | Games |
 
 ### Session mode

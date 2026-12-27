@@ -3,6 +3,7 @@
 
 //! Complete surface frames, frame callbacks and presentation feedback.
 
+use super::pointer_target::ShownSurface;
 use super::*;
 
 impl ServerState {
@@ -186,57 +187,52 @@ impl ServerState {
         callbacks
     }
 
-    /// Return the currently visible part order and offsets without touching
-    /// content ownership. Called only after dispatch has released Smithay's
-    /// surface-tree locks.
-    pub(super) fn surface_tree_signature(&self, index: usize) -> SurfaceTreeSignature {
-        let Some(root) = self.windows[index].surface.as_ref() else {
+    /// The surfaces of window `index` that are shown, in painter order, and
+    /// where, without touching content ownership. Called only after dispatch
+    /// has released Smithay's surface-tree locks.
+    pub(super) fn shown_surfaces(&self, index: usize) -> Vec<ShownSurface> {
+        let window = &self.windows[index];
+        let Some(root) = window.surface.as_ref() else {
             return Vec::new();
         };
         let mut tree = Vec::new();
         collect_surface_tree(root, (0, 0), &mut tree);
-        let root_offset = self.windows[index].content.offset;
+        let from = window.content.offset;
         tree.into_iter()
-            .filter_map(|(surface, offset)| {
+            .filter_map(|(surface, starts)| {
                 let part = self.surface_parts.get(&surface.id()).copied()?;
-                let visible = surface == *root
-                    || self.windows[index]
-                        .child_content
-                        .get(&part)
-                        .is_some_and(|content| {
-                            content.presented
-                                || content.picture.is_some()
-                                || content.gpu.is_some()
-                                || content.dirty
-                        });
-                if !visible {
-                    return None;
-                }
-                let content_offset = if surface == *root {
-                    root_offset
+                let content = if surface == *root {
+                    &window.content
                 } else {
-                    self.windows[index]
-                        .child_content
-                        .get(&part)
-                        .map_or((0, 0), |content| content.offset)
+                    let content = window.child_content.get(&part)?;
+                    let shown = content.presented
+                        || content.picture.is_some()
+                        || content.gpu.is_some()
+                        || content.dirty;
+                    shown.then_some(content)?
                 };
-                let normalized = if surface == *root {
-                    (0, 0)
-                } else {
-                    (
-                        offset
-                            .0
-                            .saturating_add(content_offset.0)
-                            .saturating_sub(root_offset.0),
-                        offset
-                            .1
-                            .saturating_add(content_offset.1)
-                            .saturating_sub(root_offset.1),
-                    )
+                let offset = content.offset;
+                let along = |starts: i32, own: i32, from: i32| {
+                    starts.saturating_add(own).saturating_sub(from)
                 };
-                Some((part, normalized))
+                Some(ShownSurface {
+                    part,
+                    surface,
+                    at: (
+                        along(starts.0, offset.0, from.0),
+                        along(starts.1, offset.1, from.1),
+                    ),
+                    offset,
+                    size: content.view.map(|view| view.logical),
+                })
             })
             .collect()
+    }
+
+    /// The order and places of what is shown, to tell a change of them.
+    pub(super) fn surface_tree_signature(&self, index: usize) -> SurfaceTreeSignature {
+        let shown = self.shown_surfaces(index).into_iter();
+        shown.map(|shown| (shown.part, shown.at)).collect()
     }
 
     /// Send `window`'s surface tree as one frame: every part's new content

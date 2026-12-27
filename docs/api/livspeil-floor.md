@@ -883,6 +883,13 @@ impl TestClient {
     pub fn receive(&self, primary: bool, mime: &str) -> Option<std::io::PipeReader>;
     /// Lock the pointer on the window (or confine it, with `confine`), for as long as the object lives, and listen to relative motion.
     pub fn constrain(&mut self, qh: &QueueHandle<TestClient>, confine: bool) -> bool;
+    /// [`Self::constrain`] on another surface of the client's.
+    pub fn constrain_on(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        surface: &wl_surface::WlSurface,
+        confine: bool,
+    ) -> bool;
     /// Destroy the lock or confinement.
     pub fn unconstrain(&mut self);
 }
@@ -1003,6 +1010,13 @@ impl TestClient {
         qh: &QueueHandle<TestClient>,
         size: (u32, u32),
         grey: u8,
+    );
+    /// `surface` takes the pointer in `rects` (x, y, width, height) but not in `holes`, from its next commit, which this is not.
+    pub fn take_pointer_in(
+        &self,
+        surface: &wl_surface::WlSurface,
+        rects: &[(i32, i32, i32, i32)],
+        holes: &[(i32, i32, i32, i32)],
     );
     /// Unmap a subsurface without replacing its buffer.
     pub fn unmap_subsurface(&self, child: &wl_surface::WlSurface);

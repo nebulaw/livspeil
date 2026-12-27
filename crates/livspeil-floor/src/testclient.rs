@@ -36,7 +36,7 @@ use smithay_client_toolkit::reexports::protocols::xdg::shell::client::{
     xdg_positioner, xdg_wm_base,
 };
 use smithay_client_toolkit::{
-    compositor::{CompositorHandler, CompositorState},
+    compositor::{CompositorHandler, CompositorState, Region},
     delegate_compositor, delegate_layer, delegate_output, delegate_registry, delegate_shm,
     delegate_xdg_popup, delegate_xdg_shell, delegate_xdg_window,
     error::GlobalError,

@@ -82,6 +82,7 @@ impl ServerState {
             presses: input::Presses::default(),
             pointer_position: (0, 0),
             pointer_place: None,
+            held_buttons: HashSet::new(),
             #[cfg(test)]
             tells_every_place: false,
             dnd_source: None,

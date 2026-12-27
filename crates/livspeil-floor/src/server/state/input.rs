@@ -3,16 +3,27 @@
 
 //! Focus, pointer, keys, input-method popups and drag icons.
 
+use super::pointer_target::PointerTarget;
 use super::*;
 
 /// The place the seat was last told for the pointer, none once it left (see
 /// [`ServerState::place_pointer`]).
 #[derive(Debug, PartialEq)]
 pub(super) struct PointerPlace {
-    /// The surface under the pointer, and its origin in the window.
-    target: (WlSurface, (i32, i32)),
+    /// The window the pointer is in, or a popup.
+    window: WindowId,
+    /// The surface of it under the pointer; none where none takes it.
+    target: Option<PointerTarget>,
     /// Where the pointer is in the window.
     at: (f64, f64),
+}
+
+/// The surface whose constraint holds the pointer, as Live was told.
+#[derive(Debug, PartialEq)]
+pub(super) struct HeldPointer {
+    pub(super) window: WindowId,
+    surface: WlSurface,
+    kind: Constraint,
 }
 
 /// The last press of each kind a client heard, and which client: what a menu
@@ -69,6 +80,7 @@ impl ServerState {
             return;
         }
         self.paused = true;
+        self.held_buttons.clear();
         self.dismiss_popup_grab();
         if let Some(pointer) = self.seat.get_pointer()
             && pointer.is_grabbed()
@@ -171,30 +183,10 @@ impl ServerState {
     /// subsurface; all three are resolved through the same server-owned
     /// geometry records before an IME popup is placed.
     pub(super) fn surface_output_origin(&self, surface: &WlSurface) -> Option<(i32, i32)> {
-        // The top of its tree (a window's root or a popup) is placed by the
-        // server; the subsurfaces below it by their positions.
-        let root = root_of(surface)?;
-        let top = root_surface_origin(&self.windows[self.index_of(&root)?])?;
-        let mut chain = Vec::new();
-        let mut current = surface.clone();
-        while current.id() != root.id() {
-            let parent = get_parent(&current)?;
-            let location = with_states(&current, |states| {
-                states
-                    .cached_state
-                    .get::<SubsurfaceCachedState>()
-                    .current()
-                    .location
-            });
-            chain.push(location);
-            current = parent;
-            if chain.len() > MAX_SURFACE_TREE_DEPTH {
-                return None;
-            }
-        }
-        chain.into_iter().rev().try_fold(top, |origin, location| {
-            checked_point_add(origin, (location.x, location.y))
-        })
+        // The window or popup is placed by the server; the subsurfaces below
+        // it by their positions.
+        let (index, target) = self.target_of(surface)?;
+        checked_point_add(self.windows[index].position, target.origin)
     }
 
     /// Compute the output origin of an input-method popup from its current
@@ -376,15 +368,6 @@ impl ServerState {
 }
 
 impl ServerState {
-    /// The surface of `window` that takes the pointer, and where it starts in
-    /// the window's visible rectangle, which Live's places are in:
-    /// `set_window_geometry` puts that rectangle inside the surface.
-    pub(super) fn pointer_target(&self, window: WindowId) -> Option<(WlSurface, (i32, i32))> {
-        let window = self.window(window).filter(|w| w.mapped)?;
-        let origin = checked_point_sub((0, 0), window.content.offset)?;
-        Some((window.surface.clone()?, origin))
-    }
-
     /// A press closes every menu but those of the window it lands in (`on`,
     /// a window index; None for a press on no client window). That
     /// window's client handles presses in it and its menus itself. Every
@@ -541,36 +524,36 @@ impl ServerState {
             return false;
         }
         let (window, (x, y)) = self.place_in_menus(window, (x, y));
-        let Some((surface, popup_offset)) = self.pointer_target(window) else {
+        let index = self.index(window);
+        let Some(index) = index.filter(|&index| self.windows[index].mapped) else {
             return false;
         };
         // A locked pointer stays where it is: its client hears only
         // relative motion.
-        if matches!(self.constraint, Some((_, Constraint::Locked))) {
+        let locked = |held: &HeldPointer| held.kind == Constraint::Locked;
+        if self.constraint.as_ref().is_some_and(locked) {
             return false;
         }
+        let target = self.pointer_target(index, (x, y));
+        let target = self.kept_while_held(pointer, index, target);
         let place = PointerPlace {
-            target: (surface.clone(), popup_offset),
+            window,
+            target: target.clone(),
             at: (x, y),
         };
-        let repeated = pointer.current_focus().as_ref() == Some(&surface)
-            && self.pointer_place.as_ref() == Some(&place);
+        let has_it = pointer.current_focus() == target.as_ref().map(|t| t.surface.clone());
+        let repeated = has_it && self.pointer_place.as_ref() == Some(&place);
         #[cfg(test)]
         let repeated = repeated && !self.tells_every_place;
         if repeated {
             return false;
         }
-        // Smithay subtracts the surface origin from the global event
-        // location. The event is in the visible client rectangle; the
-        // returned origin is translated from root-surface protocol geometry
-        // into that same visible coordinate space.
-        let origin = (f64::from(popup_offset.0), f64::from(popup_offset.1));
         let event = MotionEvent {
             location: (x, y).into(),
             serial: SERIALS.next_serial(),
             time: self.time(),
         };
-        pointer.motion(self, Some((surface, origin.into())), &event);
+        pointer.motion(self, target.map(PointerTarget::focus), &event);
         self.pointer_place = Some(place);
         true
     }
@@ -649,47 +632,38 @@ impl ServerState {
         let Some(surface) = pointer.current_focus() else {
             return false;
         };
-        let Some(offset) = self
-            .windows
-            .iter()
-            .find(|w| w.is(&surface))
-            .map(|w| w.offset)
-        else {
+        let Some((_, its)) = self.target_of(&surface) else {
             return false;
         };
-        let origin = (f64::from(-offset.0), f64::from(-offset.1));
+        // The surface under the pointer, which gets it when a held button is
+        // let go; the one that has it if the place is to be told anew.
+        let place = self.pointer_place.as_ref();
+        let under = place.map_or(Some(its), |place| place.target.clone());
         let utime = u64::try_from(self.start.elapsed().as_micros()).unwrap_or(u64::MAX);
         let event = RelativeMotionEvent {
             delta: (dx, dy).into(),
             delta_unaccel: (ux, uy).into(),
             utime,
         };
-        pointer.relative_motion(self, Some((surface, origin.into())), &event);
+        pointer.relative_motion(self, under.map(PointerTarget::focus), &event);
         true
     }
 
-    /// The constraint that should be active now: that of the window with
-    /// both the pointer and the keyboard, if its region holds the pointer.
-    pub(super) fn wanted_constraint(
-        &self,
-        pointer: &PointerHandle<Self>,
-    ) -> Option<(WindowId, Constraint)> {
-        let surface = pointer.current_focus()?;
-        if self.keyboard_surface().as_ref() != Some(&surface) {
+    /// The constraint that should be active now: that of the surface with the
+    /// pointer, if its window has the keyboard, it is shown, and its region
+    /// holds the pointer.
+    pub(super) fn wanted_constraint(&self, pointer: &PointerHandle<Self>) -> Option<HeldPointer> {
+        let surface = pointer.current_focus().filter(Resource::is_alive)?;
+        let (index, target) = self.target_of(&surface)?;
+        let window = &self.windows[index];
+        if !self.keyboard_surface().is_some_and(|k| window.is(&k)) {
             return None;
         }
-        let w = self.windows.iter().find(|w| w.mapped && w.is(&surface))?;
-        // Where the pointer is on the surface (its window geometry starts
-        // at `offset`).
         let at = pointer.current_location();
-        #[allow(clippy::cast_possible_truncation)]
-        let local = (
-            (at.x + f64::from(w.offset.0)).floor() as i32,
-            (at.y + f64::from(w.offset.1)).floor() as i32,
-        );
+        let pixel = target.pixel((at.x, at.y));
         let kind = with_pointer_constraint(&surface, pointer, |c| {
             let c = c?;
-            if c.region().is_some_and(|r| !r.contains(local)) {
+            if c.region().is_some_and(|r| !r.contains(pixel)) {
                 return None;
             }
             Some(match &*c {
@@ -697,7 +671,12 @@ impl ServerState {
                 PointerConstraint::Confined(_) => Constraint::Confined,
             })
         })?;
-        Some((w.id, kind))
+        let shown = self.shows(index, &surface);
+        shown.then_some(HeldPointer {
+            window: window.id,
+            surface,
+            kind,
+        })
     }
 
     /// Make the right pointer constraint active (see
@@ -710,48 +689,40 @@ impl ServerState {
         let want = (!self.paused)
             .then(|| self.wanted_constraint(&pointer))
             .flatten();
-        let surface_of = |state: &Self, id: WindowId| {
-            state
-                .window(id)
-                .and_then(|w| w.surface.clone())
-                .filter(Resource::is_alive)
-        };
-        if let Some((window, kind)) = self.constraint {
-            let active = surface_of(self, window).is_some_and(|s| {
-                with_pointer_constraint(&s, &pointer, |c| c.is_some_and(|c| c.is_active()))
-            });
-            if want == Some((window, kind)) && active {
+        if let Some(held) = self.constraint.take() {
+            let active = held.surface.is_alive()
+                && with_pointer_constraint(&held.surface, &pointer, |c| {
+                    c.is_some_and(|c| c.is_active())
+                });
+            if active && want.as_ref() == Some(&held) {
+                self.constraint = Some(held);
                 return;
             }
-            if active && let Some(s) = surface_of(self, window) {
-                with_pointer_constraint(&s, &pointer, |c| {
+            if active {
+                with_pointer_constraint(&held.surface, &pointer, |c| {
                     if let Some(c) = c {
                         c.deactivate();
                     }
                 });
             }
-            self.constraint = None;
             self.out.send(FromFloor::Pointer {
-                window,
+                window: held.window,
                 constraint: Constraint::Released,
             });
         }
-        let Some((window, kind)) = want else {
+        let Some(held) = want else {
             return;
         };
-        let Some(surface) = surface_of(self, window) else {
-            return;
-        };
-        with_pointer_constraint(&surface, &pointer, |c| {
+        with_pointer_constraint(&held.surface, &pointer, |c| {
             if let Some(c) = c {
                 c.activate();
             }
         });
-        self.constraint = Some((window, kind));
         self.out.send(FromFloor::Pointer {
-            window,
-            constraint: kind,
+            window: held.window,
+            constraint: held.kind,
         });
+        self.constraint = Some(held);
     }
 
     pub(super) fn pointer_leave(&mut self) {
@@ -776,12 +747,13 @@ impl ServerState {
     }
 
     /// The window the pointer is on, or on a popup of, also while a menus' grab keeps the
-    /// pointer from it: then no surface has the pointer, but the place Live
-    /// last said is known.
+    /// pointer from it or none of its surfaces takes it there: then no surface
+    /// has the pointer, but the place Live last said is known.
     fn window_under(&self, pointer: &PointerHandle<Self>) -> Option<usize> {
-        let focus = pointer.current_focus();
-        let place = || Some(self.pointer_place.as_ref()?.target.0.clone());
-        let window = self.window_of(&focus.or_else(place)?)?;
+        let window = match pointer.current_focus() {
+            Some(surface) => self.window_of(&surface)?,
+            None => self.index(self.pointer_place.as_ref()?.window)?,
+        };
         Some(self.owner_of(window))
     }
 
@@ -794,6 +766,11 @@ impl ServerState {
         };
         if pressed {
             self.press_closes_menus(self.window_under(&pointer));
+        }
+        if pressed {
+            self.held_buttons.insert(button);
+        } else {
+            self.held_buttons.remove(&button);
         }
         let serial = SERIALS.next_serial();
         // Asked only now: closing the menus may have ended their grab, which
