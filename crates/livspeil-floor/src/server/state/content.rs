@@ -6,9 +6,10 @@
 use super::*;
 
 impl ServerState {
-    /// Live lost `window`'s picture (its textures were made again): send
-    /// it whole, if the server has it.
-    pub(super) fn resend(&mut self, window: WindowId) {
+    /// Live lost pictures of `window` (its textures were made again): send
+    /// them whole, if the server has them. Of a window made of parts, Live
+    /// `has` some.
+    pub(super) fn resend(&mut self, window: WindowId, has: &[SurfacePartId]) {
         let Some(index) = self.windows.iter().position(|w| w.id == window) else {
             return;
         };
@@ -16,45 +17,7 @@ impl ServerState {
             return;
         }
         if !self.windows[index].child_content.is_empty() {
-            // A tree frame kept a part Live does not hold: send every part
-            // whose content the Floor can still lend again. A GPU commit
-            // Live already gave back is the client's, so that part heals
-            // with the client's next commit instead.
-            let resendable = |content: &PartState| {
-                (content.lent.is_none() && content.picture.is_some())
-                    || content.gpu.as_ref().is_some_and(|(buffer, _)| {
-                        buffer.is_alive()
-                            && self
-                                .gpu_ids
-                                .get(&buffer.id())
-                                .and_then(|id| self.gpu.get(id))
-                                .is_some_and(|ledger| !ledger.released)
-                    })
-            };
-            let root = resendable(&self.windows[index].content);
-            let children: Vec<SurfacePartId> = self.windows[index]
-                .child_content
-                .iter()
-                .filter(|(_, content)| resendable(content))
-                .map(|(part, _)| *part)
-                .collect();
-            // Whole, whatever Live has of it: it asked as it lost some.
-            let all_changed = |content: &mut PartState| {
-                if let Some(kept) = &mut content.picture {
-                    kept.picture.changed = kept.picture.whole();
-                }
-            };
-            let w = &mut self.windows[index];
-            if root {
-                w.content.tree_presented = false;
-                all_changed(&mut w.content);
-            }
-            for part in children {
-                if let Some(content) = w.child_content.get_mut(&part) {
-                    content.presented = false;
-                    all_changed(content);
-                }
-            }
+            self.resend_parts(index, has);
             self.pending_surface_frames.insert(window);
             return;
         }
@@ -164,6 +127,37 @@ impl ServerState {
             self.pending_surface_frames.insert(self.windows[index].id);
         }
         tree
+    }
+
+    /// Have the next frame of window `index` bring each part that Live does
+    /// not have, of which it `has` told the others. A GPU commit Live gave back
+    /// is its client's again: such a child is not shown until it is drawn, and
+    /// the window goes on without it.
+    fn resend_parts(&mut self, index: usize, has: &[SurfacePartId]) {
+        let root = self.windows[index].surface.clone();
+        let root = root.map(|root| self.surface_part_id(&root));
+        let (gpu_ids, gpu) = (&self.gpu_ids, &self.gpu);
+        let held = |buffer: &WlBuffer| {
+            let ledger = gpu_ids.get(&buffer.id()).and_then(|id| gpu.get(id));
+            buffer.is_alive() && ledger.is_some_and(|ledger| !ledger.released)
+        };
+        let window = &mut self.windows[index];
+        if root.is_some_and(|root| !has.contains(&root)) && window.content.send_again(held) {
+            // Shown alone or as a part.
+            window.content.tree_presented = false;
+            window.content.dirty = true;
+        }
+        for (part, content) in &mut window.child_content {
+            // A picture lent is on its way: to Live, or back from it.
+            if has.contains(part) || content.lent.is_some() {
+                continue;
+            }
+            if content.send_again(held) {
+                content.presented = false;
+            } else {
+                content.forget_sent();
+            }
+        }
     }
 
     /// Apply one child commit to its persistent part ledger; a tree frame is

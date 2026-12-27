@@ -46,11 +46,13 @@ use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_widgets::Env;
+use readback::{Readback, read_surface};
 
 #[path = "real_clients/app_menus.rs"]
 mod app_menus;
 #[path = "real_clients/pages.rs"]
 mod pages;
+mod readback;
 
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
@@ -648,6 +650,7 @@ struct Fx {
     nested: Nested,
     pictures: Pictures,
     device: wgpu::Device,
+    queue: wgpu::Queue,
     _bridge: PaintBridge,
 }
 
@@ -689,6 +692,7 @@ impl Fx {
             nested,
             pictures,
             device,
+            queue,
             _bridge: bridge,
         };
         // Let the Floor take the GPU's layouts before the app connects.
@@ -697,6 +701,14 @@ impl Fx {
             std::thread::sleep(Duration::from_millis(10));
         }
         Some(fx)
+    }
+
+    /// The picture of window `id` as it is now, `size` pixels.
+    fn read(&mut self, id: u64, size: (u32, u32)) -> Option<Readback> {
+        let (width, height) = size;
+        let request = SurfaceRequest { id, width, height };
+        let shown = self.pictures.picture(&mut self.h.app, request)?;
+        Some(read_surface(&self.device, &self.queue, &shown, size))
     }
 
     /// The Floor's messages, then Live.

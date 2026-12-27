@@ -62,14 +62,6 @@ impl Pictures {
     /// complete tree takes ownership of the window's scene. The session may
     /// still hold the same buffer for scanout; `release_after_gpu` preserves
     /// that lease until the session explicitly lets it go.
-    /// A frame kept a part Live does not hold: ask the Floor once for the
-    /// window's parts again rather than failing every frame.
-    pub(super) fn request_resend(&mut self, window: WindowId) {
-        if self.resend_pending.insert(window) {
-            self.store.borrow().send(ToFloor::Resend(window));
-        }
-    }
-
     pub(super) fn retire_standalone(&mut self, window: WindowId) {
         let shown = self.store.borrow_mut().showing.remove(&window);
         if let Some((id, commit)) = shown {
@@ -77,15 +69,47 @@ impl Pictures {
         }
     }
 
-    /// Drop the parts kept of `window`: new root content shown alone replaced
-    /// them, or they may be older than what the Floor gave.
-    pub(super) fn clear_surface_cache(&mut self, window: WindowId) {
-        self.parts.retain(|(kept, _), _| *kept != window);
-        self.prune_forgotten_imports();
+    /// A frame kept a part Live does not hold: ask the Floor once for the
+    /// window's parts again rather than failing every frame.
+    pub(super) fn request_resend(&mut self, window: WindowId) {
+        if self.resend_pending.insert(window) {
+            self.ask_again(window);
+        }
     }
 
-    pub(super) fn keeps_parts(&self, window: WindowId) -> bool {
-        self.parts.keys().any(|(kept, _)| *kept == window)
+    /// Ask the Floor for what Live does not have of `window`.
+    fn ask_again(&self, window: WindowId) {
+        let parts = self.parts.keys().filter(|(of, _)| *of == window);
+        let has = parts.map(|&(_, id)| id).collect();
+        self.store.borrow().send(ToFloor::Resend { window, has });
+    }
+
+    /// Show GPU `buffer`, the root of `frame`, alone, and give the frame back:
+    /// whether the window shows it. It replaces the parts of a tree; the Floor
+    /// sends the root again with the next one.
+    pub(super) fn show_alone(
+        &mut self,
+        window: WindowId,
+        buffer: &GpuBuffer,
+        frame: SurfaceFrame,
+    ) -> bool {
+        self.keep_aside(window, &frame);
+        let shown = self.show_gpu(window, buffer);
+        // Not before: a buffer destroyed after this commit is only named here.
+        self.prune_forgotten_imports();
+        self.store.borrow_mut().read_frame(window, frame);
+        shown
+    }
+
+    /// Keep what `frame` brings of the parts set aside, and of `window`'s parts
+    /// only those: the frame's root is shown alone, as it is. It lacks no part,
+    /// so the next one that does is asked for.
+    pub(super) fn keep_aside(&mut self, window: WindowId, frame: &SurfaceFrame) {
+        self.take_aside(window, frame);
+        self.parts.retain(|(kept, id), _| {
+            *kept != window || frame.aside.iter().any(|part| part.id == *id)
+        });
+        self.resend_pending.remove(&window);
     }
 
     /// Give commit `upto` of GPU buffer `id` back: nothing read it.
@@ -131,7 +155,7 @@ impl Pictures {
         let Some(mut planes) = planes else {
             // Its planes went with a device made again: ask again.
             self.release_now(id, buffer.commit);
-            self.store.borrow().send(ToFloor::Resend(window));
+            self.ask_again(window);
             return None;
         };
         // The Floor sends a buffer's planes with its first commit only: kept

@@ -1034,6 +1034,15 @@ impl TestClient {
         child: &wl_surface::WlSurface,
         sibling: &wl_surface::WlSurface,
     );
+    /// Take `child` off its window and leave the surface as it is, as Chromium does with a page it will show again.
+    pub fn take_off(&mut self, child: &wl_surface::WlSurface);
+    /// Put `child`, which was taken off, back on the window, without drawing.
+    pub fn put_back(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        child: &wl_surface::WlSurface,
+        offset: (i32, i32),
+    );
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface);
 }
@@ -1196,10 +1205,16 @@ pub struct SurfaceFrame {
     pub root: SurfacePartId,
     /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
+    /// Surfaces with content that are not on the window now: taken off it, and perhaps put back without being drawn again.
+    pub aside: Vec<SurfacePart>,
 }
 impl SurfaceFrame {
     /// Validate invariants that must hold before Live sees a snapshot.
     pub fn validate(&self) -> Result<(), InvalidSurfaceFrame>;
+    /// The visible parts, then those set aside.
+    pub fn all_parts(&self) -> impl Iterator<Item = &SurfacePart>;
+    /// [`SurfaceFrame::all_parts`], to change.
+    pub fn all_parts_mut(&mut self) -> impl Iterator<Item = &mut SurfacePart>;
     /// Whether this is eligible for the single-surface compatibility path.
     pub fn is_root_only(&self) -> bool;
     /// The root part of a root-only frame: a window that is one surface, shown alone.
@@ -1765,8 +1780,13 @@ pub enum ToFloor {
         /// The terminal cause, bounded to a protocol reason.
         reason: PresentationDiscardReason,
     },
-    /// Live lost the window's picture (its textures were made again): send it again whole, or its GPU buffer again with its plane.
-    Resend(WindowId),
+    /// Live lost pictures of the window (its textures were made again, or it was to keep one that it does not have): send them again whole, or its GPU buffer again with its plane.
+    Resend {
+        /// The window.
+        window: WindowId,
+        /// The parts of it that Live has.
+        has: Vec<SurfacePartId>,
+    },
     /// What Live's GPU imports: `linux-dmabuf-v1` is offered with these layouts (DRM format and modifier) and this render node (`dev_t`) as the device clients should draw on.
     Dmabuf {
         /// The render node.

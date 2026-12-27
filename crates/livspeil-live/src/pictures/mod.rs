@@ -702,19 +702,6 @@ impl Pictures {
                     if !scanout_geometry_eligible(candidate, size) {
                         return None;
                     }
-                    // A root-only control frame ends the tree protocol
-                    // state before this method is called on the next
-                    // output tick. Reconcile the renderer's retained part
-                    // cache here as well, so stale child textures cannot
-                    // block direct scanout for one extra frame.
-                    if self.keeps_parts(window) {
-                        drop(store);
-                        self.clear_surface_cache(window);
-                        store = self.store.borrow_mut();
-                        if store.has_surface_frame_state(window) {
-                            return None;
-                        }
-                    }
                     store.take_root_buffer(window)
                 }
                 // A frame waits that is not one GPU buffer: it is drawn.
@@ -726,19 +713,11 @@ impl Pictures {
                 None => None,
             }
         };
-        if let Some((buffer, mut frame)) = gpu {
-            // Direct scanout does not call `picture`: its frame goes back
-            // here, once the imported buffer is accepted into the retained
-            // source (the showing holds the buffer). One that cannot be
-            // shown goes back with its buffer.
-            if !self.show_gpu(window, &buffer) {
-                if let Some(part) = frame.parts.first_mut() {
-                    part.content = SurfaceContent::Buffer(buffer);
-                }
-                self.store.borrow_mut().give_back(window, frame);
-                return None;
-            }
-            self.store.borrow().shown_frame(window, frame);
+        // Direct scanout does not call `picture`: its frame goes back here.
+        if let Some((buffer, frame)) = gpu
+            && !self.show_alone(window, &buffer, frame)
+        {
+            return None;
         }
         let id = self.shows_as_it_is(window)?;
         if self.screen.holds(id) {
@@ -1118,6 +1097,7 @@ mod tests {
             generation,
             root: SurfacePartId(1),
             parts: Vec::new(),
+            aside: Vec::new(),
         };
         let window = livspeil_floor::server::WindowId(4);
         let identity = superseded_content(window, &frame(3), &frame(5)).expect("superseded");
@@ -1152,6 +1132,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            aside: Vec::new(),
         };
         assert_eq!(changed_surface_parts(&frame), 1);
     }
@@ -1189,6 +1170,7 @@ mod tests {
                     content: SurfaceContent::Buffer(gpu),
                 },
             ],
+            aside: Vec::new(),
         };
         let mut next = SurfaceFrame {
             generation: 2,
@@ -1207,6 +1189,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            aside: Vec::new(),
         };
 
         preserve_frame_dependencies(&mut previous, &mut next);

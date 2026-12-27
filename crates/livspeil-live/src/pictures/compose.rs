@@ -75,7 +75,7 @@ impl Pictures {
 
     /// Upload what changed of `picture` into `part`'s texture, or all of it into
     /// a new one: the texture, or `None` when the size is out of range or the GPU
-    /// refused (the caller then drops the window's retained parts).
+    /// refused (the caller then drops the part).
     fn upload_part(
         &mut self,
         window: WindowId,
@@ -167,8 +167,34 @@ impl Pictures {
     }
 
     /// Take `part`'s content into its texture, if it brings any, and note how it
-    /// is shown now. The one place a crop meets content, of either kind.
+    /// is shown now. One whose content cannot be taken is dropped, and no other:
+    /// what Live had of it is older than what the Floor gave.
     fn take_part(&mut self, window: WindowId, part: &SurfacePart) -> Result<(), CompositionError> {
+        let taken = self.take_content(window, part);
+        if taken.is_err() {
+            self.parts.remove(&(window, part.id));
+        }
+        taken
+    }
+
+    /// The content of the parts that `frame` sets aside, if it brings any. One
+    /// that cannot be taken is no matter of what the window shows now: the Floor
+    /// is asked for it once it is shown.
+    pub(super) fn take_aside(&mut self, window: WindowId, frame: &SurfaceFrame) {
+        for part in &frame.aside {
+            let brings = !matches!(part.content, SurfaceContent::Keep);
+            if brings && let Err(error) = self.take_part(window, part) {
+                self.log_composition_failure(window, frame.generation, error);
+            }
+        }
+    }
+
+    /// The one place a crop meets content, of either kind.
+    fn take_content(
+        &mut self,
+        window: WindowId,
+        part: &SurfacePart,
+    ) -> Result<(), CompositionError> {
         let key = (window, part.id);
         let texture = match &part.content {
             SurfaceContent::Picture(picture) => {
@@ -221,6 +247,7 @@ impl Pictures {
             }
             taken = taken.and(took);
         }
+        self.take_aside(window, frame);
         taken?;
         let root = self.parts.get(&(window, frame.root));
         let root = root.ok_or(CompositionError::InvalidFrame)?.clone();
@@ -240,7 +267,7 @@ impl Pictures {
         };
         self.drawn.insert(window, drawn);
         self.parts.retain(|(kept_window, id), _| {
-            *kept_window != window || frame.parts.iter().any(|part| part.id == *id)
+            *kept_window != window || frame.all_parts().any(|part| part.id == *id)
         });
         self.prune_forgotten_imports();
         Ok(composed)

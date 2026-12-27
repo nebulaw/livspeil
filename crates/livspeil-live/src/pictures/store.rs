@@ -37,10 +37,25 @@ impl Store {
     /// commit back, or, when the window shows the same buffer, let that
     /// showing hold it for this commit too (given back together).
     pub(super) fn let_go(&mut self, window: WindowId, buffer: &GpuBuffer) {
-        match self.showing.get_mut(&window) {
-            Some((id, commit)) if *id == buffer.id => *commit = (*commit).max(buffer.commit),
-            _ => self.release(buffer.id, buffer.commit),
+        if !self.held_by_showing(window, buffer) {
+            self.release(buffer.id, buffer.commit);
         }
+    }
+
+    /// Whether `window` shows `buffer` as it is: the showing then holds it by the
+    /// newer of the two commits, and the older one goes back at once (N236).
+    fn held_by_showing(&mut self, window: WindowId, buffer: &GpuBuffer) -> bool {
+        let Some((id, commit)) = self.showing.get_mut(&window) else {
+            return false;
+        };
+        if *id != buffer.id {
+            return false;
+        }
+        let before = std::mem::replace(commit, buffer.commit.max(*commit));
+        if before < buffer.commit {
+            self.release(buffer.id, before);
+        }
+        true
     }
 
     /// The GPU buffer of the root-only frame waiting for `window`, if one
@@ -74,22 +89,26 @@ impl Store {
     /// carries `Keep` in its place, so the Floor never releases a buffer
     /// Live still samples.
     pub(crate) fn give_back(&mut self, window: WindowId, mut frame: SurfaceFrame) {
-        let shown = self.showing.get(&window).map(|&(id, _)| id);
-        let alone = frame.is_root_only();
-        for part in &mut frame.parts {
-            let SurfaceContent::Buffer(buffer) = &part.content else {
-                continue;
-            };
-            if !alone && Some(buffer.id) != shown {
-                continue;
-            }
-            if let SurfaceContent::Buffer(buffer) =
-                std::mem::replace(&mut part.content, SurfaceContent::Keep)
+        if let Some(root) = frame.alone_mut()
+            && let SurfaceContent::Buffer(buffer) = &root.content
+        {
+            self.let_go(window, buffer);
+            root.content = SurfaceContent::Keep;
+        }
+        self.keep_shown(window, &mut frame);
+        self.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+
+    /// Take the buffer that `window` shows as it is out of `frame`: the showing
+    /// holds it for these commits too.
+    fn keep_shown(&mut self, window: WindowId, frame: &mut SurfaceFrame) {
+        for part in frame.all_parts_mut() {
+            if let SurfaceContent::Buffer(buffer) = &part.content
+                && self.held_by_showing(window, buffer)
             {
-                self.let_go(window, &buffer);
+                part.content = SurfaceContent::Keep;
             }
         }
-        self.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
     /// The number of the GPU buffer waiting for `window`, if one is.
@@ -141,8 +160,7 @@ impl Store {
     pub(crate) fn names_buffer(&self, id: u64) -> bool {
         self.frames.values().any(|frame| {
             frame
-                .parts
-                .iter()
+                .all_parts()
                 .any(|part| matches!(&part.content, SurfaceContent::Buffer(b) if b.id == id))
         })
     }
@@ -317,7 +335,7 @@ impl Store {
     }
 
     pub(super) fn stash_frame_planes(&mut self, frame: &mut SurfaceFrame) {
-        for part in &mut frame.parts {
+        for part in frame.all_parts_mut() {
             let SurfaceContent::Buffer(buffer) = &mut part.content else {
                 continue;
             };
@@ -487,6 +505,19 @@ impl Store {
         self.floor.send(ToFloor::SurfaceFrameDone { window, frame });
     }
 
+    /// Return a frame whose content was read: at once, or, when it carries a
+    /// client's GPU buffer, once the GPU is done with it.
+    pub(crate) fn read_frame(&mut self, window: WindowId, mut frame: SurfaceFrame) {
+        self.keep_shown(window, &mut frame);
+        let is_buffer = |part: &SurfacePart| matches!(part.content, SurfaceContent::Buffer(_));
+        if frame.all_parts().any(is_buffer) {
+            self.shown_frame_after_gpu(window, frame);
+        } else {
+            // `write_texture` copied the pictures already.
+            self.shown_frame(window, frame);
+        }
+    }
+
     /// Return a frame only after submitted GPU work has completed. This is
     /// required for frames containing DMA-BUF parts; SHM-only frames may use
     /// [`Store::shown_frame`] after their CPU pixels have been copied.
@@ -501,7 +532,8 @@ impl Store {
     pub(crate) fn resend_all(&self) {
         for &window in &self.known {
             if !self.frames.contains_key(&window) {
-                self.floor.send(ToFloor::Resend(window));
+                let has = Vec::new();
+                self.floor.send(ToFloor::Resend { window, has });
             }
         }
     }
@@ -546,7 +578,7 @@ fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
 }
 
 /// Move content owned by an older pending frame into a newer frame that says
-/// `Keep` for the same part.
+/// `Keep` for the same part, shown or set aside.
 ///
 /// A complete frame is allowed to be replaced before the renderer consumes
 /// it. In that interval the older frame may be the only owner of a lent SHM
@@ -555,13 +587,12 @@ fn carry_root_damage(previous: &SurfaceFrame, next: &mut SurfaceFrame) {
 /// Replacing the old entry with `Keep` transfers the ownership obligation to
 /// the newer frame without returning it twice.
 pub(super) fn preserve_frame_dependencies(previous: &mut SurfaceFrame, next: &mut SurfaceFrame) {
-    for next_part in &mut next.parts {
+    for next_part in next.all_parts_mut() {
         if !matches!(next_part.content, SurfaceContent::Keep) {
             continue;
         }
         let Some(previous_part) = previous
-            .parts
-            .iter_mut()
+            .all_parts_mut()
             .find(|part| part.id == next_part.id)
         else {
             continue;

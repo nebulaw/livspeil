@@ -304,14 +304,49 @@ impl ServerState {
         self.surface_frame_callbacks
             .insert((window, generation), callbacks);
         self.queue_presentation_callbacks(window, generation, presentation);
+        for part in &parts {
+            if let Some(content) = self.windows[index].child_content.get_mut(&part.id) {
+                content.shown_in = generation;
+            }
+        }
+        let aside = self.aside(index, &parts);
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
                 generation,
                 root: root_id,
                 parts,
+                aside,
             },
         });
+    }
+
+    /// The surfaces of window `index` that Live has content of and that are
+    /// not among `parts`: those taken off the window. Their client has its
+    /// buffers back and need not draw them again to show them again, so Live
+    /// is to keep what it has ([`SurfaceFrame::aside`]), of [`MAX_ASIDE`].
+    fn aside(&mut self, index: usize, parts: &[SurfacePart]) -> Vec<SurfacePart> {
+        let shown: HashSet<SurfacePartId> = parts.iter().map(|part| part.id).collect();
+        let content = &mut self.windows[index].child_content;
+        let mut aside: Vec<SurfacePart> = content
+            .iter()
+            .filter(|(id, content)| content.presented && !shown.contains(id))
+            .map(|(&id, content)| SurfacePart {
+                id,
+                offset: (0, 0),
+                layout: layout_of(content),
+                content: SurfaceContent::Keep,
+            })
+            .collect();
+        if aside.len() > MAX_ASIDE {
+            aside.sort_by_key(|part| std::cmp::Reverse(content[&part.id].shown_in));
+            for part in aside.drain(MAX_ASIDE..) {
+                if let Some(content) = content.get_mut(&part.id) {
+                    content.forget_sent();
+                }
+            }
+        }
+        aside
     }
 
     /// A child's part of a tree frame, placed in the root's visible
@@ -449,17 +484,21 @@ impl ServerState {
                 .or_default()
                 .extend(callbacks);
         }
+        let parts = vec![SurfacePart {
+            id: root,
+            offset: (0, 0),
+            layout,
+            content,
+        }];
+        let index = self.index(window);
+        let aside = index.map_or_else(Vec::new, |index| self.aside(index, &parts));
         self.out.send(FromFloor::Frame {
             window,
             frame: SurfaceFrame {
                 generation,
                 root,
-                parts: vec![SurfacePart {
-                    id: root,
-                    offset: (0, 0),
-                    layout,
-                    content,
-                }],
+                parts,
+                aside,
             },
         });
     }
@@ -538,7 +577,7 @@ impl ServerState {
         if frame.validate().is_err() {
             tracing::warn!(window = ?window, "floor: ignoring invalid returned surface frame");
         }
-        for part in frame.parts {
+        for part in frame.parts.into_iter().chain(frame.aside) {
             match part.content {
                 SurfaceContent::Picture(picture) => self.picture_returned(window, picture),
                 SurfaceContent::Buffer(buffer) => {

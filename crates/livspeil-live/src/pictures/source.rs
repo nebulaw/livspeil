@@ -249,10 +249,7 @@ impl Pictures {
     /// whole. Returns whether the window shows the frame.
     fn compose_frame(&mut self, window: WindowId, frame: SurfaceFrame) -> bool {
         self.trace_pictures(window, &frame);
-        let is_buffer = |part: &SurfacePart| matches!(part.content, SurfaceContent::Buffer(_));
-        let samples_client_buffers = frame.parts.iter().any(is_buffer);
         let started = Instant::now();
-        let refusals = self.store.borrow().counts.memory_refusals;
         let composed = match self.compose_gpu_frame(window, &frame) {
             Ok(false) => true,
             Ok(true) => {
@@ -267,25 +264,17 @@ impl Pictures {
             Err(error) => {
                 self.store.borrow_mut().counts.composition_failures += 1;
                 self.log_composition_failure(window, frame.generation, error);
+                // What this frame brought and Live could not take goes back
+                // with it. It is asked for in a while if the GPU had no memory
+                // for it (D109, `Pictures::retry_refused`), else once a frame
+                // counts on it.
                 if matches!(error, CompositionError::MissingPart) {
                     self.request_resend(window);
-                }
-                if self.store.borrow().counts.memory_refusals != refusals {
-                    // The GPU refused a part (D109): what the window kept
-                    // of its parts may be older than what the Floor gave,
-                    // so all of them come again (`Pictures::retry_refused`).
-                    self.clear_surface_cache(window);
                 }
                 false
             }
         };
-        if samples_client_buffers {
-            self.store.borrow().shown_frame_after_gpu(window, frame);
-        } else {
-            // `write_texture` copied the pictures already: they can go back
-            // to their clients now.
-            self.store.borrow().shown_frame(window, frame);
-        }
+        self.store.borrow_mut().read_frame(window, frame);
         composed
     }
 
@@ -333,20 +322,20 @@ impl Pictures {
     /// with. Callbacks are the refresh's to answer, not this.
     fn show_root_content(&mut self, window: WindowId, consumed: Consumed) {
         if let Some(mut frame) = consumed.alone {
-            // New root content shown alone replaces the tree's parts; the
-            // Floor sends the root again with the next tree frame.
-            self.clear_surface_cache(window);
-            if let Some(part) = frame.parts.first_mut() {
-                // The showing holds the buffer; the frame goes back without it.
-                let content = std::mem::replace(&mut part.content, SurfaceContent::Keep);
-                if let SurfaceContent::Buffer(buffer) = content {
-                    self.show_gpu(window, &buffer);
-                }
+            let root = frame.parts.first_mut();
+            // The showing holds the buffer; the frame goes back without it.
+            let content =
+                root.map(|part| std::mem::replace(&mut part.content, SurfaceContent::Keep));
+            if let Some(SurfaceContent::Buffer(buffer)) = content {
+                self.show_alone(window, &buffer, frame);
+            } else {
+                self.store.borrow_mut().read_frame(window, frame);
             }
-            self.store.borrow().shown_frame(window, frame);
         }
         if let Some(frame) = consumed.control {
-            self.store.borrow().shown_frame(window, frame);
+            self.keep_aside(window, &frame);
+            self.prune_forgotten_imports();
+            self.store.borrow_mut().read_frame(window, frame);
         }
     }
 

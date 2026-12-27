@@ -608,6 +608,17 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N263 | A press opens a menu; the pointer goes into the menu, back, and past the edge of both, where the button is let go | The menu has it, then the window, which hears the button |
 | N264 | The pointer a fraction of a pixel past the window's edge; then on a part of a page that sticks out of the window | The last pixel has it; nobody does |
 | N265 | An X11 overlay whose input shape is empty (`server/state/output_tests.rs`) | It still has the pointer for the Floor: XWayland finds the X11 window that takes the click |
+| N266 | A page (a GPU surface of its own) is taken off its window and put back without being drawn again: at once, with the window drawn anew or on the screen as it is meanwhile, and before Live drew the page's last picture (A123) | The page is as it was, and no composition fails |
+| N267 | A page draws while it is off its window; then it shows nothing, and is put back | Its new picture; then no page |
+| N268 | Live's pictures are lost, and the page's buffer went back to its client long ago | The window goes on without the page, and has it again once the page is drawn |
+| N269 | 18 surfaces drawn and taken off, one after another; the oldest and the newest put back, taken off again, put back, then destroyed | A frame names the 16 that were on the window last; the oldest is lent again, whole, the newest kept; one destroyed is not named |
+| N270 | Live lost one of a window's two pages and says which parts it has | Only what it does not have is lent again |
+| N271 | The GPU has no memory for another surface of a window with a page, then has it | The page is seen all along; then the other surface too |
+| N272 | A page is refused memory when it is off its window already | The window is shown without it |
+| N273 | Live lost the picture of a window whose page is off it | It is lent again, whole |
+| N274 | 18 surfaces drawn and taken off while Live returns nothing; the oldest put back before its picture is returned | Never more than 16 are named; the oldest comes whole once its picture is back |
+| N275 | Live asks 20 times for a buffer that it shows | It comes each time, and one release gives it back |
+| N276 | An imported buffer is committed once more and destroyed before it is drawn, by Live or on the screen as it is | The last commit is shown |
 | N255 | The last app leaves with Alt and D held, which are let go before the next app opens (A116) | No key is down for the next app |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and

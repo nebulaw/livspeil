@@ -229,6 +229,11 @@ const MAX_SURFACE_TREE_NODES: usize = 4096;
 /// sentinel semantics.
 const MAX_SURFACE_TREE_DEPTH: usize = 256;
 
+/// Surfaces taken off a window whose pictures Live keeps, for each window: each
+/// is a texture. Past it, those longest off go: a GPU one is shown again once
+/// drawn.
+const MAX_ASIDE: usize = 16;
+
 /// Keep client-controlled MIME diagnostics useful without allowing a client
 /// to turn one DnD request into an unbounded allocation or log record.
 const MAX_DND_MIME_BYTES: usize = 128;
@@ -360,6 +365,8 @@ struct PartState {
     dirty: bool,
     /// Live has received at least one frame for this part.
     presented: bool,
+    /// (Children only.) The last frame that showed this part.
+    shown_in: u64,
     /// (Roots only.) Live holds this root's current content as a tree part:
     /// it was sent in a tree frame and no root-only frame has replaced it
     /// since. Content shown root-only is not a tree part, so the next tree
@@ -449,6 +456,29 @@ impl PartState {
             self.presented || self.picture.is_some() || self.gpu.is_some()
         } else {
             self.presented && self.tree_presented
+        }
+    }
+
+    /// Whether the content Live had of this part can be sent to it again,
+    /// whole: a picture the Floor has, or a GPU commit still `held`.
+    fn send_again(&mut self, held: impl Fn(&WlBuffer) -> bool) -> bool {
+        if let Some(kept) = self.picture.as_mut().filter(|_| self.lent.is_none()) {
+            kept.picture.changed = kept.picture.whole();
+            return true;
+        }
+        self.gpu.as_ref().is_some_and(|(buffer, _)| held(buffer))
+    }
+
+    /// Live does not have what it was sent of this part. A picture the Floor has
+    /// is sent whole when the part is shown again; a commit still to be sent
+    /// stays.
+    fn forget_sent(&mut self) {
+        self.presented = false;
+        if let Some(kept) = &mut self.picture {
+            kept.picture.changed = kept.picture.whole();
+        }
+        if !self.gpu_unsent {
+            self.gpu = None;
         }
     }
 

@@ -308,7 +308,16 @@ impl ServerState {
             content.picture = Some(stored);
             content.dirty = false;
         }
-        let Some((buffer, damage)) = content.held.take() else {
+        // Forgotten while it was lent: it goes whole to be shown again.
+        let forgotten = matches!(of, PartOf::Child(_)) && !content.presented;
+        if forgotten {
+            content.forget_sent();
+        }
+        let held = content.held.take();
+        if forgotten {
+            self.pending_surface_frames.insert(window);
+        }
+        let Some((buffer, damage)) = held else {
             return;
         };
         let surface = match of {

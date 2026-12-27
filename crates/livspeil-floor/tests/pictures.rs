@@ -179,6 +179,7 @@ fn again(frame: &SurfaceFrame) -> SurfaceFrame {
         generation: frame.generation,
         root: frame.root,
         parts: frame.parts.iter().map(part).collect(),
+        aside: Vec::new(),
     }
 }
 

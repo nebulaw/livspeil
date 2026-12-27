@@ -668,7 +668,10 @@ fn n02b_r_a_resend_lends_a_trees_parts_again() {
         frame: kept,
     });
 
-    fx.server.send(ToFloor::Resend(window));
+    fx.server.send(ToFloor::Resend {
+        window,
+        has: Vec::new(),
+    });
     let resent = frame_of(&mut fx, window, 2);
     assert!(
         resent
@@ -681,6 +684,201 @@ fn n02b_r_a_resend_lends_a_trees_parts_again() {
         window,
         frame: resent,
     });
+}
+
+/// Create a subsurface of the window and draw it; its part, once Live has it.
+fn drawn_child(fx: &mut Fx, window: WindowId, parts: usize) -> (WlSurface, SurfacePartId) {
+    let qh = fx.queue.handle();
+    let child = fx.client.create_subsurface(&qh, (24, 18));
+    let child = child.expect("wl_subcompositor");
+    fx.client.draw_subsurface(&child, &qh, (8, 8), 220);
+    let frame = frame_of(fx, window, parts);
+    let part = frame.parts.last().expect("a part").id;
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    (child, part)
+}
+
+/// N269 (A123): a frame names the surfaces taken off the window, so that Live
+/// keeps their pictures: not one that was destroyed, and no more than 16, those
+/// longest off left out. One left out is lent again, whole, when it is put back.
+#[test]
+fn n269_a_frame_names_what_was_taken_off_the_window() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let mut off = Vec::new();
+    for _ in 0..18 {
+        let (child, part) = drawn_child(&mut fx, window, 2);
+        fx.client.take_off(&child);
+        let frame = frame_of(&mut fx, window, 1);
+        off.push((child, part));
+        let aside: std::collections::HashSet<_> = frame.aside.iter().map(|part| part.id).collect();
+        let newest = off.iter().rev().take(16).map(|(_, part)| *part);
+        assert_eq!(aside, newest.collect(), "after {}", off.len());
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+
+    let qh = fx.queue.handle();
+    for (at, lent) in [(0, true), (17, false)] {
+        let (child, part) = off[at].clone();
+        fx.client.put_back(&qh, &child, (24, 18));
+        let frame = frame_of(&mut fx, window, 2);
+        assert_eq!(frame.parts[1].id, part);
+        let picture = match &frame.parts[1].content {
+            SurfaceContent::Picture(picture) => {
+                assert_eq!(picture.changed, picture.whole(), "{at}");
+                true
+            }
+            _ => false,
+        };
+        assert_eq!(picture, lent, "{at}");
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        // The surface is the oldest, but the last to be taken off.
+        fx.client.take_off(&child);
+        let frame = frame_of(&mut fx, window, 1);
+        assert!(frame.aside.iter().any(|aside| aside.id == part), "{at}");
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        fx.client.put_back(&qh, &child, (24, 18));
+        let frame = frame_of(&mut fx, window, 2);
+        assert!(matches!(frame.parts[1].content, SurfaceContent::Keep));
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        fx.client.destroy_subsurface(&child);
+        let frame = frame_of(&mut fx, window, 1);
+        assert!(frame.aside.iter().all(|aside| aside.id != part), "{at}");
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+}
+
+/// N273 (A123): Live lost the picture of a window whose page is off it: the
+/// window is one surface now, and its picture is lent again.
+#[test]
+fn n273_a_window_whose_page_is_off_it_is_sent_again() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let (page, part) = drawn_child(&mut fx, window, 2);
+    fx.client.take_off(&page);
+    let frame = frame_of(&mut fx, window, 1);
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let has = vec![part];
+    fx.server.send(ToFloor::Resend { window, has });
+    let frame = frame_of(&mut fx, window, 1);
+    let SurfaceContent::Picture(picture) = &frame.parts[0].content else {
+        panic!("not sent again: {frame:?}");
+    };
+    assert_eq!(picture.changed, picture.whole());
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+/// N274 (A123): surfaces drawn and taken off while Live returns nothing (its
+/// window is on a hidden workspace): no more are named than otherwise. The oldest
+/// is put back before its picture is returned, and comes whole once it is.
+#[test]
+fn n274_what_is_lent_and_taken_off_is_counted_too() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let qh = fx.queue.handle();
+    let (mut off, mut waiting) = (Vec::new(), Vec::new());
+    let next = |fx: &mut Fx, waiting: &mut Vec<_>, parts: usize| loop {
+        let frame = fx.take_frame(window);
+        let done = frame.parts.len() == parts;
+        assert!(frame.aside.len() <= 16, "{}", frame.aside.len());
+        waiting.push(frame);
+        if done {
+            break;
+        }
+    };
+    for _ in 0..18 {
+        let child = fx.client.create_subsurface(&qh, (24, 18)).expect("one");
+        fx.client.draw_subsurface(&child, &qh, (8, 8), 220);
+        next(&mut fx, &mut waiting, 2);
+        fx.client.take_off(&child);
+        next(&mut fx, &mut waiting, 1);
+        off.push(child);
+    }
+    fx.client.put_back(&qh, &off[0], (24, 18));
+    for _ in 0..5 {
+        fx.step();
+    }
+    for frame in waiting {
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    }
+    let frame = frame_of(&mut fx, window, 2);
+    let SurfaceContent::Picture(picture) = &frame.parts[1].content else {
+        panic!("not lent: {frame:?}");
+    };
+    assert_eq!(picture.changed, picture.whole());
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+}
+
+/// N275 (A123, D109): Live shows the window's buffer and has no memory for its
+/// own copy of it, and asks again and again. The buffer comes each time, however
+/// often, and is the client's again once Live gives it back once.
+#[test]
+fn n275_a_buffer_asked_for_many_times_is_held_once() {
+    let mut fx = fx_offering(vec![(ARGB, LINEAR)]);
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    let qh = fx.queue.handle();
+    fx.show(window, 1);
+    let plane = file(480 * 300 * 4);
+    let buffer = fx
+        .client
+        .dmabuf_buffer(&qh, plane.as_fd(), 480, 300, 480 * 4, ARGB, LINEAR)
+        .expect("dmabuf buffer");
+    fx.client.attach(&buffer, 480, 300);
+    let mut frame = frame_with_buffer(&mut fx, window);
+    let shown = std::mem::replace(&mut frame.parts[0].content, SurfaceContent::Keep);
+    let SurfaceContent::Buffer(shown) = shown else {
+        panic!("not a buffer");
+    };
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+    let child = fx.client.create_subsurface(&qh, (24, 18)).expect("one");
+    fx.client.draw_subsurface(&child, &qh, (8, 8), 220);
+    for _ in 0..20 {
+        let mut frame = frame_with_buffer(&mut fx, window);
+        for part in &mut frame.parts {
+            if matches!(part.content, SurfaceContent::Buffer(_)) {
+                part.content = SurfaceContent::Keep;
+            }
+        }
+        fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
+        let has = Vec::new();
+        fx.server.send(ToFloor::Resend { window, has });
+    }
+    let id = wayland_client::Proxy::id(&buffer);
+    assert!(!fx.client.released.contains(&id), "still shown");
+    fx.server.send(ToFloor::Release {
+        id: shown.id,
+        upto: shown.commit,
+    });
+    fx.until(|client| client.released.contains(&id));
+}
+
+/// N270 (A123): Live lost one part of a window and says which it has: only the
+/// lost one is lent again.
+#[test]
+fn n270_only_what_live_does_not_have_is_sent_again() {
+    let mut fx = fx();
+    let window = fx.opened();
+    fx.until(|client| client.configured);
+    fx.show(window, 1);
+    let (_, kept) = drawn_child(&mut fx, window, 2);
+    let (_, lost) = drawn_child(&mut fx, window, 3);
+    fx.server.send(ToFloor::Resend {
+        window,
+        has: vec![kept],
+    });
+    let frame = frame_of(&mut fx, window, 3);
+    for part in &frame.parts {
+        let lent = matches!(part.content, SurfaceContent::Picture(_));
+        assert_eq!(lent, part.id != kept, "{part:?}; lost {lost:?}");
+    }
+    fx.server.send(ToFloor::SurfaceFrameDone { window, frame });
 }
 
 #[test]
@@ -908,6 +1106,7 @@ fn n02b_p_a_returned_frame_answers_no_callback() {
                 content: SurfaceContent::Keep,
             })
             .collect(),
+        aside: Vec::new(),
     };
     fx.server.send(ToFloor::SurfaceFrameDone {
         window,
@@ -3124,6 +3323,7 @@ fn n02b_e_returned_frame_cannot_release_another_windows_dmabuf() {
                     opaque: true,
                 }),
             }],
+            aside: Vec::new(),
         },
     });
     fx.step();
@@ -3888,6 +4088,7 @@ fn as_returned(frame: &SurfaceFrame) -> SurfaceFrame {
                 },
             })
             .collect(),
+        aside: Vec::new(),
     }
 }
 
@@ -4286,7 +4487,10 @@ fn n54_after_lives_device_is_made_again_planes_are_sent_again() {
         }],
         memory: None,
     });
-    fx.server.send(ToFloor::Resend(window));
+    fx.server.send(ToFloor::Resend {
+        window,
+        has: Vec::new(),
+    });
     while gpu_sent(&fx).len() < 2 {
         fx.step();
     }
@@ -4605,7 +4809,10 @@ fn n63_a_buffer_live_gave_back_is_not_sent_again() {
     let (id, upto) = commits(&fx)[0];
     // Live made its device again: it gave back what it showed and asks.
     fx.server.send(ToFloor::Release { id, upto });
-    fx.server.send(ToFloor::Resend(window));
+    fx.server.send(ToFloor::Resend {
+        window,
+        has: Vec::new(),
+    });
     let released = wayland_client::Proxy::id(&buffer);
     fx.until(|c| c.released.contains(&released));
     for _ in 0..10 {

@@ -191,7 +191,8 @@ impl ServerState {
     }
 
     /// Hold GPU buffer `id` for commit `commit` of `window`, sent to
-    /// Live, with its `release` point, until Live gives it back.
+    /// Live, with its `release` point, until Live gives it back. One that Live
+    /// was sent before and asked for again is held once.
     pub(super) fn hold(
         &mut self,
         id: u64,
@@ -202,6 +203,10 @@ impl ServerState {
         let Some(g) = self.gpu.get_mut(&id) else {
             return;
         };
+        let again = |held: &Held| held.commit == commit && held.window == window;
+        if release.is_none() && g.held.iter().any(again) {
+            return;
+        }
         g.held.push(Held {
             commit,
             window,

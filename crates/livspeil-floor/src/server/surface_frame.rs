@@ -80,6 +80,13 @@ pub struct SurfaceFrame {
     pub root: SurfacePartId,
     /// Visible parts in actual painter order.
     pub parts: Vec<SurfacePart>,
+    /// Surfaces with content that are not on the window now: taken off it,
+    /// and perhaps put back without being drawn again. Live keeps the content
+    /// it has of them, as nobody else has it any more, and drops that of every
+    /// part a frame names neither here nor in `parts`. The Floor sends them as
+    /// [`SurfaceContent::Keep`]; Live puts content here that a frame it never
+    /// drew had brought.
+    pub aside: Vec<SurfacePart>,
 }
 
 /// Why a surface-frame snapshot is invalid.
@@ -110,8 +117,8 @@ impl SurfaceFrame {
         if self.parts.is_empty() {
             return Err(InvalidSurfaceFrame::Empty);
         }
-        let mut ids = HashSet::with_capacity(self.parts.len());
-        for part in &self.parts {
+        let mut ids = HashSet::with_capacity(self.parts.len() + self.aside.len());
+        for part in self.all_parts() {
             if part.id.0 == 0 {
                 return Err(InvalidSurfaceFrame::ZeroPartId);
             }
@@ -129,6 +136,16 @@ impl SurfaceFrame {
             return Err(InvalidSurfaceFrame::RootNotAtOrigin);
         }
         Ok(())
+    }
+
+    /// The visible parts, then those set aside.
+    pub fn all_parts(&self) -> impl Iterator<Item = &SurfacePart> {
+        self.parts.iter().chain(&self.aside)
+    }
+
+    /// [`SurfaceFrame::all_parts`], to change.
+    pub fn all_parts_mut(&mut self) -> impl Iterator<Item = &mut SurfacePart> {
+        self.parts.iter_mut().chain(&mut self.aside)
     }
 
     /// Whether this is eligible for the single-surface compatibility path.
@@ -229,6 +246,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(7),
             parts: vec![part(7, (0, 0))],
+            aside: Vec::new(),
         };
         assert!(frame.validate().is_ok());
         assert!(frame.is_root_only());
@@ -240,6 +258,7 @@ mod tests {
             generation: 9,
             root: SurfacePartId(1),
             parts: vec![part(1, (0, 0)), part(3, (-12, 8)), part(2, (40, 20))],
+            aside: Vec::new(),
         };
         assert!(frame.validate().is_ok());
         assert_eq!(
@@ -274,6 +293,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            aside: Vec::new(),
         };
         assert!(frame.validate().is_ok());
     }
@@ -319,6 +339,7 @@ mod tests {
                     content: SurfaceContent::Keep,
                 },
             ],
+            aside: Vec::new(),
         };
         assert!(frame.validate().is_ok());
         assert!(matches!(frame.parts[1].content, SurfaceContent::Buffer(_)));
@@ -333,6 +354,7 @@ mod tests {
                     generation: 0,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (0, 0))],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::ZeroGeneration,
             ),
@@ -341,6 +363,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(0),
                     parts: vec![part(0, (0, 0))],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::ZeroPartId,
             ),
@@ -349,6 +372,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::Empty,
             ),
@@ -357,6 +381,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (1, 0))],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::RootNotAtOrigin,
             ),
@@ -365,6 +390,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(9),
                     parts: vec![part(1, (0, 0))],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::MissingRoot,
             ),
@@ -373,6 +399,7 @@ mod tests {
                     generation: 1,
                     root: SurfacePartId(1),
                     parts: vec![part(1, (0, 0)), part(1, (2, 2))],
+                    aside: Vec::new(),
                 },
                 InvalidSurfaceFrame::DuplicatePart,
             ),
@@ -395,6 +422,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            aside: Vec::new(),
         };
         assert_eq!(
             frame.validate(),
@@ -410,6 +438,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            aside: Vec::new(),
         };
         assert_eq!(
             frame.validate(),
@@ -429,6 +458,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            aside: Vec::new(),
         };
         assert_eq!(
             frame.validate(),
@@ -457,6 +487,7 @@ mod tests {
             generation: 1,
             root: SurfacePartId(1),
             parts: vec![malformed],
+            aside: Vec::new(),
         };
         assert_eq!(
             frame.validate(),

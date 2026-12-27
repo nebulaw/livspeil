@@ -106,6 +106,27 @@ impl Shown {
         }
     }
 
+    /// The window whose title is `name` has the focus.
+    pub(super) fn focus(&mut self, name: &str) {
+        let live = self.fx.m.live;
+        live.update(&mut self.fx.h.app, |l, cx| {
+            let named = l.desktop().stack().find(|w| w.title() == name);
+            let window = named.expect("the window").id();
+            l.command(livspeil_desk::Command::Focus(window))
+                .expect("done");
+            cx.notify();
+        });
+    }
+
+    /// Draw for `time`.
+    pub(super) fn for_a_while(&mut self, time: Duration) {
+        let start = Instant::now();
+        while start.elapsed() < time {
+            self.fx.frame(&mut self.run);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     pub(super) fn windows(&self) -> Vec<String> {
         let desktop = self.fx.m.live.read(&self.fx.h.app).desktop();
         desktop.stack().map(|s| s.title().to_owned()).collect()

@@ -724,6 +724,23 @@ lets Live hold 16 of a buffer (N236).
 Only a buffer shown whole can go to the screen as it is. The app pays for its whole
 buffer, however little of it shows, on each surface that shows it.
 
+**Who has a part's picture** (A123): the Floor's record is the only one. Once
+Live copied a part's GPU buffer the client has the buffer back, so Live's
+texture is the only picture there is, and an app need not draw a surface again
+to show it again: Chromium takes a page's subsurface off its window when another
+tab is shown and puts the same surface back. So a frame names every part whose
+picture the Floor counts on: those shown (`SurfaceFrame::parts`) and those taken
+off the window (`SurfaceFrame::aside`, the 16 that were on it last, as each is a
+texture that no budget counts). Live keeps exactly these,
+also when the window is drawn, or put on the screen, from its root's buffer
+alone. A picture is gone once its surface shows nothing or is destroyed. If Live
+does lose one (another GPU device, no memory), it says which parts it `has`
+(`ToFloor::Resend`): the Floor lends the others again if it can, and forgets the
+rest, so the window goes on without such a part until its app draws it. Only the
+window's own surface cannot be left out: if that one is lost and cannot be lent
+again, the window keeps its last picture until the app draws it. Left out: a
+surface put on another window is seen there once it is drawn.
+
 XRGB pictures are drawn by an opaque surface pipeline (their fourth byte
 means nothing). A picture is shown at its own size from the top left and is
 never scaled, also while its window changes size, by hand or by the desktop
@@ -1000,9 +1017,10 @@ row A82 is the work to remove that gap.
 When the GPU refuses, the window keeps what it had. A new texture enters
 Live's books only once it has been drawn into, so a refusal on the way
 leaves the window's texture as it was. A refused surface part (its texture
-or an upload into it) drops the window's retained parts, so no part is ever
-drawn from an older texture than the Floor gave, and the window shows its
-last picture until all its parts come again, whole. A refused GPU buffer
+or an upload into it) drops what Live had of that part and of no other, so no
+part is ever drawn from an older texture than the Floor gave, and the window
+shows its last picture until that part comes again, whole, or is left out as it
+cannot (A123). One that is off the window holds up nothing. A refused GPU buffer
 goes back to its client and the window keeps the buffer it showed; none if
 it had none yet. Nothing is latched: while one of a window's pictures was
 refused, Live asks the Floor for its content again (`ToFloor::Resend`)

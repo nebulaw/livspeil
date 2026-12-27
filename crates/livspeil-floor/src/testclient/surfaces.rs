@@ -504,6 +504,35 @@ impl TestClient {
         }
     }
 
+    /// Take `child` off its window and leave the surface as it is, as Chromium
+    /// does with a page it will show again.
+    pub fn take_off(&mut self, child: &wl_surface::WlSurface) {
+        let of_child = |(surface, _): &(wl_surface::WlSurface, _)| surface == child;
+        if let Some(position) = self.subsurfaces.iter().position(of_child) {
+            self.subsurfaces.swap_remove(position).1.destroy();
+        }
+    }
+
+    /// Put `child`, which was taken off, back on the window, without drawing.
+    pub fn put_back(
+        &mut self,
+        qh: &QueueHandle<TestClient>,
+        child: &wl_surface::WlSurface,
+        offset: (i32, i32),
+    ) {
+        let Some(manager) = self.subcompositor.as_ref() else {
+            return;
+        };
+        let parent = self.window.wl_surface();
+        let subsurface = manager.get_subsurface(child, parent, qh, ());
+        subsurface.set_position(offset.0, offset.1);
+        // It is synchronized until told otherwise, so what it drew while it
+        // was off the window comes with this commit.
+        parent.commit();
+        subsurface.set_desync();
+        self.subsurfaces.push((child.clone(), subsurface));
+    }
+
     /// Destroy the subsurface role and its surface while it is mapped.
     pub fn destroy_subsurface(&mut self, child: &wl_surface::WlSurface) {
         if let Some(position) = self

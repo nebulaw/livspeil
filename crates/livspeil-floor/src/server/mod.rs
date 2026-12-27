@@ -736,9 +736,16 @@ pub enum ToFloor {
         /// The terminal cause, bounded to a protocol reason.
         reason: PresentationDiscardReason,
     },
-    /// Live lost the window's picture (its textures were made again): send
-    /// it again whole, or its GPU buffer again with its plane.
-    Resend(WindowId),
+    /// Live lost pictures of the window (its textures were made again, or it
+    /// was to keep one that it does not have): send them again whole, or its
+    /// GPU buffer again with its plane. What cannot be sent again is not
+    /// shown until its client draws it.
+    Resend {
+        /// The window.
+        window: WindowId,
+        /// The parts of it that Live has.
+        has: Vec<SurfacePartId>,
+    },
     /// What Live's GPU imports: `linux-dmabuf-v1` is offered with these
     /// layouts (DRM format and modifier) and this render node (`dev_t`)
     /// as the device clients should draw on. Sent again (after Live's
