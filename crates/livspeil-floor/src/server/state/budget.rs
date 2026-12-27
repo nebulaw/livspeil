@@ -30,6 +30,10 @@ impl Process {
     pub(super) fn new(pid: u32) -> Option<Self> {
         (pid != 0).then_some(Self(pid))
     }
+
+    pub(super) fn pid(self) -> u32 {
+        self.0
+    }
 }
 
 impl std::fmt::Display for Process {

@@ -279,6 +279,13 @@ pub enum Request {
         /// The new id.
         app_id: String,
     },
+    /// Say where the menus of one of its windows are to be looked for, or that there are none.
+    SetMenu {
+        /// The window.
+        surface: SurfaceId,
+        /// The place.
+        menu: Option<MenuPlace>,
+    },
     /// Ask for another size for one of its windows.
     AskSize {
         /// The window.
@@ -660,6 +667,27 @@ pub struct RulesError {
 }
 // impl Display, Error
 
+/// Where the menus of a window are to be looked for.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MenuPlace {
+    /// Where its app said.
+    Address {
+        /// A name on the session bus (`:1.42`, `org.mozilla.firefox`).
+        service: String,
+        /// The path of an object there (`/MenuBar/1`).
+        path: String,
+    },
+    /// With the menus this process has registered, if it has.
+    Process(u32),
+    /// With the menus registered for the X11 window of this number.
+    X11 {
+        /// The number.
+        window: u32,
+        /// The process that may register them, if it is known.
+        process: Option<u32>,
+    },
+}
+
 /// What a surface is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Role {
@@ -695,6 +723,8 @@ impl Surface {
     pub fn title(&self) -> &str;
     /// The application id its client gave it, for rules.
     pub fn app_id(&self) -> &str;
+    /// Where its menus are to be looked for, if its client knows.
+    pub fn menu(&self) -> Option<&MenuPlace>;
     /// Where it floats: where it last floated, or where it would have opened floating.
     pub fn floated(&self) -> Rect;
     /// Whether its client asked for attention since it last had focus.

@@ -15,7 +15,7 @@ use crate::id::{ClientId, Handle, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
 use crate::places::Places;
 use crate::rules::{Actions, OpenPosition, Placement, Rules};
-use crate::surface::{Role, Surface, WindowState};
+use crate::surface::{MenuPlace, Role, Surface, WindowState};
 use crate::text::clean_text;
 use crate::workspace::{Layout, Workspace, WorkspaceId};
 
@@ -586,6 +586,18 @@ impl Desktop {
                 self.emit(Event::Changed(*surface));
                 Reply::Done
             }
+            Request::SetMenu { surface, menu } => {
+                if let Some(MenuPlace::Address { service, path }) = menu {
+                    check_text(service)?;
+                    check_text(path)?;
+                }
+                self.owned(client, *surface)?;
+                if let Some(s) = self.surfaces.get_mut(*surface) {
+                    s.menu.clone_from(menu);
+                }
+                self.emit(Event::Changed(*surface));
+                Reply::Done
+            }
             Request::AskSize { surface, size } => {
                 if !size.is_valid() {
                     return Err(Refused::InvalidGeometry);
@@ -753,6 +765,7 @@ impl Desktop {
                 },
                 title,
                 app_id,
+                menu: None,
                 attention: false,
                 closing: false,
                 ruled: Vec::new(),

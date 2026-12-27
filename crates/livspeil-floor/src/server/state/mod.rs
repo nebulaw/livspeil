@@ -3,6 +3,7 @@
 
 //! The server's state, its protocol handlers and its loop.
 
+mod app_menu;
 mod budget;
 mod client_files;
 mod clients;
@@ -35,6 +36,7 @@ mod x11_budget_tests;
 #[cfg(test)]
 mod xwayland_tests;
 
+use super::MenuPlace;
 use budget::{Budget, Charge, NoRoom, Payer, Process};
 use client_files::ClientFiles;
 pub(crate) use client_files::{FilesFull, HeldFile};
@@ -572,6 +574,8 @@ struct Window {
     wants_fullscreen: Option<bool>,
     /// What it says it shows, as Live was last told.
     content_kind: ContentKind,
+    /// Where its menus are, as Live was last told.
+    menu: Option<MenuPlace>,
     /// Live was told that it has no room for its buffer, since it last
     /// closed ([`ServerState::tell_of_closed_windows`]).
     no_room_told: bool,
@@ -612,6 +616,7 @@ impl Window {
             force: false,
             wants_fullscreen: None,
             content_kind: ContentKind::None,
+            menu: None,
             no_room_told: false,
         }
     }
@@ -702,6 +707,8 @@ impl Window {
             unsent.extend(part.unmap());
         }
         self.no_room_told = false;
+        // Live forgets these with the window: shown again, it is told anew.
+        (self.content_kind, self.menu) = (ContentKind::None, None);
         if let Some(popup) = &mut self.popup {
             popup.told = None;
         }

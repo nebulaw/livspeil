@@ -7,7 +7,7 @@
 
 use livspeil_inspect::{Inspect, Inspector, Subject};
 
-use crate::{Desktop, Rect, Surface, WindowState};
+use crate::{Desktop, MenuPlace, Rect, Surface, WindowState};
 
 /// A rectangle as `x,y w×h`.
 fn rect(r: Rect) -> String {
@@ -54,6 +54,14 @@ impl Inspect for Desktop {
     }
 }
 
+fn place(menu: &MenuPlace) -> String {
+    match menu {
+        MenuPlace::Address { service, path } => format!("{service} {path}"),
+        MenuPlace::Process(pid) => format!("registered by process {pid}"),
+        MenuPlace::X11 { window, .. } => format!("registered for X11 window {window}"),
+    }
+}
+
 fn inspect_surface(s: &Surface, out: &mut Inspector<'_>) {
     let name = if s.app_id().is_empty() {
         s.title()
@@ -73,6 +81,9 @@ fn inspect_surface(s: &Surface, out: &mut Inspector<'_>) {
                 .row("floating place", rect(s.floated()))
                 .row("layer", format!("{:?}", s.layer()))
                 .row("client", s.owner());
+            if let Some(menu) = s.menu() {
+                out.row("menus", place(menu));
+            }
             if s.wants_attention() {
                 out.row("attention", "wanted");
             }

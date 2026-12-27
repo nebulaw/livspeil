@@ -223,6 +223,29 @@ pub enum ContentKind {
     Game,
 }
 
+/// Where the menus of a window are to be looked for. The Floor passes on what
+/// it knows and never looks itself: it speaks Wayland only.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuPlace {
+    /// Where its app said (`org_kde_kwin_appmenu`), in the app's own words.
+    Address {
+        /// A name on the session bus (`:1.42`, `org.mozilla.firefox`).
+        service: String,
+        /// The path of an object there that speaks `com.canonical.dbusmenu`.
+        path: String,
+    },
+    /// Its app said nothing: with the menus this process has registered for
+    /// the desktop, if it has.
+    Process(u32),
+    /// An X11 window: with the menus registered for its number.
+    X11 {
+        /// The number.
+        window: u32,
+        /// The process that may register them, if it is known.
+        process: Option<u32>,
+    },
+}
+
 /// What the memory apps make the Floor and Live hold is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AppMemory {
@@ -299,6 +322,14 @@ pub enum FromFloor {
         window: WindowId,
         /// What it shows.
         kind: ContentKind,
+    },
+    /// Where the menus of an open window are to be looked for: told as it
+    /// opens, if anything is known, and when that changes.
+    Menu {
+        /// The window.
+        window: WindowId,
+        /// The place, or nowhere any more.
+        menu: Option<MenuPlace>,
     },
     /// A window's content: a complete surface-tree snapshot. A window that
     /// is one surface sends a root-only frame; this is the only content

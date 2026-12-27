@@ -117,6 +117,7 @@ fn window(surface: &Surface) -> Window {
             livspeil_desk::WindowState::Fullscreen { .. } => WindowPlace::Fullscreen,
         },
         attention: surface.wants_attention(),
+        menu: surface.menu().cloned(),
     }
 }
 

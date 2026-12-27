@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use livspeil_desk::{Actor, Arrangement, Command, Desktop, Launch, Rect, Refused, Request, Size};
+use livspeil_desk::{
+    Actor, Arrangement, Command, Desktop, Launch, MenuPlace, Rect, Refused, Request, Size,
+};
 
 use super::*;
 use crate::message::WindowAsk;
@@ -46,6 +48,10 @@ fn state() -> State {
             workspace: all[0].id,
             place: WindowPlace::Floating,
             attention: false,
+            menu: Some(MenuPlace::Address {
+                service: ":1.7".to_owned(),
+                path: "/MenuBar/1".to_owned(),
+            }),
         }],
         workspaces: all,
         focus: Some(id),

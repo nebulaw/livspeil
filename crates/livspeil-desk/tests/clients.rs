@@ -8,8 +8,8 @@ mod common;
 
 use common::*;
 use livspeil_desk::{
-    Actor, Change, Command, Event, Layout, Origin, Rect, Refused, Request, Size, WindowState,
-    limits,
+    Actor, Change, Command, Event, Layout, MenuPlace, Origin, Rect, Refused, Request, Size,
+    WindowState, limits,
 };
 
 #[test]
@@ -188,7 +188,16 @@ fn b06_titles_and_app_ids_are_at_most_256_bytes() {
         },
     );
     assert!(matches!(r, Err(Refused::TextTooLong { .. })));
+    for (service, path) in [(":1.7", &*"/x".repeat(129)), (&*"x".repeat(257), "/x")] {
+        let menu = Some(MenuPlace::Address {
+            service: service.into(),
+            path: path.into(),
+        });
+        let r = d.request(c, Request::SetMenu { surface: ok, menu });
+        assert!(matches!(r, Err(Refused::TextTooLong { .. })));
+    }
     assert_eq!(d.surface(ok).unwrap().title().len(), 256);
+    assert_eq!(d.surface(ok).unwrap().menu(), None);
 }
 
 #[test]
@@ -249,6 +258,10 @@ fn c01_a_client_cannot_touch_another_clients_window() {
         Request::SetAppId {
             surface: w,
             app_id: "x".into(),
+        },
+        Request::SetMenu {
+            surface: w,
+            menu: Some(MenuPlace::Process(7)),
         },
         Request::AskSize {
             surface: w,

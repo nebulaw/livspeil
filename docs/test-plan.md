@@ -34,6 +34,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09, K27 to K33 (the launcher, and who has the keyboard) |
 | `crates/livspeil-apps`, `crates/livspeil-shell/src/launcher`, `crates/livspeil-state-file` (unit tests) | K20 to K26 (desktop entries, matching, recents), K34 to K38 |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
+| `crates/livspeil-floor/tests/app_menu.rs`  | N256, N257 (where a window's menus are) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232, N252 to N255 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -589,6 +590,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N252 | A key held in an app while a menu of Live's opens, let go there or after it; another pressed there; the modifier of the key that opens the launcher, let go in it (A116) | The app loses the keyboard and has it again after each; a key let go meanwhile is not down then, one still held is; its window stays the one in use and is configured no more |
 | N253 | The launcher over an app that has locked the pointer, the mouse moving on before the launcher is drawn and while it is open, also with a button held; Escape | The pointer is free and the app is told, for as long as the launcher is open; the app has it locked again at once |
 | N254 | An app's menu open: a key of the app's, then the launcher's | The menu stays; it closes |
+| N256 | An app says where its window's menus are before the window opens, then says the same, another place, and takes it back (`crates/livspeil-floor/tests/app_menu.rs`) | Live hears it once the window is open, and each change once |
+| N257 | A second object for the same window, the first one speaking again and going; an empty or over-long address | The last one made speaks for the window; the menus are nowhere |
 | N255 | The last app leaves with Alt and D held, which are let go before the next app opens (A116) | No key is down for the next app |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
@@ -646,6 +649,7 @@ without the Xwayland binary.
 | Q15 | The pointer at the top edge with and without a fullscreen window, along the bar, off it, gone | The bar is called out over a fullscreen window only, and until the pointer leaves it; not still out the next time |
 | Q16 | Every key named in the Window menu, for a window floating, filled and fullscreen | The desktop has it |
 | Q17 | The launcher is opened and closed by the core and by the shell, twice each; the shell connects again | One state, the same for both; closed after connecting |
+| Q19 | An app says where a window's menus are, then that it has none | The shell hears both, for that window only |
 | Q18 | An app is asked for before Live can start any, before it is installed, then so that it starts, so that it fails, and as a command line | `NotHere`, `NotInstalled`, done, `NotStarted` with the reason, `NotInstalled`; the shell knows whether apps can be started |
 
 ## R. Local releases (D93)

@@ -130,6 +130,7 @@ impl ServerState {
         };
         // Our own wl_shm (see `shm`), version 1.
         dh.create_global::<ServerState, smithay::reexports::wayland_server::protocol::wl_shm::WlShm, ()>(1, ());
+        app_menu::offer(dh);
         state.set_output(options.output.0, options.output.1, options.scale);
         state
     }

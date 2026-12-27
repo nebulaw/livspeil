@@ -40,7 +40,9 @@ use std::rc::Rc;
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
-use livspeil_desk::{ClientId, Launch, Refused, Reply, Request, Size, SurfaceId, limits};
+use livspeil_desk::{
+    ClientId, Launch, MenuPlace, Refused, Reply, Request, Size, SurfaceId, limits,
+};
 use livspeil_floor::{
     common::configure_client_environment,
     open_files::{program_command, shell_command},
@@ -730,6 +732,7 @@ impl Nested {
             }
             FromFloor::Retitled { window, .. }
             | FromFloor::AppId { window, .. }
+            | FromFloor::Menu { window, .. }
             | FromFloor::Fullscreen { window, .. }
             | FromFloor::Attention(window) => {
                 if let Some(&client) = self.owners.get(&window) {
@@ -1176,6 +1179,16 @@ fn button_code(button: MouseButton) -> Option<u32> {
     })
 }
 
+/// The Floor's word on where menus are, in the desktop's.
+fn menu_place(place: livspeil_floor::server::MenuPlace) -> MenuPlace {
+    use livspeil_floor::server::MenuPlace as Told;
+    match place {
+        Told::Address { service, path } => MenuPlace::Address { service, path },
+        Told::Process(pid) => MenuPlace::Process(pid),
+        Told::X11 { window, process } => MenuPlace::X11 { window, process },
+    }
+}
+
 /// Cut `text` to the desktop's limit, at a character boundary.
 fn fit(mut text: String) -> String {
     if text.len() > limits::TEXT {
@@ -1266,6 +1279,7 @@ impl Client for Wayland {
                     Some(
                         FromFloor::Retitled { window, .. }
                         | FromFloor::AppId { window, .. }
+                        | FromFloor::Menu { window, .. }
                         | FromFloor::Attention(window)
                         | FromFloor::Fullscreen { window, .. }
                         | FromFloor::AskSize { window, .. }
@@ -1314,6 +1328,12 @@ impl Client for Wayland {
                     if let Some(&surface) = self.windows.get(&window) {
                         let app_id = fit(app_id);
                         self.send(out, Request::SetAppId { surface, app_id }, Sent::Other);
+                    }
+                }
+                FromFloor::Menu { window, menu } => {
+                    if let Some(&surface) = self.windows.get(&window) {
+                        let menu = menu.map(menu_place);
+                        self.send(out, Request::SetMenu { surface, menu }, Sent::Other);
                     }
                 }
                 FromFloor::Attention(window) => {

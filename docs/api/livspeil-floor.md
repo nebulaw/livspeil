@@ -711,6 +711,14 @@ impl TestClient {
     pub fn drop_role(&self);
 }
 impl TestClient {
+    /// Make a new object for the window's menus; false when the server does not offer to show them.
+    pub fn add_menu(&mut self, qh: &QueueHandle<Self>) -> bool;
+    /// Give the address by the object made `nth`.
+    pub fn set_menu(&self, nth: usize, service: &str, path: &str);
+    /// Take the object made `nth` back; those after it move up.
+    pub fn remove_menu(&mut self, nth: usize);
+}
+impl TestClient {
     /// A buffer of `width` by `height` with `stride` from a pool of `pool_size` bytes over `file`: the way to hand the server a bad buffer on purpose.
     pub fn raw_buffer(
         &self,
@@ -1332,6 +1340,27 @@ pub enum ContentKind {
     Game,
 }
 
+/// Where the menus of a window are to be looked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuPlace {
+    /// Where its app said (`org_kde_kwin_appmenu`), in the app's own words.
+    Address {
+        /// A name on the session bus (`:1.42`, `org.mozilla.firefox`).
+        service: String,
+        /// The path of an object there that speaks `com.canonical.dbusmenu`.
+        path: String,
+    },
+    /// Its app said nothing: with the menus this process has registered for the desktop, if it has.
+    Process(u32),
+    /// An X11 window: with the menus registered for its number.
+    X11 {
+        /// The number.
+        window: u32,
+        /// The process that may register them, if it is known.
+        process: Option<u32>,
+    },
+}
+
 /// What the memory apps make the Floor and Live hold is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AppMemory {
@@ -1396,6 +1425,13 @@ pub enum FromFloor {
         window: WindowId,
         /// What it shows.
         kind: ContentKind,
+    },
+    /// Where the menus of an open window are to be looked for: told as it opens, if anything is known, and when that changes.
+    Menu {
+        /// The window.
+        window: WindowId,
+        /// The place, or nowhere any more.
+        menu: Option<MenuPlace>,
     },
     /// A window's content: a complete surface-tree snapshot.
     Frame {

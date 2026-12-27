@@ -71,6 +71,6 @@ pub use rules::{
     ARRANGE_MENU_DELAY, Actions, Match, OpenPosition, Pattern, Placement, RULES_FILE, Rule, Rules,
     RulesError,
 };
-pub use surface::{Role, Surface, WindowState};
+pub use surface::{MenuPlace, Role, Surface, WindowState};
 pub use text::clean_text;
 pub use workspace::{Layout, Workspace, WorkspaceId};

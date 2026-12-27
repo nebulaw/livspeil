@@ -3,7 +3,7 @@
 
 //! The desktop as the shell knows it.
 
-use livspeil_desk::{Layout, Rect, SurfaceId, WorkspaceId};
+use livspeil_desk::{Layout, MenuPlace, Rect, SurfaceId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
 use crate::message::Change;
@@ -70,6 +70,8 @@ pub struct Window {
     pub place: WindowPlace,
     /// Its app asked for attention since it last had the focus.
     pub attention: bool,
+    /// Where its app's menus are to be looked for, if that is known.
+    pub menu: Option<MenuPlace>,
 }
 
 /// How a window is placed.

@@ -2350,6 +2350,7 @@ dependencies = [
  "tracing-subscriber",
  "wayland-client",
  "wayland-protocols-misc",
+ "wayland-protocols-plasma",
  "wgpu",
  "x11rb",
 ]
@@ -5157,6 +5158,7 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "wayland-scanner",
+ "wayland-server",
 ]
 
 [[package]]

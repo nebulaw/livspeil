@@ -239,6 +239,8 @@ pub struct Window {
     pub place: WindowPlace,
     /// Its app asked for attention since it last had the focus.
     pub attention: bool,
+    /// Where its app's menus are to be looked for, if that is known.
+    pub menu: Option<MenuPlace>,
 }
 
 /// How a window is placed.

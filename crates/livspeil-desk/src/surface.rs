@@ -3,6 +3,8 @@
 
 //! Surfaces: what the desktop shows for a client.
 
+use serde::{Deserialize, Serialize};
+
 use crate::geometry::Rect;
 use crate::id::{ClientId, SurfaceId};
 use crate::layer::LayerId;
@@ -44,6 +46,28 @@ pub enum WindowState {
     },
 }
 
+/// Where the menus of a window are to be looked for. The desktop keeps it with
+/// the window for who shows them, and never looks there itself.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum MenuPlace {
+    /// Where its app said.
+    Address {
+        /// A name on the session bus (`:1.42`, `org.mozilla.firefox`).
+        service: String,
+        /// The path of an object there (`/MenuBar/1`).
+        path: String,
+    },
+    /// With the menus this process has registered, if it has.
+    Process(u32),
+    /// With the menus registered for the X11 window of this number.
+    X11 {
+        /// The number.
+        window: u32,
+        /// The process that may register them, if it is known.
+        process: Option<u32>,
+    },
+}
+
 /// A surface on the desktop.
 #[derive(Clone, Debug)]
 pub struct Surface {
@@ -56,6 +80,7 @@ pub struct Surface {
     pub(crate) state: WindowState,
     pub(crate) title: String,
     pub(crate) app_id: String,
+    pub(crate) menu: Option<MenuPlace>,
     pub(crate) attention: bool,
     pub(crate) closing: bool,
     /// The rules that matched it when rules last ran on it.
@@ -140,6 +165,12 @@ impl Surface {
     #[must_use]
     pub fn app_id(&self) -> &str {
         &self.app_id
+    }
+
+    /// Where its menus are to be looked for, if its client knows.
+    #[must_use]
+    pub fn menu(&self) -> Option<&MenuPlace> {
+        self.menu.as_ref()
     }
 
     /// Where it floats: where it last floated, or where it would have

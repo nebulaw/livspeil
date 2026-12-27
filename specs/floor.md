@@ -280,6 +280,7 @@ zwp_linux_dmabuf_v1 gpu
 wp_linux_drm_syncobj_manager_v1 gpu
 wp_fifo_manager_v1 1
 wp_content_type_manager_v1 1
+org_kde_kwin_appmenu_manager 2
 xwayland_shell_v1 xwayland
 ```
 
@@ -306,6 +307,7 @@ draws, not seen here yet):
 | Drag and drop between apps | Smithay owns negotiation and transfer; Floor emits client drag icons through a detached, topmost pointer-transparent surface using pointer-plus-`wl_surface.offset` placement; N86–N88 cover drop, source destruction and pause teardown | Dropping files or text from one app on another still needs real toolkit and physical-seat acceptance | All |
 | Presentation timing (`wp_presentation`) | Not advertised in either mode; deterministic real Wayland socket acceptance behind `ServerOptions::presentation` covers valid timing/sequence/refresh with Vsync and ZeroCopy flags, exact-generation discard, future-generation plus duplicate/unknown ordering, and missing timing. Production session/nested advertisement remains disabled while physical output/driver and real-client/seat acceptance are open; `commit-timing-v1` remains out of scope | Clients use their own frame timing; session DRM vblank statistics remain available to Livspeil | Video players, games |
 | FIFO scheduling (`wp_fifo_v1`) | Served through the managed `wp_fifo_manager_v1`; barriers release after Floor/Live frame consumption, before physical presentation | Clients can order commits without assuming display timing; physical presentation feedback is still separate | Video players, games, GTK/Qt render loops |
+| Menus shown by the desktop (`org_kde_kwin_appmenu_manager`, KDE's) | Served: the Floor passes on where a window's menus are, or whose window it is, and never looks there ([desk, section 5b](desk.md#5b-the-menus-of-apps)). It changes nothing by itself: apps give their menus away only when the session bus has a desktop for them | GTK's own way (`gtk_shell1`) is not served: such an app shows its menus itself | Firefox, Qt; Electron without it |
 | Idle inhibit (`zwp_idle_inhibit_manager_v1`) | Not advertised | Nothing yet (Live never blanks the screen) | Video players |
 | Cursor shapes, apps' own cursors | Not shown (hub: not needed) | Apps cannot change the pointer's shape | All |
 | Multi-plane buffers, buffer transforms | Linear non-disjoint NV12 is sampled and converted in Live when advertised; tiled/disjoint/other multi-plane layouts and transforms are not served | Hardware video formats, camera buffers, rotated buffers and physical output acceptance remain open | Video players |

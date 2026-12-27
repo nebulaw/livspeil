@@ -67,6 +67,7 @@ use wayland_client::{
         wl_subsurface, wl_surface,
     },
 };
+mod app_menu;
 mod buffers;
 mod dispatch;
 mod heard;
@@ -300,6 +301,8 @@ pub struct TestClient {
     _fractional: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     /// The window's `wp_content_type_v1`, when the server offers it.
     content_type: Option<wp_content_type_v1::WpContentTypeV1>,
+    /// Where it says its menus are, when the server wants to know.
+    menus: Option<app_menu::Menus>,
     redraw: bool,
     /// A shadow margin drawn around the next popup, outside its window
     /// geometry, as GTK menus have.
@@ -464,6 +467,7 @@ impl TestClient {
             .bind::<wp_content_type_manager_v1::WpContentTypeManagerV1, _, _>(&qh, 1..=1, ())
             .ok()
             .map(|manager| manager.get_surface_content_type(window.wl_surface(), &qh, ()));
+        let menus = app_menu::Menus::bind(&globals, &qh);
         if let (Some(object), Some(kind)) = (&content_type, cfg.content) {
             object.set_content_type(kind);
         }
@@ -562,6 +566,7 @@ impl TestClient {
             submenus_configured: 0,
             submenus_done: 0,
             content_type,
+            menus,
             popup_geometry: None,
             keyboard_surface: None,
             keyboard_focus: false,

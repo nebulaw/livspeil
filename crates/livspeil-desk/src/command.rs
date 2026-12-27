@@ -9,6 +9,7 @@
 use crate::arrange::{Arrangement, Direction};
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, SurfaceId};
+use crate::surface::MenuPlace;
 use crate::workspace::Layout;
 
 /// A trusted origin of commands.
@@ -190,6 +191,14 @@ pub enum Request {
         surface: SurfaceId,
         /// The new id.
         app_id: String,
+    },
+    /// Say where the menus of one of its windows are to be looked for, or
+    /// that there are none.
+    SetMenu {
+        /// The window.
+        surface: SurfaceId,
+        /// The place.
+        menu: Option<MenuPlace>,
     },
     /// Ask for another size for one of its windows.
     AskSize {

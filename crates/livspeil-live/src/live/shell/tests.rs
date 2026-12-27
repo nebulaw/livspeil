@@ -1,7 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use livspeil_desk::{Arrangement, Direction, Launch, Layout, Point, Rect, Refused, Request, Size};
+use livspeil_desk::{
+    Arrangement, Direction, Launch, Layout, MenuPlace, Point, Rect, Refused, Request, Size,
+};
 use livspeil_shell_messages::{Heard, window_entries};
 use livspeil_ui_core::{Element, div};
 use livspeil_ui_theme::Theme;
@@ -401,5 +403,25 @@ fn the_shells_copy_is_the_desktop() {
                 windows.dedup();
             }
         }
+    }
+}
+
+/// Q19: the shell hears where a window's menus are, and that it has none any
+/// more.
+#[test]
+fn the_shell_hears_where_a_windows_menus_are() {
+    let (mut live, mut shell, windows) = fixture();
+    let owner = live.desktop.surface(windows[0]).unwrap().owner();
+    for menu in [Some(MenuPlace::Process(7)), None] {
+        let request = Request::SetMenu {
+            surface: windows[0],
+            menu: menu.clone(),
+        };
+        live.desktop.request(owner, request).unwrap();
+        live.pump();
+        assert!(shell.poll().changed);
+        let state = shell.state().unwrap();
+        assert_eq!(state.window(windows[0]).unwrap().menu, menu);
+        assert_eq!(state.window(windows[1]).unwrap().menu, None);
     }
 }
