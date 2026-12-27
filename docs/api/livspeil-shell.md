@@ -75,6 +75,10 @@ impl Shell {
     pub fn recents(self, app: &App) -> Vec<String>;
     /// Whether the launcher is shown.
     pub fn shows_launcher(self, app: &App) -> bool;
+    /// Show the menus of apps as `service` tells them.
+    pub fn set_app_menus(self, app: &mut App, service: AppMenus);
+    /// Hear what the service of app menus told, and show it.
+    pub fn hear_app_menus(self, app: &mut App);
     /// Read the time from `clock`.
     pub fn set_clock(self, app: &mut App, clock: Clock);
     /// The bar, for the top of the screen: [`HEIGHT`] high and as wide as what it is put in.

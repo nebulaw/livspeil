@@ -164,8 +164,13 @@ impl Client for Blank {
     }
 
     fn event(&mut self, event: ClientEvent, out: &mut Outbox) {
-        if let ClientEvent::CloseRequested(surface) = event {
-            out.send(Request::Destroy(surface));
+        match event {
+            ClientEvent::Opened(surface) => out.send(Request::SetMenu {
+                surface,
+                menu: Some(crate::sample_menus::place()),
+            }),
+            ClientEvent::CloseRequested(surface) => out.send(Request::Destroy(surface)),
+            _ => {}
         }
     }
 

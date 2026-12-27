@@ -47,6 +47,9 @@ use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_widgets::Env;
 
+#[path = "real_clients/app_menus.rs"]
+mod app_menus;
+
 const W: f32 = 1200.0;
 const H: f32 = 800.0;
 /// How long each app runs before it is stopped.

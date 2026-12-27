@@ -581,6 +581,7 @@ fn untracked_reads_and_watches() {
     impl Render for Reader {
         fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
             let value = cx.untracked(|app| *self.model.read(app));
+            cx.untracked_mut(|app| self.seen.set(*self.model.read(app)));
             if !self.watching {
                 self.watching = true;
                 let (model, seen) = (self.model, self.seen.clone());

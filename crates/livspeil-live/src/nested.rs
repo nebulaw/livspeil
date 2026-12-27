@@ -371,6 +371,8 @@ pub struct Nested {
     server: Server,
     rx: Receiver<FromFloor>,
     live: Model<Live>,
+    /// The shell, to hear of the menus of its apps.
+    shell: Option<livspeil_shell::Shell>,
     routes: HashMap<ClientKey, Route>,
     owners: HashMap<WindowId, ClientKey>,
     /// Windows shown as desk overlays, not as windows (popups, X11 override-redirect
@@ -426,6 +428,7 @@ pub fn serve(
         .ok_or("the Wayland server has no socket")?
         .to_owned();
     println!("WAYLAND_DISPLAY={socket}");
+    nested.shell = Some(mounted.shell);
     let children = nested.children.clone();
     nested.start_when_ready(spawn.to_vec(), children.clone());
     let gate = LaunchGate::new(socket, children);
@@ -482,6 +485,7 @@ impl Nested {
             server,
             rx,
             live,
+            shell: None,
             routes: HashMap::new(),
             owners: HashMap::new(),
             overlays: HashMap::new(),
@@ -595,6 +599,9 @@ impl Nested {
                     break;
                 }
             }
+        }
+        if let Some(shell) = self.shell {
+            shell.hear_app_menus(app);
         }
         self.store.borrow().release_overdue_launches(Instant::now());
         let live = self.live.read(app);

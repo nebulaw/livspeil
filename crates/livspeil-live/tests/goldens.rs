@@ -299,6 +299,32 @@ fn j91_menubar() {
     f.golden("menubar");
 }
 
+/// The desktop with a window that has menus (the sample's), one of them open.
+fn with_menus(width: f32, menu: &str) -> Fx {
+    let mut f = fx(width, 420.0, 0.0, |live| {
+        live.launch(Launch::User, Box::new(Blank::new("Notes")))
+            .unwrap();
+    });
+    let (menus, server) = livspeil_app_menus::pair(|| {});
+    f.m.shell.set_app_menus(&mut f.h.app, menus);
+    livspeil_live::sample_menus::Sample::default().answer_all(&server);
+    f.m.shell.hear_app_menus(&mut f.h.app);
+    f.h.run_until_idle(100);
+    let title = f.h.app.find(&format!("menubar:{menu}")).expect("a menu");
+    let at = f.h.app.visual_bounds(title).expect("on the bar").center();
+    f.h.click(at.x, at.y);
+    f.h.run_until_idle(2000);
+    f
+}
+
+/// The menus of the app with the keyboard in the menubar, and those that do
+/// not fit in one.
+#[test]
+fn j97_app_menus() {
+    with_menus(900.0, "Edit").golden("app-menus");
+    with_menus(560.0, "…").golden("app-menus-folded");
+}
+
 #[test]
 fn j50_notice() {
     let mut f = fx(640.0, 420.0, 0.0, |live| {

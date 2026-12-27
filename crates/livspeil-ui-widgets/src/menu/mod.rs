@@ -235,6 +235,11 @@ impl Menu {
         self
     }
 
+    /// Which menu it says it is.
+    fn id(&self) -> Option<u64> {
+        self.on_show.as_ref().map(|s| s.id)
+    }
+
     /// Where `row`, which was at `at`, is in this menu now.
     fn find(&self, row: &MenuEntry, at: usize) -> Option<usize> {
         let same = |e: &MenuEntry| e.is_same_row(row);

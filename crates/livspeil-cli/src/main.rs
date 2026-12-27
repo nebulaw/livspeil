@@ -52,11 +52,15 @@ const TRY_HELP: &str = "livspeil try: run Livspeil inside the current desktop
 USAGE:
     livspeil try [APP]...
     livspeil try --spawn COMMAND [--spawn COMMAND]...
+    livspeil try --app-menus APP...
     livspeil try -- COMMAND [ARG...]
     livspeil try --demo
 
 APP arguments are commands started as nested Wayland clients on Linux.
 `--demo` opens the sample-client window and works on macOS.
+`--app-menus` shows the menus of the APPs in the menubar. They then give them
+to Livspeil and not to the desktop around it, so use a bus of its own:
+`dbus-run-session livspeil try --app-menus code`.
 ";
 
 const HELP: &str = "\
@@ -306,6 +310,13 @@ mod launch_tests {
         );
         assert_eq!(try_args(vec!["--demo".into()]).unwrap(), (true, Vec::new()));
         assert!(try_args(vec!["--demo".into(), "foot".into()]).is_err());
+        assert!(try_args(vec!["--demo".into(), "--app-menus".into()]).is_err());
+        assert_eq!(
+            try_args(vec!["--app-menus".into(), "code".into()])
+                .unwrap()
+                .1,
+            ["--nested", "--app-menus", "--spawn", "code"]
+        );
         assert_eq!(
             try_args(vec!["--spawn".into(), "vkcube --wsi wayland".into()])
                 .unwrap()
@@ -509,11 +520,13 @@ fn try_live(args: Vec<String>) -> ExitCode {
 
 fn try_args(args: Vec<String>) -> Result<(bool, Vec<String>), String> {
     let mut demo = false;
+    let mut app_menus = false;
     let mut apps = Vec::new();
     let mut args = args.into_iter();
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--demo" => demo = true,
+            "--app-menus" => app_menus = true,
             "--spawn" => {
                 let command = args.next().ok_or("--spawn needs a command")?;
                 if command.trim().is_empty() {
@@ -539,9 +552,15 @@ fn try_args(args: Vec<String>) -> Result<(bool, Vec<String>), String> {
     if demo && !apps.is_empty() {
         return Err("--demo cannot be combined with app commands".to_owned());
     }
+    if demo && app_menus {
+        return Err("--app-menus is for app commands (the sample has its own)".to_owned());
+    }
     let mut live_args = Vec::new();
     if !demo {
         live_args.push("--nested".to_owned());
+        if app_menus {
+            live_args.push("--app-menus".to_owned());
+        }
         for app in apps {
             live_args.extend(["--spawn".to_owned(), app]);
         }

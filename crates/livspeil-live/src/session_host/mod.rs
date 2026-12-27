@@ -193,6 +193,14 @@ pub fn run<R: SceneRenderer>(
     };
     let app_wake = wake_tx.clone();
     let modes = mounted.modes.clone();
+    // Before the first app: they look for it as they start. Only on the seat,
+    // where the session bus is this desktop's.
+    if publish_environment {
+        let menus_wake = wake_tx.clone();
+        mounted.show_app_menus(&mut app, move || {
+            let _ = menus_wake.send(());
+        });
+    }
     let nested = serve(&mut app, mounted, server, spawn, move || {
         let _ = app_wake.send(());
     })

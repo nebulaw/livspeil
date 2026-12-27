@@ -13,6 +13,7 @@
 
 #![forbid(unsafe_code)]
 
+mod app_menus;
 mod apps;
 mod clock;
 mod icons;
@@ -26,6 +27,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::time::Instant;
 
+use livspeil_app_menus::AppMenus;
 use livspeil_apps::Catalog;
 use livspeil_shell_messages::{Ask, AskId, Refusal, ShellEnd};
 use livspeil_ui_core::{App, Element, EntityId, ImageData, Model, View};
@@ -54,6 +56,7 @@ pub struct Shell {
 struct Core {
     end: ShellEnd,
     apps: SharedApps,
+    app_menus: app_menus::Known,
 }
 
 /// Ask the core for something. It is heard before the next picture.
@@ -85,6 +88,7 @@ impl Shell {
         let core = app.new_model(Core {
             end,
             apps: Rc::clone(&apps),
+            app_menus: app_menus::Known::default(),
         });
         let bar = Menubar::mount(app, env, core, clock, start);
         let launcher = Launcher::mount(app, env, core, apps, toasts);
@@ -137,6 +141,21 @@ impl Shell {
         self.launcher.is_open(app)
     }
 
+    /// Show the menus of apps as `service` tells them. Its host calls
+    /// [`Shell::hear_app_menus`] when the service wakes it.
+    pub fn set_app_menus(self, app: &mut App, service: AppMenus) {
+        self.core
+            .update(app, |core, _| core.app_menus.set_service(service));
+        self.show(app);
+    }
+
+    /// Hear what the service of app menus told, and show it.
+    pub fn hear_app_menus(self, app: &mut App) {
+        if self.core.update(app, |core, _| core.app_menus.hear()) {
+            self.show(app);
+        }
+    }
+
     /// Read the time from `clock`.
     pub fn set_clock(self, app: &mut App, clock: Clock) {
         menubar::set_clock(self.bar, app, clock);
@@ -149,8 +168,13 @@ impl Shell {
         Element::view(&self.bar)
     }
 
-    /// Hear what the core told, and show it.
+    /// Hear what the core told, and show it. A host may do so while it draws:
+    /// it is not drawn again for what the shell looks up here.
     pub fn hear(self, app: &mut App) {
+        app.untracked_mut(|app| self.hear_core(app));
+    }
+
+    fn hear_core(self, app: &mut App) {
         let heard = self.core.update(app, |core, _| core.end.poll());
         let answered = !heard.answers.is_empty();
         for (id, result) in heard.answers {
@@ -173,10 +197,11 @@ impl Shell {
 
     fn show(self, app: &mut App) {
         let apps = self.apps(app);
-        let facts = {
-            let state = self.core.read(app).end.state();
-            state.map(|state| Facts::of(state, &mut apps.borrow_mut()))
-        };
+        let facts = self.core.update(app, |core, _| {
+            let state = core.end.state()?;
+            core.app_menus.follow(state);
+            Some(Facts::of(state, &mut apps.borrow_mut(), &core.app_menus))
+        });
         if let Some(facts) = facts {
             menubar::show(self.bar, app, facts);
         }

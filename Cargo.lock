@@ -2400,6 +2400,7 @@ version = "0.1.16"
 dependencies = [
  "ctrlc",
  "gbm",
+ "livspeil-app-menus",
  "livspeil-apps",
  "livspeil-desk",
  "livspeil-floor",
@@ -2516,6 +2517,7 @@ name = "livspeil-shell"
 version = "0.1.16"
 dependencies = [
  "jiff",
+ "livspeil-app-menus",
  "livspeil-apps",
  "livspeil-desk",
  "livspeil-shell-messages",

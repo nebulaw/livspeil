@@ -35,6 +35,9 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-apps`, `crates/livspeil-shell/src/launcher`, `crates/livspeil-state-file` (unit tests) | K20 to K26 (desktop entries, matching, recents), K34 to K38 |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/app_menu.rs`  | N256, N257 (where a window's menus are) |
+| `crates/livspeil-live/tests/app_menus.rs`  | J97 to J100 (the menus of apps in the menubar) |
+| `crates/livspeil-app-menus`                | V (the service of the menus of apps, on a bus of its own) |
+| `crates/livspeil-ui-widgets/tests/menu_changes.rs` | V20 to V24, V29 to V32 (menus that change while they are open) |
 | `crates/livspeil-floor/tests/pictures.rs`  | N140 to N149, N151, N153 to N155 (what clients are charged for shared-memory pictures) |
 | `crates/livspeil-live/tests/nested.rs`     | N20 to N39, N74 to N77, N232, N252 to N255 (nested Live; N36, N37 and N39 on this machine's GPU) |
 | `crates/livspeil-live/tests/nested.rs` (`x01_`) | X01 (XWayland; skipped without the Xwayland binary) |
@@ -307,6 +310,10 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J94 | Pass over a title; press the corner of the screen; press a title at the top edge, drag to Fill, let go | Nothing lights up; the app's menu opens; the window fills when the button is let go, not before |
 | J95 | With a menu of the menubar open (once pressed and dragged to an item): the keys to fill, open a window, show a workspace, open the launcher, open the Debug mode; mod+0 in the launcher (A116) | Each acts; the menu is gone and chooses nothing; the desktop has the keyboard, and has it again after the launcher; mod+0 is no key of the desktop's outside the Debug mode |
 | J96 | In the Debug mode, a control's list open: the key to show a workspace; then with Lock input on | The workspace is shown and the desktop has the keyboard; locked, nothing happens |
+| J97 | An app with six menus: open one with a submenu that it fills as it is opened; choose a switch, and open its menu again; golden, also where they do not fit | Its titles are between the app's name and Window; the submenu is seen once there is something in it; the switch is ticked |
+| J98 | Another app gets the keyboard, and the first one again, before anything is told; with a menu open, a third; something is told late of the second | Each has its own menus, the first at once; the open menu closes; what came late is not shown |
+| J99 | Open a menu, choose an item; then an app that does not answer | The app hears opened, closed and chosen, in this order; the menu says that the app is not answering |
+| J100 | The same menus on screens of 1280 to 420 px, with four workspaces | No title reaches the dots; what does not fit is under "…", with its submenus |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -590,7 +597,7 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N252 | A key held in an app while a menu of Live's opens, let go there or after it, another pressed there; the same with the launcher, and the modifier of its key, let go in it (A116, D122) | The app keeps the keyboard while the menu is open and hears only what was pressed in it to begin with; the launcher takes it and gives it back; a key let go meanwhile is not down then, one still held is; its window stays the one in use and is configured no more |
 | N253 | The launcher over an app that has locked the pointer, the mouse moving on before the launcher is drawn and while it is open, also with a button held; Escape | The pointer is free and the app is told, for as long as the launcher is open; the app has it locked again at once |
 | N254 | An app's menu open: a key of the app's, then the launcher's | The menu stays; it closes |
-| N256 | An app says where its window's menus are before the window opens, then says the same, another place, and takes it back (`crates/livspeil-floor/tests/app_menu.rs`) | Live hears it once the window is open, and each change once |
+| N256 | An app says where its window's menus are before the window opens, then says the same, another place, hides the window and shows it again, and takes it back (`crates/livspeil-floor/tests/app_menu.rs`) | Live hears it once the window is open, each change once, and again for the window shown again |
 | N257 | A second object for the same window, the first one speaking again and going; an empty or over-long address | The last one made speaks for the window; the menus are nowhere |
 | N255 | The last app leaves with Alt and D held, which are let go before the next app opens (A116) | No key is down for the next app |
 
@@ -651,6 +658,48 @@ without the Xwayland binary.
 | Q17 | The launcher is opened and closed by the core and by the shell, twice each; the shell connects again | One state, the same for both; closed after connecting |
 | Q19 | An app says where a window's menus are, then that it has none | The shell hears both, for that window only |
 | Q18 | An app is asked for before Live can start any, before it is installed, then so that it starts, so that it fails, and as a command line | `NotHere`, `NotInstalled`, done, `NotStarted` with the reason, `NotInstalled`; the shell knows whether apps can be started |
+
+## V. The menus of apps (D122)
+
+`crates/livspeil-app-menus`: `src/service/tests.rs` and `src/layout/tests.rs`
+(V1 to V14, V25 to V28), `tests/bus.rs` on a `dbus-daemon` of its own (V15 to V19, skipped
+without one); `crates/livspeil-ui-widgets/tests/menu_changes.rs` (V20 to V24, V29 to
+V32).
+
+| # | Do | Expect |
+| - | -- | ------ |
+| V1 | A window with menus is shown | They are heard of first and then read; nothing is told before they are known |
+| V2 | Open a menu that is empty until then, choose, close | The app is told, the menus are read again, and it hears each |
+| V3 | A menu is empty, by a read from before and from after it was opened | Only the second says that there is nothing in it |
+| V4 | The app does not answer when a menu is opened, ten times, then does | The menu says so, its menus stay, it is asked less often, and hears what it missed |
+| V5 | An app says that it changed each time it is read, 1000 times | It is read together and less and less often; opening a menu does not wait |
+| V6 | An app that registers its menus by its process: a second window, that one closed, another program's | The newest of its own; nobody else can take them back; none when it leaves |
+| V7 | Two programs register menus for one X11 window | Its own process's, and none before that is known |
+| V8 | 100 programs register 100 windows each, and a path that is none; a window registered again at the same place and at another | 64 of each and 1024 in all; there at once, since its process is known |
+| V9 | Two windows with the same menus, another, and the first again | Told without reading, and as they were; the same items; an item of the first can still be chosen |
+| V10 | The object is gone, another takes its place, an address that is none | No menus, asked again later; the new ones; none |
+| V11 | Menus as VS Code and Qt send them | Their rows, with shortcuts, ticks and what is off |
+| V12 | Words with marks, control characters, characters that turn text round, too many letters | Clean and cut |
+| V13 | Lines at the ends, beside each other, beside rows that are hidden | One between two rows |
+| V14 | 5000 titles, 5000 items, 20 levels, values of the wrong kind | Cut at 32, 2000 and 8; the nonsense is left out |
+| V15 | An app on the bus registers, is opened, an item is chosen, it quits | As V2, through the bus; none when it is gone |
+| V16 | The app signals a change | It is read again |
+| V17 | An app that hangs has the keyboard, then another | The other's menus come at once |
+| V18 | Another program is the registrar already | It keeps the name; apps with an address have their menus |
+| V19 | The shell ends | The service's thread ends |
+| V20 | A menu is open with nothing in it, and is filled; opened by the pointer and by a key | Not seen until then; with the key, its first item is highlighted |
+| V21 | Items come and go above the highlight and in an open submenu; its item goes | The highlight and the submenu stay with their rows; the submenu closes |
+| V22 | Another menu takes the place of the open one | The one is closed and the other opened |
+| V23 | The titles change places, then the open one goes | The menu follows its title, and closes |
+| V24 | Leave menus by resting on another item, Escape, Left, another title, a press outside | Each closed menu says so once |
+| V25 | Back to an app that hangs by now, one of its menus is opened; an app that hangs before it was ever read | The menu says that it does not answer; there are none |
+| V26 | Menus opened and closed ten times, then the app changes | The change is read as soon as ever |
+| V27 | An app refuses ten times, then says that it changed, or registers again; one that says so and refuses for ever | It is read at once; less and less often |
+| V28 | An app calls its items something else each time it is read, with one open | It is read with a pause that grows |
+| V29 | An item with a submenu waits for the pointer to rest, Escape, the menu changes | Nothing opens, nothing breaks |
+| V30 | A row comes in above the pointer between press and release: a click, and a press on the title let go on an item | Neither what was pressed nor what is there now is chosen; the menu stays |
+| V31 | Another menu opens over the bar's, then the bar's menus change | It is left alone |
+| V32 | A menu opened by a press and one that opened under a resting pointer, pressed (`Env::keys_return_to`) | Who watches the focus is never told that the keyboard is gone |
 
 ## R. Local releases (D93)
 

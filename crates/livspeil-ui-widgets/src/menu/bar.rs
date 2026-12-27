@@ -11,6 +11,7 @@ use livspeil_ui_core::{
     ViewContext, actions as core, div, text,
 };
 use livspeil_ui_layout::{Point, Rect};
+use livspeil_ui_text::{LayoutOptions, TextLayout};
 use livspeil_ui_theme::Material;
 
 use super::place::Place;
@@ -23,6 +24,15 @@ use crate::style::{self, metrics};
 
 /// The space between two titles of a bar, which is the first one's.
 const GAP: f32 = 2.0;
+
+/// The first title is the app's name.
+fn title_weight(i: usize) -> f32 {
+    if i == 0 { 600.0 } else { 400.0 }
+}
+
+fn title_padding(m: &style::Metrics) -> f32 {
+    m.pad_x - 2.0
+}
 
 /// A horizontal menu bar (Frost) with one title per menu.
 ///
@@ -110,9 +120,12 @@ impl MenuBar {
         let popup = MenuBar::popup(view, app);
         let moved = view.update(app, |b, cx| {
             let was = std::mem::replace(&mut b.menus, menus.collect());
+            // Two may have the same title: the same menu before another.
             let now = |i: Option<usize>| {
-                let (title, _) = was.get(i?)?;
-                b.menus.iter().position(|(t, _)| t == title)
+                let (title, menu) = was.get(i?)?;
+                let mut all = b.menus.iter();
+                let same = all.position(|(t, m)| t == title && m.id() == menu.id());
+                same.or_else(|| b.menus.iter().position(|(t, _)| t == title))
             };
             let (open, highlighted) = (now(b.open), now(b.highlighted));
             (b.open, b.highlighted) = (open, highlighted);
@@ -195,6 +208,26 @@ impl MenuBar {
     fn popup(view: View<MenuBar>, app: &App) -> Option<View<MenuPopup>> {
         let popup = view.read(app).env.menu_popup()?;
         popup.read(app).is_of(view).then_some(popup)
+    }
+
+    /// How wide each of `titles` would be, the first of them at the start of
+    /// the bar: to know how many fit.
+    #[must_use]
+    pub fn title_widths<'a>(
+        &self,
+        app: &App,
+        titles: impl IntoIterator<Item = &'a SharedString>,
+    ) -> Vec<f32> {
+        let m = metrics(app.theme());
+        let mut fonts = self.env.fonts();
+        let mut width = |(i, title): (usize, &SharedString)| {
+            let style = style::ui_text_style(m.font, title_weight(i));
+            let text = TextLayout::new(&mut fonts, title, &style, LayoutOptions::default());
+            let space = self.plain.map_or(0.0, |(_, space)| space);
+            let before = if i == 0 { space } else { 0.0 };
+            before + text.width().ceil() + 2.0 * title_padding(&m) + GAP
+        };
+        titles.into_iter().enumerate().map(&mut width).collect()
     }
 
     fn element_name(&self) -> &str {
@@ -331,7 +364,7 @@ impl Render for MenuBar {
             let lit = div()
                 .key("lit")
                 .h(height - 6.0)
-                .px(m.pad_x - 2.0)
+                .px(title_padding(&m))
                 .items_center()
                 .rounded(theme.tokens.radii.xs)
                 .bg(if on {
@@ -343,7 +376,7 @@ impl Render for MenuBar {
                 .child(
                     text(title.clone())
                         .font_size(m.font)
-                        .font_weight(if i == 0 { 600.0 } else { 400.0 })
+                        .font_weight(title_weight(i))
                         .text_color(c.text_primary),
                 );
             // All of the bar's height is the title's, up to the next one.

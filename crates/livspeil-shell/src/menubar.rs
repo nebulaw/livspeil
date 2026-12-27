@@ -8,7 +8,7 @@
 
 use std::time::Instant;
 
-use livspeil_desk::{Layout, WorkspaceId};
+use livspeil_desk::{Layout, SurfaceId, WorkspaceId};
 use livspeil_shell_messages::{
     Action, Ask, Entry, State, Window, WindowAsk, Workspace, window_entries,
 };
@@ -19,8 +19,9 @@ use livspeil_ui_core::{
 use livspeil_ui_layout::Rect;
 use livspeil_ui_layout::style::{Dimension, JustifyContent};
 use livspeil_ui_theme::Theme;
-use livspeil_ui_widgets::{Env, Menu, MenuBar};
+use livspeil_ui_widgets::{Env, Menu, MenuBar, close_menu};
 
+use crate::app_menus::{Known, Titled};
 use crate::apps::Apps;
 use crate::clock::Clock;
 use crate::slide::Slide;
@@ -54,16 +55,20 @@ const SMALL: f32 = 11.0;
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Facts {
     look: Look,
-    /// What is in the menu under each title.
-    menus: Vec<Vec<Entry>>,
+    /// The window whose menus these are.
+    window: Option<SurfaceId>,
+    /// The title and the menu at the start: the app with the keyboard.
+    app: (String, Vec<Entry>),
+    /// The app's own menus.
+    its: Vec<Titled>,
+    /// The menu of the window.
+    of_window: Option<Vec<Entry>>,
 }
 
 /// What is seen of it. The bar is drawn again when this is different, not for
 /// each thing that is told (an app that keeps changing its title).
 #[derive(Clone, Debug, PartialEq)]
 struct Look {
-    /// The app with the keyboard, and its menus.
-    titles: Vec<String>,
     workspaces: Vec<Workspace>,
     shown: WorkspaceId,
     /// Workspaces with a window that asks for attention, but for the one
@@ -76,20 +81,30 @@ struct Look {
     width: f32,
 }
 
+impl Look {
+    /// How much of the middle the workspaces take, and whether as dots.
+    fn middle(&self) -> (f32, bool) {
+        let dots = self.workspaces.len() as f32 * DOT_CELL;
+        if dots <= self.width * DOTS_MOST {
+            (dots, true)
+        } else {
+            (COUNT, false)
+        }
+    }
+}
+
 impl Facts {
-    pub(crate) fn of(state: &State, apps: &mut Apps) -> Facts {
+    pub(crate) fn of(state: &State, apps: &mut Apps, known: &Known) -> Facts {
         let window = state.focused();
-        let (titles, menus) = match window {
+        let app = match window {
             Some(window) => {
-                let app = apps.name_of(&window.app);
-                let entries = app_entries(state, window, &app);
-                let menus = vec![entries, window_entries(state, window)];
-                (vec![app, "Window".to_owned()], menus)
+                let name = apps.name_of(&window.app);
+                let entries = app_entries(state, window, &name);
+                (name, entries)
             }
-            None => (vec!["Livspeil".to_owned()], vec![session_entries()]),
+            None => ("Livspeil".to_owned(), session_entries()),
         };
         let look = Look {
-            titles,
             workspaces: state.workspaces.clone(),
             shown: state.shown,
             attention: (state.windows.iter())
@@ -99,7 +114,13 @@ impl Facts {
             covered: state.screen.fullscreen.is_some() && !state.screen.revealed,
             width: state.screen.output.width,
         };
-        Facts { look, menus }
+        Facts {
+            look,
+            window: window.map(|w| w.id),
+            app,
+            its: window.map_or(Vec::new(), |w| Titled::all(known.of(w.id))),
+            of_window: window.map(|w| window_entries(state, w)),
+        }
     }
 }
 
@@ -152,6 +173,7 @@ fn session_entries() -> Vec<Entry> {
 
 /// The bar.
 pub(crate) struct Menubar {
+    env: Env,
     core: Model<Core>,
     menus: View<MenuBar>,
     facts: Option<Facts>,
@@ -181,6 +203,7 @@ impl Menubar {
             .plain(f32::from(HEIGHT), END);
         let menus = app.new_view(menus);
         let bar = app.new_view(Menubar {
+            env: env.clone(),
             core,
             menus,
             facts: None,
@@ -233,32 +256,81 @@ fn tell_time(bar: View<Menubar>, app: &mut App) {
 /// another then is drawn again with it. So here and in what it calls the bar
 /// is asked with `update`, which leaves no such tie.
 pub(crate) fn show(bar: View<Menubar>, app: &mut App, facts: Facts) {
-    let (core, menus, same, same_look) = bar.update(app, |b, _| {
+    let (menus, same, same_look, same_window) = bar.update(app, |b, _| {
         let was = b.facts.as_ref();
         let same = was == Some(&facts);
         let same_look = was.is_some_and(|f| f.look == facts.look);
-        (b.core, b.menus, same, same_look)
+        let same_window = was.is_none_or(|f| f.window == facts.window);
+        (b.menus, same, same_look, same_window)
     });
     if same {
         return;
     }
-    let titled: Vec<(SharedString, Menu)> = (facts.look.titles.iter().zip(&facts.menus))
-        .map(|(title, entries)| {
-            let menu = menu(app, entries.clone(), move |app, wanted| {
-                let _ = ask(app, core, wanted);
-            });
-            (title.clone().into(), menu)
-        })
-        .collect();
+    let titled = bar_menus(bar, app, &facts);
     // First what is so now: who watches the menus looks at it.
-    bar.update(app, |b, cx| {
+    let env = bar.update(app, |b, cx| {
         b.facts = Some(facts);
         if !same_look {
             cx.notify();
         }
+        b.env.clone()
     });
+    // An open menu was opened for the window that had the keyboard.
+    if !same_window && menus.read(app).open_menu().is_some() {
+        close_menu(&env, app);
+    }
     MenuBar::set_menus(menus, app, titled);
     go_out_or_in(bar, app);
+}
+
+/// The menus with their titles: the app's name, its own menus and the
+/// window's. Those of its own that would reach the workspaces are in one menu
+/// under a "…".
+fn bar_menus(bar: View<Menubar>, app: &App, facts: &Facts) -> Vec<(SharedString, Menu)> {
+    let (core, menus, start) = {
+        let b = bar.read(app);
+        (b.core, b.menus, b.start)
+    };
+    let own = |entries: &Vec<Entry>| {
+        menu(app, entries.clone(), move |app, wanted| {
+            let _ = ask(app, core, wanted);
+        })
+    };
+    let mut titled: Vec<(SharedString, Menu)> =
+        vec![(facts.app.0.clone().into(), own(&facts.app.1))];
+    let its = facts.its.iter();
+    titled.extend(its.map(|m| (m.title.clone().into(), m.menu(app, core))));
+    if let Some(entries) = &facts.of_window {
+        titled.push(("Window".into(), own(entries)));
+    }
+
+    let more: SharedString = "…".into();
+    let room = (facts.look.width - facts.look.middle().0) / 2.0 - start - END;
+    let titles = titled.iter().map(|(title, _)| title).chain([&more]);
+    let mut widths = menus.read(app).title_widths(app, titles);
+    let dots = widths.pop().unwrap_or(0.0);
+    let fit = fitting(&widths, facts.its.len(), dots, room);
+    if fit < facts.its.len() {
+        let folded = Titled::folded(app, core, &facts.its[fit..]);
+        titled.splice(1 + fit..=facts.its.len(), [(more, folded)]);
+    }
+    titled
+}
+
+/// How many of the `count` titles after the first one there is `room` for,
+/// beside a title that is `more` wide unless it is all of them.
+fn fitting(widths: &[f32], count: usize, more: f32, room: f32) -> usize {
+    let its = &widths[1..=count];
+    let others = widths.iter().sum::<f32>() - its.iter().sum::<f32>();
+    if widths.iter().sum::<f32>() <= room {
+        return count;
+    }
+    let mut left = room - others - more;
+    let fits = |width: &&f32| {
+        left -= **width;
+        left >= 0.0
+    };
+    its.iter().take_while(fits).count()
 }
 
 /// Send the bar where it belongs now.
@@ -344,8 +416,7 @@ impl Menubar {
         let colors = theme.colors();
         let height = f32::from(HEIGHT);
         let count = look.workspaces.len();
-        let all = count as f32 * DOT_CELL;
-        let fits = all <= look.width * DOTS_MOST;
+        let (width, fits) = look.middle();
         let position = look.workspaces.iter().position(|w| w.id == look.shown);
         let layout = position.and_then(|at| look.workspaces.get(at));
         let layout = match layout.map(|w| w.layout) {
@@ -355,7 +426,7 @@ impl Menubar {
         let middle = div()
             .key("middle")
             .h_full()
-            .w(if fits { all } else { COUNT })
+            .w(width)
             .flex_row()
             .items_center()
             .justify_center()
@@ -374,7 +445,7 @@ impl Menubar {
                     .text_color(colors.text_secondary),
             )
         };
-        let after = if fits { all } else { COUNT } + LABEL_GAP;
+        let after = width + LABEL_GAP;
         middle.child(
             div()
                 .key("layout-slot")

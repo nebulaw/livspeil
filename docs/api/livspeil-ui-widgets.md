@@ -320,6 +320,8 @@ impl Env {
     pub fn focus_root(&self, app: &mut App);
     /// Focus `id` and let focus-aware widgets know.
     pub fn focus(&self, app: &mut App, id: ElementId);
+    /// Whether `element` hears the keys pressed now ([`App::keys_reach`]), or again once the open menu closes: a menu has the keyboard for a moment, and gives it back.
+    pub fn keys_return_to(&self, app: &App, element: ElementId) -> bool;
     /// Tell focus-aware widgets (text fields show a caret, number fields commit on blur) that focus may have changed.
     pub fn sync_focus(&self, app: &mut App);
     /// Register the menu bar that F10 focuses and Alt+letter opens.

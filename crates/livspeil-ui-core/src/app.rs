@@ -412,6 +412,15 @@ impl App {
         out
     }
 
+    /// [`App::untracked`] for work that also changes things: a view that lets
+    /// others do something while it renders does not depend on what they read.
+    pub fn untracked_mut<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R {
+        let reads = self.tracking.replace(None);
+        let out = f(self);
+        self.tracking.replace(reads);
+        out
+    }
+
     /// [`App::observe`] on behalf of `owner`: cancelled when it is released.
     pub(crate) fn observe_for(
         &mut self,

@@ -45,6 +45,9 @@ OPTIONS:
                     over scale in ~/.config/livspeil/desk/seat.toml
     --spawn CMD     With --nested or --session: start CMD (through sh
                     -c) as a client; may be given more than once
+    --app-menus     With --nested: show the menus of apps in the menubar.
+                    Apps then give them to this desktop and not to the one
+                    around it, so use a bus of its own (dbus-run-session)
     -h, --help      Print this and exit
 
 EXAMPLES:
@@ -61,6 +64,8 @@ ENVIRONMENT:
 struct Args {
     nested: bool,
     session: bool,
+    /// Whether a nested desktop shows the menus of its apps.
+    app_menus: bool,
     /// `--scale`: set (`Some(Some(s))`), automatic (`Some(None)`), or
     /// not given.
     scale: Option<Option<f32>>,
@@ -76,6 +81,7 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
             "-h" | "--help" => return Ok(None),
             "--nested" => out.nested = true,
             "--session" => out.session = true,
+            "--app-menus" => out.app_menus = true,
             "--scale" => match args.next() {
                 Some(value) => out.scale = Some(livspeil_live::seat::parse_scale(&value)?),
                 None => return Err("--scale needs a value".to_owned()),
@@ -92,6 +98,9 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Option<Args>, String>
     }
     if out.scale.is_some() && !out.session {
         return Err("--scale needs --session (a window follows its desktop's scale)".to_owned());
+    }
+    if out.app_menus && !out.nested {
+        return Err("--app-menus needs --nested (a session always shows them)".to_owned());
     }
     if out.nested && out.session {
         return Err("--nested and --session are mutually exclusive".to_owned());
@@ -282,7 +291,7 @@ fn main() -> ExitCode {
     });
     #[cfg(target_os = "linux")]
     if args.nested {
-        return match nested(&mut app, mounted, &args.spawn, options, &programs) {
+        return match nested(&mut app, mounted, &args, options, &programs) {
             Ok(options) => finish(run(app, renderer, options)),
             Err(e) => {
                 tracing::error!(error = %e, "nested mode ended with an error");
@@ -290,7 +299,28 @@ fn main() -> ExitCode {
             }
         };
     }
+    let options = with_sample_menus(&mut app, &mounted, options);
     finish(run(app, renderer, options))
+}
+
+/// Give the sample windows menus, from a thread as a service would.
+fn with_sample_menus(
+    app: &mut App,
+    mounted: &livspeil_live::Mounted,
+    options: HostOptions,
+) -> HostOptions {
+    let waker = livspeil_ui_host_winit::Waker::new();
+    let wake = waker.clone();
+    let (menus, server) = livspeil_app_menus::pair(move || wake.wake());
+    let serve = move || livspeil_live::sample_menus::Sample::default().serve(&server);
+    let thread = std::thread::Builder::new().name("sample-menus".to_owned());
+    if let Err(error) = thread.spawn(serve) {
+        tracing::warn!(%error, "the sample windows have no menus");
+        return options;
+    }
+    let shell = mounted.shell;
+    shell.set_app_menus(app, menus);
+    options.on_wake(&waker, move |app| shell.hear_app_menus(app))
 }
 
 /// How the programs of a nested desktop are ended, once it has any.
@@ -413,7 +443,7 @@ fn capture_session_log() -> Result<(std::path::PathBuf, u64), String> {
 fn nested(
     app: &mut App,
     mounted: livspeil_live::Mounted,
-    spawn: &[String],
+    args: &Args,
     options: HostOptions,
     programs: &EndPrograms,
 ) -> Result<HostOptions, String> {
@@ -433,8 +463,12 @@ fn nested(
         text_input: false,
         ..ServerOptions::default()
     };
+    if args.app_menus {
+        let wake = waker.clone();
+        mounted.show_app_menus(app, move || wake.wake());
+    }
     let mut nested =
-        livspeil_live::nested::serve(app, mounted, server, spawn, move || wake.wake())?;
+        livspeil_live::nested::serve(app, mounted, server, &args.spawn, move || wake.wake())?;
     let children = nested.children();
     *programs.borrow_mut() = Some(Box::new(move || children.end()));
     let told = waker.clone();
@@ -492,6 +526,8 @@ mod tests {
         assert!(args(&["--spawn", "foot"]).is_err());
         assert!(args(&["--nested", "--session"]).is_err());
         assert!(args(&["--nested", "--spawn"]).is_err());
+        assert!(args(&["--app-menus"]).is_err());
+        assert!(args(&["--app-menus", "--session"]).is_err());
         assert!(args(&["--frobnicate"]).is_err());
     }
 }

@@ -61,6 +61,12 @@ pub struct Mounted {
 impl Mounted {
     /// The apps in `catalog` are the ones that can be started, and the shell offers them.
     pub fn set_apps(&self, app: &mut App, catalog: livspeil_apps::Catalog);
+    /// Show the menus of apps, read from the session bus.
+    pub fn show_app_menus(
+        &self,
+        app: &mut App,
+        wake: impl Fn() + Send + Sync + 'static,
+    );
     /// Open the launcher, or close it, as its key does.
     pub fn show_launcher(&self, app: &mut App, open: bool);
 }
@@ -985,6 +991,20 @@ pub fn check(
     closes_apps: bool,
     restart: &Restart,
 );
+```
+
+## `sample_menus`
+
+```rust
+/// The menus as they are now.
+#[derive(Debug, Default)]
+pub struct Sample { /* private fields */ }
+impl Sample {
+    /// Answer what is asked of `server`, until nobody asks any more.
+    pub fn serve(mut self, server: &Server);
+    /// Answer what `server` was asked by now.
+    pub fn answer_all(&mut self, server: &Server);
+}
 ```
 
 ## `screen`

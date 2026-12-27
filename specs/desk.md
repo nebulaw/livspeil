@@ -83,7 +83,8 @@ need `unsafe`, kept to one small crate (D88).
   kernel crates. Live depends on it; the Floor does not: it knows windows only
   by Live's messages.
 - The Shell is a crate of its own, `livspeil-shell`, which knows the desktop
-  by the messages of section 5a only. The window frames stay in Live (D112).
+  by the messages of section 5a only, and the menus of apps by the service of
+  section 5b. The window frames stay in Live (D112).
 
 ## 4. The model
 
@@ -209,6 +210,73 @@ shell uses these messages only and never sees `Live`.
   picture and input travel is designed with the split into processes (D112),
   which replaces the queues and keeps the messages: each survives as bytes.
 - Window frames, keys, drags and motion stay in the core.
+
+## 5b. The menus of apps
+
+Built 2026-12-27 (D122): the menubar shows the menus of the app with the
+keyboard between its name and the Window menu. Who does what:
+
+| Part | Its share |
+|---|---|
+| Floor | Takes an app's word for where a window's menus are (`org_kde_kwin_appmenu_manager`), or says whose window it is. It never looks there. |
+| Core | Keeps that place with the window (`Request::SetMenu`, `MenuPlace`) and tells the shell (`Window::menu`), as it does the title. |
+| `livspeil-app-menus` | The only part on the session bus, on a thread of its own: the registrar apps look for, the menus themselves, and what is done in them. |
+| `livspeil-shell` | Asks for the menus of the window with the keyboard, shows them, and says which was opened, closed and chosen. |
+| `livspeil-ui-widgets` | A menu that is filled or changes while it is open. |
+
+- **The bus.** Apps give their menus as `com.canonical.dbusmenu`, and only
+  while somebody has the name `com.canonical.AppMenu.Registrar`; all of
+  Firefox, Electron and Qt look for it as they start. A session has it before
+  its first app starts. If another program has it, that one keeps it.
+- **Finding a window's menus.** Firefox and Qt say where they are. Electron
+  registers them under a number of its own that says nothing about a window,
+  so they are found by the process: the newest it registered, which all of its
+  windows share. An X11 window's are the ones registered for its number, by
+  its own process.
+- **The service** is a state machine without the bus (`service.rs`: something
+  happened, so this is to be done) and a thin layer that does it (`bus.rs`).
+  Its two ends are channels: whole values out, of which only the last is kept,
+  and commands in. A demo and the tests have the other end (`pair`).
+- **Opening.** Many apps fill a menu only when it is opened, and Electron says
+  that nothing changed when it has filled one. So on opening, the app is told
+  and its menus are read again, whatever it answers. Until there is something
+  in it the menu is open and not drawn: no empty box, no jump.
+- **Changes.** Changes that an app tells of one by one are read together,
+  30 ms later; an app that says it changed whenever it is read is read less and
+  less often, every 2 s at most (`service/pace.rs`: a wait grows only by reads
+  that were for nothing). The open menu keeps the highlight and its submenus by
+  their words, and what comes in under the pointer between a press and its
+  release is not chosen.
+- **An app that hangs** has 2 s to answer. Its menus stay as they were, one it
+  has not filled says that the app is not answering, and it is asked again
+  after 1 s, then less often, up to every 30 s, or as soon as it says that
+  something changed. Nothing else waits for it.
+- **What is not trusted.** An app's menus are cut at 32 titles, 2000 items,
+  8 levels and 256 letters, and its words are cleaned as titles are. Only the program that
+  registered menus can take them back, and it is known by its process, which
+  the bus says.
+- **The app keeps the keyboard** while a menu of Livspeil's is open, as on
+  macOS: the menu hears the keys, and the app is not told that it lost them
+  (`Env::keys_return_to`). Told so, it would hear what is chosen, on the bus,
+  before it hears on its Wayland connection that it has the keyboard again, and
+  Electron does nothing for a window without it (measured: 0.3 ms apart). The
+  launcher does take the keyboard from the app.
+- **The bar.** Menus known from before are there at once when a window has the
+  keyboard again. An open menu closes when another window gets the keyboard.
+  Menus that would reach the workspaces are in one menu under a "…".
+- **In a window** (`livspeil try`) the session bus belongs to the desktop
+  around it, and its apps would be taken away from it, so menus are shown only
+  with `--app-menus`, meant for a bus of its own (`dbus-run-session`). The
+  sample windows of `--demo` have menus of their own.
+- **What an app needs:** Firefox and Zen `widget.gtk.global-menu.enabled` and
+  `widget.gtk.global-menu.wayland.enabled` in `about:config`; VS Code
+  `"window.titleBarStyle": "native"`. Qt apps nothing. VS Code carries out an
+  item that has a shortcut as if its keys were pressed where the cursor is, on
+  any desktop: New Text File (Ctrl+N) opens a new chat when the cursor is in
+  its chat.
+- **Not there:** GTK's own way (`gtk_shell1`), as no app here offers a menu bar
+  by it, and Electron apps in a sandbox with processes of its own (Flatpak),
+  whose process the bus and the Floor see differently.
 
 ## 6. Layouts
 

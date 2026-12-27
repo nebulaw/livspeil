@@ -440,8 +440,8 @@ design in `specs/desk.md`, reviewed by the owner once.
 - Today: none of it, apart from the launcher (L2) and settings as files
   (D100, which D113 replaces). Next, after S6 (December 26). The messages
   between core and shell (D121) are built (December 26, `specs/desk.md` 5a),
-  and the menubar and the launcher are on them; next the apps' own menus in
-  the bar.
+  and the menubar and the launcher are on them; the apps' own menus are in the
+  bar (December 27, D122, `specs/desk.md` 5b).
 
 ### Track L: Livspeil
 

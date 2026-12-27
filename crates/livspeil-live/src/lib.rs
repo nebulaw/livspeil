@@ -70,6 +70,7 @@ mod pictures;
 pub mod pointer;
 pub mod releases;
 mod root;
+pub mod sample_menus;
 pub mod screen;
 pub mod seat;
 #[cfg(target_os = "linux")]
@@ -155,6 +156,16 @@ impl Mounted {
         let apps = catalog.clone();
         self.live.update(app, |l, _| l.set_apps(apps));
         self.shell.set_apps(app, catalog);
+    }
+
+    /// Show the menus of apps, read from the session bus. The host calls
+    /// [`Shell::hear_app_menus`] after `wake`.
+    pub fn show_app_menus(&self, app: &mut App, wake: impl Fn() + Send + Sync + 'static) {
+        use livspeil_app_menus::{Bus, start};
+        match start(Bus::Session, wake) {
+            Ok(service) => self.shell.set_app_menus(app, service),
+            Err(error) => tracing::warn!(%error, "apps' menus are not shown"),
+        }
     }
 
     /// Open the launcher, or close it, as its key does.
