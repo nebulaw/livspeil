@@ -118,6 +118,8 @@ impl Dialog {
     pub fn floating(mut self) -> Self;
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self);
+    /// Call `f` each time it closes, whatever closed it: before a button's or a picker's own callback, with the keyboard back where it was.
+    pub fn set_on_close(&mut self, f: impl Fn(&mut App) + 'static);
     /// Explanatory text under the title (wraps).
     pub fn message(mut self, m: impl Into<SharedString>) -> Self;
     /// Custom content of `height` px between the message and the buttons.
@@ -836,6 +838,8 @@ impl Picker {
     );
     /// Float near the top of the window, as a launcher does ([`Dialog::floating`]): no title drawn, a dimmed scrim (a press on it closes the picker), a short fade and scale.
     pub fn float(self, app: &mut App);
+    /// Call `f` each time it closes, whatever closed it; before the callback that gets the chosen item.
+    pub fn on_close(self, app: &mut App, f: impl Fn(&mut App) + 'static);
     /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and the theme's when it floats); more scroll.
     pub fn set_rows(self, app: &mut App, rows: usize);
     /// A line of secondary text under the list (`""`: none).
@@ -1414,6 +1418,8 @@ impl Toast {
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
     /// How long it stays (the countdown pauses while the pointer is over it or focus is on its buttons).
     pub fn duration(mut self, d: Duration) -> Self;
+    /// It is about `subject`: it takes the place of one about the same that is still shown, and is not shown again while that says the same.
+    pub fn about(mut self, subject: impl Into<SharedString>) -> Self;
     /// Stay until dismissed.
     pub fn sticky(mut self) -> Self;
     /// An action button (for example Undo): runs `f` and dismisses the toast.
@@ -1448,10 +1454,12 @@ pub struct Toasts { /* private fields */ }
 impl Toasts {
     /// Create the stack and mount it in the overlay layer of `env`.
     pub fn new(env: &Env, app: &mut App) -> View<Toasts>;
-    /// Show `toast`; returns its id.
+    /// Show `toast`; returns its id, or that of the one that says the same already ([`Toast::about`]).
     pub fn show(view: View<Toasts>, app: &mut App, toast: Toast) -> ToastId;
     /// Dismiss toast `id` (it fades out).
     pub fn dismiss(view: View<Toasts>, app: &mut App, id: ToastId);
+    /// Dismiss the toast about `subject` ([`Toast::about`]), if one is shown.
+    pub fn dismiss_about(view: View<Toasts>, app: &mut App, subject: &str);
     /// Dismiss every toast.
     pub fn clear(view: View<Toasts>, app: &mut App);
     /// Ids of the toasts that have not started leaving, oldest first.

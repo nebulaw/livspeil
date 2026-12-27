@@ -155,6 +155,7 @@ pub struct Dialog {
     floating: bool,
     open: bool,
     restore: Option<ElementId>,
+    on_close: Option<PressFn>,
 }
 
 impl std::fmt::Debug for Dialog {
@@ -183,6 +184,7 @@ impl Dialog {
             floating: false,
             open: false,
             restore: None,
+            on_close: None,
         }
     }
 
@@ -220,6 +222,12 @@ impl Dialog {
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self) {
         self.floating = true;
+    }
+
+    /// Call `f` each time it closes, whatever closed it: before a button's or
+    /// a picker's own callback, with the keyboard back where it was.
+    pub fn set_on_close(&mut self, f: impl Fn(&mut App) + 'static) {
+        self.on_close = Some(Rc::new(f));
     }
 
     /// Whether it floats ([`Dialog::floating`]).
@@ -384,16 +392,19 @@ impl Dialog {
 
     /// Close without pressing any button (fades out, returns focus).
     pub fn close(view: View<Dialog>, app: &mut App) {
-        let (env, restore, was_open) = view.update(app, |d, cx| {
+        let (env, restore, was_open, on_close) = view.update(app, |d, cx| {
             let was = std::mem::replace(&mut d.open, false);
             cx.notify();
-            (d.env.clone(), d.restore.take(), was)
+            (d.env.clone(), d.restore.take(), was, d.on_close.clone())
         });
         if !was_open {
             return;
         }
         env.leave_overlay(app, OverlayKey::Popup(view.id()));
         env.give_back(app, restore);
+        if let Some(on_close) = on_close {
+            on_close(app);
+        }
     }
 
     /// Press button `i` as a click does: close, then run its callback.

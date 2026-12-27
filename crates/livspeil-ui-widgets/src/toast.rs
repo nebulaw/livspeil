@@ -85,6 +85,8 @@ pub struct Toast {
     /// The tone's unless set.
     icon: Option<SharedString>,
     duration: Option<Duration>,
+    /// What it is about, if another about the same is not to stand beside it.
+    about: Option<SharedString>,
     /// At most [`MAX_ACTIONS`] buttons, in the order given.
     actions: Vec<(SharedString, ActionFn)>,
 }
@@ -110,6 +112,7 @@ impl Toast {
             tone: ToastTone::Info,
             icon: None,
             duration: Some(TOAST_DURATION),
+            about: None,
             actions: Vec::new(),
         }
     }
@@ -141,6 +144,14 @@ impl Toast {
     #[must_use]
     pub fn duration(mut self, d: Duration) -> Self {
         self.duration = Some(d);
+        self
+    }
+
+    /// It is about `subject`: it takes the place of one about the same that
+    /// is still shown, and is not shown again while that says the same.
+    #[must_use]
+    pub fn about(mut self, subject: impl Into<SharedString>) -> Self {
+        self.about = Some(subject.into());
         self
     }
 
@@ -211,7 +222,8 @@ struct Item {
 /// - Dismiss with the close button (`Dismiss`), Escape while focus is in a
 ///   toast, [`Toasts::dismiss`] or [`Toasts::clear`]; an action button (at
 ///   most [`MAX_ACTIONS`]) runs its callback and dismisses.
-/// - At most [`MAX_TOASTS`] are shown; the oldest leaves first.
+/// - At most [`MAX_TOASTS`] are shown; the oldest leaves first. Of those
+///   [`Toast::about`] one thing there is one.
 /// - For assistive technology each toast is a live region: `Status`
 ///   (polite), or `Alert` (assertive) for danger.
 ///
@@ -250,9 +262,16 @@ impl Toasts {
         view
     }
 
-    /// Show `toast`; returns its id.
+    /// Show `toast`; returns its id, or that of the one that says the same
+    /// already ([`Toast::about`]).
     pub fn show(view: View<Toasts>, app: &mut App, toast: Toast) -> ToastId {
         view.update(app, |t, cx| {
+            if let Some(shown) = toast.about.as_deref().and_then(|a| t.about(a)) {
+                if shown.toast.message == toast.message {
+                    return shown.id;
+                }
+                shown.phase = Phase::Leaving(0.0);
+            }
             let id = t.next_id;
             t.next_id += 1;
             t.items.push(Item {
@@ -288,6 +307,23 @@ impl Toasts {
                 cx.notify();
             }
         });
+    }
+
+    /// Dismiss the toast about `subject` ([`Toast::about`]), if one is shown.
+    pub fn dismiss_about(view: View<Toasts>, app: &mut App, subject: &str) {
+        view.update(app, |t, cx| {
+            if let Some(shown) = t.about(subject) {
+                shown.phase = Phase::Leaving(0.0);
+                cx.notify();
+            }
+        });
+    }
+
+    /// The toast about `subject` that is not leaving.
+    fn about(&mut self, subject: &str) -> Option<&mut Item> {
+        self.items.iter_mut().find(|i| {
+            i.toast.about.as_deref() == Some(subject) && !matches!(i.phase, Phase::Leaving(_))
+        })
     }
 
     /// Dismiss every toast.

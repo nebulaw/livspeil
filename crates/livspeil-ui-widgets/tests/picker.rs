@@ -359,3 +359,30 @@ fn dim_sets_how_dark_the_screen_behind_gets() {
     let dimmed = scrim(&f).unwrap();
     assert!(dimmed.contains("/ 0.2)"), "{dimmed}");
 }
+
+/// Whatever closes it says so once, before what was chosen is given.
+#[test]
+fn it_says_when_it_closed() {
+    let mut f = fixture();
+    let closed = Rc::new(RefCell::new(Vec::new()));
+    let (log, picked, picker) = (closed.clone(), f.picked.clone(), f.picker);
+    picker.on_close(&mut f.h.app, move |app| {
+        assert!(!picker.is_open(app));
+        log.borrow_mut().push(picked.borrow().len());
+    });
+    picker.close(&mut f.h.app);
+    assert!(closed.borrow().is_empty(), "it was not open");
+    f.open();
+    f.key("escape");
+    f.open();
+    f.h.click(4.0, 4.0);
+    f.h.run_until_idle(300);
+    f.open();
+    f.key("enter");
+    assert_eq!(*closed.borrow(), [0, 0, 0]);
+    assert_eq!(*f.picked.borrow(), [0]);
+    f.open();
+    picker.close(&mut f.h.app);
+    picker.close(&mut f.h.app);
+    assert_eq!(closed.borrow().len(), 4);
+}

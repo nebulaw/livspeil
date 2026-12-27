@@ -366,3 +366,24 @@ fn toast_scenes_in_both_themes() {
         assert_golden(&golden_dir(), name, &scene(&f.h));
     }
 }
+
+/// Two about one thing do not stand side by side: the same words are there
+/// already, and new ones take their place.
+#[test]
+fn a_toast_about_the_same_takes_the_place_of_the_old_one() {
+    let mut f = fixture(Scheme::Dark);
+    let about = |words: &str| Toast::new(words.to_owned()).about("rules");
+    let other = f.show(Toast::new("Line 3").about("theme"));
+    let first = f.show(about("Line 3"));
+    assert_eq!(f.show(about("Line 3")), first, "it is there");
+    assert_eq!(f.active(), [other, first]);
+    let second = f.show(about("Line 4"));
+    assert_eq!(f.active(), [other, second]);
+    // One that is on its way out is not shown any more.
+    Toasts::dismiss_about(f.toasts, &mut f.h.app, "rules");
+    assert_eq!(f.active(), [other]);
+    let third = f.show(about("Line 4"));
+    assert_eq!(f.active(), [other, third]);
+    Toasts::dismiss_about(f.toasts, &mut f.h.app, "nothing");
+    assert_eq!(f.active(), [other, third]);
+}

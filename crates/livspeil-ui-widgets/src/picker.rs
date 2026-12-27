@@ -360,6 +360,12 @@ impl Picker {
         });
     }
 
+    /// Call `f` each time it closes, whatever closed it; before the callback
+    /// that gets the chosen item.
+    pub fn on_close(self, app: &mut App, f: impl Fn(&mut App) + 'static) {
+        self.parts.dialog.update(app, |d, _| d.set_on_close(f));
+    }
+
     /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and
     /// the theme's when it floats); more scroll.
     pub fn set_rows(self, app: &mut App, rows: usize) {

@@ -290,7 +290,8 @@ opening. `searching(items)` is the source of a fixed list: every word of
 the query must be in the label or the detail, whatever the case, and labels
 rank before details (`search_items`). Enter or a click closes the picker,
 returns focus and calls `on_pick` with the item. `set_hints` sets what the
-empty field and the empty list say. The query field is named
+empty field and the empty list say, and `on_close` is called each time it
+closes, whatever closed it (before `on_pick`). The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
 whole picker. In a floating picker a click only highlights a row and a
 double click chooses it, and rows have no hover look. `float(app)` floats it near the top of the
@@ -320,6 +321,8 @@ right while fading (the slide is instant under Reduce Motion) and fade out
 after `TOAST_DURATION` (4 s) counted with the frame clock; the countdown
 pauses while the pointer is over a toast or focus is on its buttons. The
 action button runs and dismisses; the close button and Escape dismiss.
+One `about(subject)` takes the place of the one shown about the same, and
+does nothing while that says the same; `Toasts::dismiss_about` ends it.
 Each toast is a live region: `Status` (AccessKit Status, polite) or `Alert`
 (assertive) for the danger tone. A stack with a timed toast renders every
 frame; with none it is idle.
