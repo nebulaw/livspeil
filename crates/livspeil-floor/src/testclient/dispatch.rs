@@ -207,6 +207,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for TestClient {
                 keys,
             } => {
                 state.keyboard_focus = true;
+                state.keyboard_enters += 1;
                 let (keys, _) = keys.as_chunks();
                 state.keys_at_enter = keys.iter().map(|&key| u32::from_ne_bytes(key)).collect();
                 state.keyboard_surface = Some(surface.id());

@@ -224,11 +224,15 @@ pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: Ho
         d.set_shell(cx, shell);
         cx.notify();
     });
-    // An app has the keyboard while keys reach the desktop.
+    // An app has the keyboard while keys reach the desktop, or do again once
+    // the open menu closes. An app that lost it to a menu would hear what is
+    // chosen there over the session bus first, and not do it: Electron asks
+    // which of its windows has the keyboard (D122).
+    let menus = env.clone();
     app.observe_focus(live.id(), move |app| {
         let to_desktop = app
             .find("desktop")
-            .is_none_or(|desktop| app.keys_reach(desktop));
+            .is_none_or(|desktop| menus.keys_return_to(app, desktop));
         live.update(app, |l, _| l.interface_has_keyboard(!to_desktop));
     });
     // Once laid out, the desktop takes the keyboard so its keys work.

@@ -6,13 +6,15 @@
 
 mod common;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use common::{center, find, host_sized, scene, wait};
 use livspeil_ui_core::{App, Element, TestHost, View, div};
 use livspeil_ui_layout::{Point, Size};
-use livspeil_ui_widgets::{Env, Menu, MenuAnchor, MenuBar, MenuItem, MenuPopup, open_menu};
+use livspeil_ui_widgets::{
+    Env, Menu, MenuAnchor, MenuBar, MenuItem, MenuPopup, open_menu, open_menu_on_rest,
+};
 
 /// What was opened (`+7`) and closed (`-7`), and what was chosen.
 type Log = Rc<RefCell<Vec<String>>>;
@@ -297,4 +299,36 @@ fn another_menu_is_not_the_bars() {
     let file = f.menu(1, &["New", "Open"]);
     f.set(vec![("File", file)]);
     find(&f.h, "menuitem:Other");
+}
+
+/// Keys come back to what has them now while any menu is open, also one that
+/// opened under a resting pointer and is pressed: whoever watches the focus is
+/// never told otherwise on the way.
+#[test]
+fn keys_return_from_a_menu_however_it_opened() {
+    let mut f = fixture();
+    let area = find(&f.h, "area");
+    let owner = f.h.app.new_model(());
+    let away = Rc::new(Cell::new(0));
+    let (env, times) = (f.env.clone(), Rc::clone(&away));
+    f.h.app.observe_focus(owner.id(), move |app| {
+        if !env.keys_return_to(app, area) {
+            times.set(times.get() + 1);
+        }
+    });
+    let env = f.env.clone();
+    let at = MenuAnchor::Point(Point::new(300.0, 100.0));
+    for open in [open_menu, open_menu_on_rest] {
+        let menu = f.menu(1, &[]).submenu("More", f.menu(2, &["a"]));
+        open(&env, &mut f.h.app, menu, at);
+        f.h.run_until_idle(100);
+        let more = center(&f.h, "menuitem:More");
+        f.h.click(more.x, more.y);
+        f.h.run_until_idle(100);
+        assert!(!f.h.app.keys_reach(area), "the menu has them");
+        f.key("escape");
+        f.key("escape");
+        assert!(f.h.app.keys_reach(area));
+    }
+    assert_eq!(away.get(), 0);
 }

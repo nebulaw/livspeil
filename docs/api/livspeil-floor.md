@@ -617,6 +617,8 @@ pub struct TestClient {
     pub popup_geometry: Option<((i32, i32), (i32, i32))>,
     /// The keyboard: whether it is focused here, keys (evdev code, pressed), the depressed modifier mask each key came with, and the mask now.
     pub keyboard_focus: bool,
+    /// How many times it was given the keyboard.
+    pub keyboard_enters: u32,
     /// The surface the keyboard is on (a menu's, under its grab).
     pub keyboard_surface: Option<wayland_client::backend::ObjectId>,
     pub keys: Vec<(u32, bool)>,

@@ -464,11 +464,12 @@ The Debug mode's tools (mod+0, mod+equal, mod+minus) are its keys only while
 it is shown.
 
 Every other key goes where the keyboard is, and in the desktop to the focused
-window's client. A client has the keyboard exactly while keys reach the
-desktop (`App::keys_reach`, followed with `App::observe_focus`): when a menu
-of Live's, the launcher or a Debug control takes it, the client is told that
-it lost it (`Configure::keyboard`) and lets go of a pointer it holds; its
-window stays the one in use. A key let go is told to the clients' side
+window's client. A client has the keyboard while keys reach the
+desktop (`App::keys_reach`, followed with `App::observe_focus`), or do so
+again once the open menu closes (`Env::keys_return_to`, section 5b): when the
+launcher or a Debug control takes it, the client is told that it lost it
+(`Configure::keyboard`) and lets go of a pointer it holds; its window stays the
+one in use. A key let go is told to the clients' side
 whoever has the keyboard then (`Client::key_released`), so it is not down
 when the client has the keyboard again, and all are let go when the last
 client leaves. Keys start at the desktop (`Element::focus_home`) when the

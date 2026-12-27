@@ -1386,6 +1386,12 @@ impl App {
         self.focus_path().contains(&element)
     }
 
+    /// [`App::keys_reach`], if `focused` had the focus, or nothing had.
+    #[must_use]
+    pub fn keys_would_reach(&self, element: ElementId, focused: Option<ElementId>) -> bool {
+        self.path_of_keys(focused).contains(&element)
+    }
+
     /// Tab order of the active focus scope: positive tab indices ascending,
     /// then index 0 in tree order. If focus is inside a focus scope,
     /// traversal stays in it.
@@ -1449,8 +1455,12 @@ impl App {
     /// inside it (as it is in the window, when nothing has the focus). One
     /// focused before it is on screen has only the root view above it.
     fn focus_path(&self) -> Vec<ElementId> {
+        self.path_of_keys(self.focus)
+    }
+
+    fn path_of_keys(&self, focused: Option<ElementId>) -> Vec<ElementId> {
         let mut path = Vec::new();
-        let focused = self.focus.or(self.tree.root);
+        let focused = focused.or(self.tree.root);
         let mut cur = focused.and_then(|id| self.focus_home(id)).or(focused);
         while let Some(id) = cur {
             path.push(id);

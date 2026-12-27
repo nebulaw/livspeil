@@ -106,6 +106,13 @@ impl MenuPopup {
         self.levels.iter().map(|l| l.rect).collect()
     }
 
+    /// While keys go to it: what had the keyboard, and has it again when the
+    /// menu closes.
+    pub(crate) fn lent(&self, app: &App) -> Option<Option<ElementId>> {
+        let popup = self.env.overlay_child(app, POPUP_KEY)?;
+        (self.is_open() && app.keys_reach(popup)).then_some(self.restore)
+    }
+
     /// Semantics of the deepest level: `Menu` with item parts.
     #[must_use]
     pub fn semantics(&self) -> Option<Semantics> {

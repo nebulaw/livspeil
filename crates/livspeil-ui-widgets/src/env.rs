@@ -245,6 +245,17 @@ impl Env {
         self.sync_focus(app);
     }
 
+    /// Whether `element` hears the keys pressed now ([`App::keys_reach`]), or
+    /// again once the open menu closes: a menu has the keyboard for a moment,
+    /// and gives it back.
+    #[must_use]
+    pub fn keys_return_to(&self, app: &App, element: ElementId) -> bool {
+        match self.menu_popup().and_then(|p| p.read(app).lent(app)) {
+            Some(had) => app.keys_would_reach(element, had),
+            None => app.keys_reach(element),
+        }
+    }
+
     /// Give the keyboard back to `had`, which had it before what closes now
     /// took it. When that is gone meanwhile (or nothing had it), nothing has
     /// the focus, and keys go to the window's home for them.

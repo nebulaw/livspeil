@@ -112,6 +112,8 @@ impl App {
     pub fn release(&mut self, id: EntityId);
     /// Run `f` without recording its reads: a view that reads a model this way in `render` is not rendered again when the model changes.
     pub fn untracked<R>(&self, f: impl FnOnce(&App) -> R) -> R;
+    /// [`App::untracked`] for work that also changes things: a view that lets others do something while it renders does not depend on what they read.
+    pub fn untracked_mut<R>(&mut self, f: impl FnOnce(&mut App) -> R) -> R;
     /// Mark `id` changed: views that read it (and the view itself) re-render on the next frame, and observers run once the outermost update ends.
     pub fn notify(&mut self, id: EntityId);
     /// Run `f` whenever `entity` is notified.
@@ -236,6 +238,12 @@ impl App {
     pub fn observe_focus(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static);
     /// Whether `element` hears the keys pressed now, unless one it is in takes them: it has the focus, or is around what has it, or around the window's home for keys when they start there.
     pub fn keys_reach(&self, element: ElementId) -> bool;
+    /// [`App::keys_reach`], if `focused` had the focus, or nothing had.
+    pub fn keys_would_reach(
+        &self,
+        element: ElementId,
+        focused: Option<ElementId>,
+    ) -> bool;
     /// Tab order of the active focus scope: positive tab indices ascending, then index 0 in tree order.
     pub fn tab_order(&self) -> Vec<ElementId>;
     /// Move focus forward in tab order (shows the focus ring).

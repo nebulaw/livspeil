@@ -422,11 +422,11 @@ const ALT: Modifiers = Modifiers {
     ..Modifiers::NONE
 };
 
-/// An app has the keyboard while the desktop has it, and not while a menu of
-/// Live's or the launcher does. A key let go there is up when it comes back
-/// (or the app repeats it for ever), and one still held is held.
+/// An app has the keyboard while the desktop has it, or a menu that gives it
+/// back, and not while the launcher does. A key let go there is up when it
+/// comes back (or the app repeats it for ever), and one still held is held.
 #[test]
-fn n252_the_app_has_the_keyboard_unless_lives_interface_does() {
+fn n252_the_app_has_the_keyboard_unless_the_launcher_does() {
     let mut fx = fx();
     let i = fx.open("one");
     fx.until("keyboard", |fx| fx.client(i).keyboard_focus);
@@ -435,28 +435,36 @@ fn n252_the_app_has_the_keyboard_unless_lives_interface_does() {
     fx.key_event(Key::Char('j'), Modifiers::NONE, 36, true);
     fx.until("held", |fx| fx.client(i).keys == [(36, true)]);
     let configures = fx.client(i).configures;
-    // Let go in the menu, where another is pressed.
+    // Let go in the menu, where another is pressed. The menu has the keyboard
+    // for a moment only: the app hears nothing of that, nor of its keys.
+    let enters = fx.client(i).keyboard_enters;
     fx.h.click(title.x, title.y);
-    fx.until("away", |fx| !fx.client(i).keyboard_focus);
     fx.key_event(Key::Char('j'), Modifiers::NONE, 36, false);
+    fx.until("let go", |fx| fx.client(i).keys.len() == 2);
     fx.key_event(Key::Char('k'), Modifiers::NONE, 37, true);
+    assert!(fx.client(i).keyboard_focus, "with the menu open");
     fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
-    fx.until("back", |fx| fx.client(i).keyboard_focus);
     fx.key_event(Key::Char('k'), Modifiers::NONE, 37, false);
-    assert!(fx.client(i).keys_at_enter.is_empty());
-    assert_eq!(fx.client(i).keys, [(36, true)]);
     // Held through it, and let go after.
     fx.key_event(Key::Char('j'), Modifiers::NONE, 36, true);
     fx.h.click(title.x, title.y);
-    fx.until("away again", |fx| !fx.client(i).keyboard_focus);
+    fx.step();
     fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
-    fx.until("back again", |fx| fx.client(i).keyboard_focus);
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, false);
+    fx.until("let go again", |fx| fx.client(i).keys.len() == 4);
+    let j = [(36, true), (36, false)];
+    assert_eq!(fx.client(i).keys, [j, j].concat());
+    assert_eq!(fx.client(i).keyboard_enters, enters);
+    // The launcher, with a key held through it.
+    fx.key_event(Key::Char('j'), Modifiers::NONE, 36, true);
+    fx.key(Key::Named(NamedKey::Space), ALT, 57);
+    fx.until("away", |fx| !fx.client(i).keyboard_focus);
+    fx.key(Key::Named(NamedKey::Escape), Modifiers::NONE, 1);
+    fx.until("back", |fx| fx.client(i).keyboard_focus);
     assert_eq!(fx.client(i).keys_at_enter, [36]);
     fx.key_event(Key::Char('j'), Modifiers::NONE, 36, false);
-    fx.until("let go", |fx| {
-        fx.client(i).keys.last() == Some(&(36, false))
-    });
-    // The launcher, and the modifier of its key (evdev 56 is Alt).
+    fx.until("up", |fx| fx.client(i).keys.last() == Some(&(36, false)));
+    // And the modifier of its key (evdev 56 is Alt).
     fx.key_event(Key::Unnamed, ALT, 56, true);
     fx.key_event(Key::Named(NamedKey::Space), ALT, 57, true);
     fx.until("the launcher has it", |fx| !fx.client(i).keyboard_focus);
