@@ -55,7 +55,7 @@ use livspeil_ui_host_winit::{
 };
 use livspeil_ui_render::GpuTimer;
 
-use crate::launcher::bounded_log_text;
+use crate::log_text::bounded_log_text;
 use crate::nested::{Children, LaunchGate};
 
 mod compose;

@@ -18,7 +18,6 @@ use livspeil_inspect::Inspection;
 use serde::{Deserialize, Serialize};
 
 use crate::log_ring::LogRing;
-use crate::state_file;
 
 /// Saves kept; older ones are removed when a new one is written.
 pub const KEEP: usize = 50;
@@ -136,7 +135,7 @@ pub fn snapshot(reports: &[(&str, Inspection)], ring: Option<&LogRing>) -> Saved
 /// Where saves go: `livspeil/debug` in the state directory.
 #[must_use]
 pub fn dir() -> Option<PathBuf> {
-    state_file::state_path(|name| std::env::var(name).ok(), "debug")
+    livspeil_state_file::state_path(|name| std::env::var(name).ok(), "debug")
 }
 
 /// Write `saved` into `dir` as `<id>.toml`, whole or not at all, then
@@ -147,7 +146,7 @@ pub fn dir() -> Option<PathBuf> {
 pub fn write(dir: &Path, saved: &Saved) -> io::Result<PathBuf> {
     let text = toml::to_string(saved).map_err(io::Error::other)?;
     let path = dir.join(format!("{}.toml", saved.id));
-    state_file::write_atomically(&path, &text)?;
+    livspeil_state_file::write_atomically(&path, &text)?;
     prune(dir, KEEP);
     Ok(path)
 }
@@ -157,8 +156,8 @@ pub fn write(dir: &Path, saved: &Saved) -> io::Result<PathBuf> {
 /// # Errors
 /// When it cannot be read or is not a save.
 pub fn load(path: &Path) -> Result<Saved, LoadError> {
-    let text =
-        state_file::read_bounded(path, MAX_FILE).ok_or_else(|| LoadError::Read(path.to_owned()))?;
+    let text = livspeil_state_file::read_bounded(path, MAX_FILE)
+        .ok_or_else(|| LoadError::Read(path.to_owned()))?;
     toml::from_str(&text).map_err(LoadError::Parse)
 }
 

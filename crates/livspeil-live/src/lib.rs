@@ -60,6 +60,7 @@ mod keys;
 pub mod launcher;
 pub mod live;
 pub mod log_ring;
+mod log_text;
 pub mod mode;
 #[cfg(target_os = "linux")]
 pub mod nested;
@@ -83,7 +84,6 @@ pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
 mod stage;
-mod state_file;
 #[cfg(target_os = "linux")]
 pub mod stop;
 mod view;

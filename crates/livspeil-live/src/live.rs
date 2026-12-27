@@ -79,7 +79,7 @@ const MAX_PLACES_FILE: u64 = 256 * 1024;
 /// `livspeil/places.toml` under `$XDG_STATE_HOME` (default
 /// `~/.local/state`). `env` reads an environment variable.
 pub fn places_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
-    crate::state_file::state_path(env, "places.toml")
+    livspeil_state_file::state_path(env, "places.toml")
 }
 
 /// The compositor layer used by an unframed client surface.
@@ -418,7 +418,7 @@ impl Live {
     /// cannot be read), and keep them there: they are written when a
     /// window closes and they changed.
     pub fn keep_places(&mut self, path: PathBuf) {
-        let places = crate::state_file::read_bounded(&path, MAX_PLACES_FILE)
+        let places = livspeil_state_file::read_bounded(&path, MAX_PLACES_FILE)
             .map(|text| livspeil_desk::Places::parse(&text))
             .unwrap_or_default();
         let generation = places.generation();
@@ -435,7 +435,7 @@ impl Live {
         if places.generation() == *saved {
             return;
         }
-        match crate::state_file::write_atomically(path, &places.to_toml()) {
+        match livspeil_state_file::write_atomically(path, &places.to_toml()) {
             Ok(()) => *saved = places.generation(),
             Err(e) => {
                 tracing::warn!(path = %path.display(), error = %e, "could not keep window places");

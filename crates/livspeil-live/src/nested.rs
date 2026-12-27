@@ -57,8 +57,8 @@ use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame::TITLE_BAR;
-use crate::launcher::command_for_log;
 use crate::live::{Live, OverlayLayer, Popup, PopupOver};
+use crate::log_text::command_for_log;
 use crate::no_room::no_room_notice;
 
 use crate::floor_report::{FloorAnswer, FloorReport};

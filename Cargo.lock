@@ -2396,6 +2396,7 @@ dependencies = [
  "livspeil-release",
  "livspeil-shell",
  "livspeil-shell-messages",
+ "livspeil-state-file",
  "livspeil-testkit",
  "livspeil-ui-compositor",
  "livspeil-ui-core",
@@ -2521,6 +2522,13 @@ dependencies = [
  "livspeil-desk",
  "postcard",
  "serde",
+]
+
+[[package]]
+name = "livspeil-state-file"
+version = "0.1.16"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]

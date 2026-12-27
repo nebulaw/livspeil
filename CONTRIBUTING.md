@@ -194,6 +194,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-shell` | The shell: the menubar, over the messages with the core (F14); the launcher and the dock come here |
 | `crates/livspeil-shell-messages` | What the core and the shell tell each other: typed messages, the shell's copy of the desktop, bounded queues (D121) |
 | `crates/livspeil-apps` | Installed apps read from their desktop entries: names, icons, commands |
+| `crates/livspeil-state-file` | Small state files of the core and the shell: where they live, read with a bound, written whole or not at all |
 | `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
 | `crates/livspeil-log` | Shared numbered session-log paths, retention and stderr capture |
 | `crates/livspeil-gpu-interop` | GPU interop the safe APIs cannot do: DMA-BUF import, render targets, explicit sync; the one crate allowed `unsafe` (D88) |
