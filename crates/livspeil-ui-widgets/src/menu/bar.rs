@@ -1,0 +1,368 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: MPL-2.0
+
+//! The menu bar.
+
+use std::fmt;
+use std::rc::Rc;
+
+use livspeil_ui_core::{
+    App, Element, ElementId, EventCx, MouseButton, PointerKind, Render, SharedString, View,
+    ViewContext, actions as core, div, text,
+};
+use livspeil_ui_layout::{Point, Rect};
+use livspeil_ui_theme::Material;
+
+use super::popup::{Take, let_go, open_with, point};
+use super::{Menu, MenuAnchor, MenuPopup, close_menu};
+use crate::env::Env;
+use crate::keymap::actions;
+use crate::semantics::{Role, SemanticAction, Semantics};
+use crate::style::{self, metrics};
+
+/// The space between two titles of a bar, which is the first one's.
+const GAP: f32 = 2.0;
+
+/// A horizontal menu bar (Frost) with one title per menu.
+///
+/// - Titles do not react to the pointer passing over them. Press one to
+///   open its menu; while one is open, moving over another title switches
+///   to it; pressing the open title closes it.
+/// - Or press a title, drag to an item and let go there to choose it; let
+///   go off the menu and nothing is done.
+/// - A title takes a press over the whole height of the bar.
+/// - A menu is there at once. The chosen item blinks once as it closes,
+///   while what it does is done already.
+/// - F10 (`menu.focus_bar`, via [`crate::WidgetRoot`]) focuses the bar:
+///   Left/Right move between titles, Down/Enter/Space open the menu with
+///   its first item highlighted, Escape returns focus. Alt+letter opens
+///   the menu whose title starts with the letter.
+/// - In an open menu, Left/Right at the top level switch to the
+///   neighbouring menu.
+pub struct MenuBar {
+    env: Env,
+    pub(super) menus: Vec<(SharedString, Rc<Menu>)>,
+    pub(super) open: Option<usize>,
+    highlighted: Option<usize>,
+    name: Option<SharedString>,
+    /// Inside another bar, this high and with this space before the first
+    /// title ([`MenuBar::plain`]).
+    plain: Option<(f32, f32)>,
+    restore: Option<ElementId>,
+}
+
+impl fmt::Debug for MenuBar {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("MenuBar")
+            .field("open", &self.open)
+            .field("highlighted", &self.highlighted)
+            .finish_non_exhaustive()
+    }
+}
+
+impl MenuBar {
+    /// A menu bar; register it with [`Env::set_menubar`] for F10 and
+    /// Alt+letter.
+    #[must_use]
+    pub fn new(env: &Env) -> Self {
+        MenuBar {
+            env: env.clone(),
+            menus: Vec::new(),
+            open: None,
+            highlighted: None,
+            name: None,
+            plain: None,
+            restore: None,
+        }
+    }
+
+    /// Add a menu.
+    #[must_use]
+    pub fn menu(mut self, title: impl Into<SharedString>, menu: Menu) -> Self {
+        self.menus.push((title.into(), Rc::new(menu)));
+        self
+    }
+
+    /// Element name (default `menubar`).
+    #[must_use]
+    pub fn name(mut self, n: impl Into<SharedString>) -> Self {
+        self.name = Some(n.into());
+        self
+    }
+
+    /// Part of a bar that is `height` high: no surface of its own, and as
+    /// wide as its titles. The `space` before the first one is that title's,
+    /// so a press in the corner of the screen is on it.
+    #[must_use]
+    pub fn plain(mut self, height: f32, space: f32) -> Self {
+        self.plain = Some((height, space));
+        self
+    }
+
+    /// Have these menus from now on. An open popup keeps showing the menu it
+    /// was opened with until it is reopened.
+    pub fn set_menus(&mut self, menus: Vec<(SharedString, Menu)>) {
+        self.menus = (menus.into_iter())
+            .map(|(title, menu)| (title, Rc::new(menu)))
+            .collect();
+        let there = |i: &usize| *i < self.menus.len();
+        self.open = self.open.filter(there);
+        self.highlighted = self.highlighted.filter(there);
+    }
+
+    /// Replace menu `index` (for example to update check marks after a
+    /// choice); an open popup keeps showing the old menu until reopened.
+    /// Returns whether `index` exists.
+    pub fn replace_menu(&mut self, index: usize, menu: Menu) -> bool {
+        match self.menus.get_mut(index) {
+            Some(slot) => {
+                slot.1 = Rc::new(menu);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The open menu's index.
+    #[must_use]
+    pub fn open_menu(&self) -> Option<usize> {
+        self.open
+    }
+
+    /// The keyboard-highlighted title.
+    #[must_use]
+    pub fn highlighted(&self) -> Option<usize> {
+        self.highlighted
+    }
+
+    /// The popup, while it shows a menu of this bar.
+    fn popup(&self, app: &App) -> Option<View<MenuPopup>> {
+        let popup = self.env.menu_popup()?;
+        (self.open.is_some() && popup.read(app).is_open()).then_some(popup)
+    }
+
+    fn element_name(&self) -> &str {
+        self.name.as_deref().unwrap_or("menubar")
+    }
+
+    /// Where the menu of title `i` hangs from: as wide as what lights up,
+    /// and as high as the bar.
+    fn title_rect(&self, app: &App, i: usize) -> Option<Rect> {
+        let title = app.find(self.element_name())?.child(&format!("title-{i}"));
+        let (all, lit) = (
+            app.visual_bounds(title)?,
+            app.visual_bounds(title.child("lit"))?,
+        );
+        Some(Rect::new(lit.x, all.y, lit.width, all.height))
+    }
+
+    pub(super) fn title_at(&self, app: &App, p: Point) -> Option<usize> {
+        let bar = app.find(self.element_name())?;
+        let title = |i: &usize| app.visual_bounds(bar.child(&format!("title-{i}")));
+        (0..self.menus.len()).find(|i| title(i).is_some_and(|r| r.contains(p)))
+    }
+
+    /// Open menu `i` (wrapping); `keyboard` highlights its first item.
+    pub fn open_index(view: View<MenuBar>, app: &mut App, i: usize, keyboard: bool) {
+        let (env, menu, rect) = {
+            let b = view.read(app);
+            let n = b.menus.len();
+            if n == 0 {
+                return;
+            }
+            let i = i % n;
+            (
+                b.env.clone(),
+                b.menus[i].1.clone(),
+                b.title_rect(app, i).unwrap_or(Rect::ZERO),
+            )
+        };
+        let i = i % view.read(app).menus.len();
+        view.update(app, |b, cx| {
+            b.open = Some(i);
+            b.highlighted = Some(i);
+            cx.notify();
+        });
+        open_with(
+            &env,
+            app,
+            menu,
+            MenuAnchor::Below(rect),
+            Some((view, i)),
+            if keyboard {
+                Take::FirstItem
+            } else {
+                Take::Focus
+            },
+        );
+    }
+
+    /// Focus the bar for keyboard navigation (F10).
+    pub fn focus(view: View<MenuBar>, app: &mut App) {
+        let (env, name) = {
+            let b = view.read(app);
+            (b.env.clone(), b.element_name().to_owned())
+        };
+        close_menu(&env, app);
+        let prev = app.focused();
+        if let Some(id) = app.find(&name) {
+            view.update(app, |b, cx| {
+                if prev != Some(id) {
+                    b.restore = prev;
+                }
+                b.highlighted = Some(0);
+                cx.notify();
+            });
+            env.focus(app, id);
+        }
+    }
+
+    /// Open the menu whose title starts with `c` (Alt+letter); returns
+    /// whether one matched. A bar that is not in the tree (registered but
+    /// not shown) opens nothing.
+    pub fn open_mnemonic(view: View<MenuBar>, app: &mut App, c: char) -> bool {
+        if app.find(view.read(app).element_name()).is_none() {
+            return false;
+        }
+        let hit = view.read(app).menus.iter().position(|(t, _)| {
+            t.chars()
+                .next()
+                .is_some_and(|f| f.to_lowercase().eq(c.to_lowercase()))
+        });
+        if let Some(i) = hit {
+            MenuBar::open_index(view, app, i, true);
+        }
+        hit.is_some()
+    }
+
+    /// Semantics: `MenuBar` with a `MenuItem` per title.
+    #[must_use]
+    pub fn semantics(&self) -> Semantics {
+        let mut s = Semantics::new(Role::MenuBar);
+        for (i, (t, _)) in self.menus.iter().enumerate() {
+            let mut p = Semantics::new(Role::MenuItem)
+                .label(&**t)
+                .expanded(self.open == Some(i))
+                .interactive(false, &[SemanticAction::Expand]);
+            p.focusable = false;
+            s = s.child(p);
+        }
+        s
+    }
+}
+
+impl Render for MenuBar {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let view = cx.view();
+        let theme = cx.theme().clone();
+        let m = metrics(&theme);
+        let c = theme.colors();
+        let focused = self.env.is_focused(cx, self.element_name());
+        let sem = self.semantics();
+        let (height, space) = self.plain.unwrap_or((m.height, 0.0));
+        let bar = div()
+            .name(self.element_name().to_owned())
+            .h(height)
+            .flex_row();
+        let bar = match self.plain {
+            Some(_) => bar,
+            None => bar.w_full().px(4.0).material(Material::Frost),
+        };
+        // Its menus act on what has the focus, which a press leaves there.
+        let mut bar = bar.tab_index(-1).keeps_focus().key_context("MenuBar");
+        for (i, (title, _)) in self.menus.iter().enumerate() {
+            let on = self.open == Some(i) || (focused && self.highlighted == Some(i));
+            let lit = div()
+                .key("lit")
+                .h(height - 6.0)
+                .px(m.pad_x - 2.0)
+                .items_center()
+                .rounded(theme.tokens.radii.xs)
+                .bg(if on {
+                    style::row_highlight(&theme)
+                } else {
+                    style::row_highlight(&theme).with_alpha(0.0)
+                })
+                .hit_test(false)
+                .child(
+                    text(title.clone())
+                        .font_size(m.font)
+                        .font_weight(if i == 0 { 600.0 } else { 400.0 })
+                        .text_color(c.text_primary),
+                );
+            // All of the bar's height is the title's, up to the next one.
+            let el = div()
+                .key(format!("title-{i}"))
+                .name(format!("menubar:{title}"))
+                .h_full()
+                .flex_row()
+                .items_center()
+                .child(div().key("space").w(if i == 0 { space } else { 0.0 }))
+                .child(lit)
+                .child(div().key("gap").w(GAP))
+                .on_pointer_down(move |ev, cx| {
+                    if ev.kind != PointerKind::Down(MouseButton::Left) {
+                        return;
+                    }
+                    let open = view.read(cx).open;
+                    if open == Some(i) {
+                        let env = view.read(cx).env.clone();
+                        close_menu(&env, cx);
+                    } else {
+                        MenuBar::open_index(view, cx, i, false);
+                    }
+                    cx.stop_propagation();
+                })
+                // The press holds the pointer: it goes on to the menu here.
+                .on_pointer_move(move |ev, cx| {
+                    if let Some(popup) = view.read(cx).popup(cx) {
+                        point(popup, cx, ev.position);
+                    }
+                })
+                .on_pointer_up(move |ev, cx| {
+                    if ev.kind == PointerKind::Up(MouseButton::Left)
+                        && let Some(popup) = view.read(cx).popup(cx)
+                    {
+                        let_go(popup, cx, ev.position);
+                    }
+                });
+            let el = match sem.children.get(i) {
+                Some(p) => p.apply(el),
+                None => el,
+            };
+            bar = bar.child(el);
+        }
+        let bar = sem.apply(bar);
+        let nav = move |dir: isize| {
+            move |cx: &mut EventCx<'_>| {
+                view.update(cx, |b, vcx| {
+                    let n = b.menus.len();
+                    if n == 0 {
+                        return;
+                    }
+                    let cur = b.highlighted.unwrap_or(0);
+                    #[allow(clippy::cast_possible_wrap)]
+                    let next = (cur.cast_signed() + dir).rem_euclid(n.cast_signed());
+                    b.highlighted = Some(next.cast_unsigned());
+                    vcx.notify();
+                });
+            }
+        };
+        let open = move |cx: &mut EventCx<'_>| {
+            let i = view.read(cx).highlighted.unwrap_or(0);
+            MenuBar::open_index(view, cx, i, true);
+        };
+        bar.on_action(actions::NEXT, nav(1))
+            .on_action(actions::PREV, nav(-1))
+            .on_action(actions::OPEN, open)
+            .on_action(core::ACTIVATE, open)
+            .on_action(core::CANCEL, move |cx| {
+                let (env, restore) = view.update(cx, |b, vcx| {
+                    b.highlighted = None;
+                    vcx.notify();
+                    (b.env.clone(), b.restore.take())
+                });
+                env.give_back(cx, restore);
+            })
+    }
+}

@@ -25,6 +25,23 @@ Also here, listed in their own module below:
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `menu::ContextMenu`
+- `menu::MenuAnchor`
+- `menu::MenuBar`
+- `menu::MenuPopup`
+- `menu::SUBMENU_DELAY`
+- `menu::close_menu`
+- `menu::format_keystroke`
+- `menu::format_keystroke_as`
+- `menu::open_menu`
+- `menu::open_menu_by_keyboard`
+- `menu::open_menu_on_rest`
+- `menu::place_below`
+- `menu::place_below_trailing`
+- `menu::place_menu`
+- `menu::place_submenu`
+- `menu::shortcut_for`
+- `menu::shortcut_for_as`
 - `node_canvas::Applied`
 - `node_canvas::CardMetrics`
 - `node_canvas::ChangeLog`
@@ -431,16 +448,6 @@ pub enum Tone {
     Tertiary,
 }
 
-/// Context menus: secondary click (or Shift+F10 / the `menu.context` action while focused) opens a menu at the pointer (or the element's center), kept on screen.
-#[derive(Clone, Debug)]
-pub struct ContextMenu { /* private fields */ }
-impl ContextMenu {
-    /// A context menu.
-    pub fn new(menu: Menu) -> Self;
-    /// Attach to `el`.
-    pub fn attach(self, env: &Env, el: Element) -> Element;
-}
-
 /// A menu: items, separators and submenus.
 #[derive(Clone, Debug, Default)]
 pub struct Menu {
@@ -457,47 +464,6 @@ impl Menu {
     /// Add a submenu.
     pub fn submenu(mut self, label: impl Into<SharedString>, menu: Menu) -> Self;
 }
-
-/// Where a menu is opened.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MenuAnchor {
-    /// At a point (context menus).
-    Point(Point),
-    /// Below a rect (menu bar titles, buttons), leading edges aligned, or trailing edges when the menu would run past the right edge of the window ([`place_below`]).
-    Below(Rect),
-    /// Below a rect with trailing edges aligned (a button at the trailing end of a toolbar; [`place_below_trailing`]).
-    BelowTrailing(Rect),
-}
-
-/// A horizontal menu bar (Frost) with one title per menu.
-pub struct MenuBar { /* private fields */ }
-impl MenuBar {
-    /// A menu bar; register it with [`Env::set_menubar`] for F10 and Alt+letter.
-    pub fn new(env: &Env) -> Self;
-    /// Add a menu.
-    pub fn menu(mut self, title: impl Into<SharedString>, menu: Menu) -> Self;
-    /// Element name (default `menubar`).
-    pub fn name(mut self, n: impl Into<SharedString>) -> Self;
-    /// Part of a bar that is `height` high: no surface of its own, and as wide as its titles.
-    pub fn plain(mut self, height: f32, space: f32) -> Self;
-    /// Have these menus from now on.
-    pub fn set_menus(&mut self, menus: Vec<(SharedString, Menu)>);
-    /// Replace menu `index` (for example to update check marks after a choice); an open popup keeps showing the old menu until reopened.
-    pub fn replace_menu(&mut self, index: usize, menu: Menu) -> bool;
-    /// The open menu's index.
-    pub fn open_menu(&self) -> Option<usize>;
-    /// The keyboard-highlighted title.
-    pub fn highlighted(&self) -> Option<usize>;
-    /// Open menu `i` (wrapping); `keyboard` highlights its first item.
-    pub fn open_index(view: View<MenuBar>, app: &mut App, i: usize, keyboard: bool);
-    /// Focus the bar for keyboard navigation (F10).
-    pub fn focus(view: View<MenuBar>, app: &mut App);
-    /// Open the menu whose title starts with `c` (Alt+letter); returns whether one matched.
-    pub fn open_mnemonic(view: View<MenuBar>, app: &mut App, c: char) -> bool;
-    /// Semantics: `MenuBar` with a `MenuItem` per title.
-    pub fn semantics(&self) -> Semantics;
-}
-// impl Debug, Render
 
 /// Called when an item is chosen (after the menu closed).
 pub type MenuCallback = Rc<dyn Fn(&mut App)>;
@@ -542,80 +508,6 @@ impl MenuItem {
     pub fn label(&self) -> &str;
 }
 // impl Debug
-
-/// The open menus (one menu system is open at a time; [`Env`] owns the popup).
-pub struct MenuPopup { /* private fields */ }
-impl MenuPopup {
-    /// Whether a menu is open.
-    pub fn is_open(&self) -> bool;
-    /// Number of open levels (menu plus submenus).
-    pub fn depth(&self) -> usize;
-    /// The highlighted item of each open level.
-    pub fn highlighted(&self) -> Vec<Option<usize>>;
-    /// The rect of each open level, in window coordinates.
-    pub fn rects(&self) -> Vec<Rect>;
-    /// Semantics of the deepest level: `Menu` with item parts.
-    pub fn semantics(&self) -> Option<Semantics>;
-}
-// impl Debug, Render
-
-/// Delay before hovering an item opens its submenu (or closes another).
-pub const SUBMENU_DELAY: f32 = 0.2;
-
-/// Close every level; the keyboard goes back to where it was.
-pub fn close_menu(env: &Env, app: &mut App);
-
-/// Shortcut text of a keystroke in words (`Ctrl+Shift+Z`, `F10`, `Del`); see [`format_keystroke_as`].
-pub fn format_keystroke(k: &Keystroke) -> String;
-
-/// Shortcut text of a keystroke in the convention `labels`:
-pub fn format_keystroke_as(k: &Keystroke, labels: KeyLabels) -> String;
-
-/// Open `menu` at `anchor`; it takes keyboard focus (returned on close) and fades in.
-pub fn open_menu(
-    env: &Env,
-    app: &mut App,
-    menu: Menu,
-    anchor: MenuAnchor,
-) -> View<MenuPopup>;
-
-/// Open `menu` at `anchor` for the keyboard: its first enabled item is highlighted and it appears at once, without the fade.
-pub fn open_menu_by_keyboard(
-    env: &Env,
-    app: &mut App,
-    menu: Menu,
-    anchor: MenuAnchor,
-) -> View<MenuPopup>;
-
-/// Open `menu` at `anchor` for a pointer that rests there.
-pub fn open_menu_on_rest(
-    env: &Env,
-    app: &mut App,
-    menu: Menu,
-    anchor: MenuAnchor,
-) -> View<MenuPopup>;
-
-/// Where a menu opens below an anchor (a menu bar title or button): its leading edge on the anchor's, or, when that would run past the right edge of the viewport, its trailing edge on the anchor's (a button near the right edge); above the anch...
-pub fn place_below(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect;
-
-/// Where a menu opens below an anchor with its trailing edge on the anchor's ([`MenuAnchor::BelowTrailing`]); above if there is no room below; clamped.
-pub fn place_below_trailing(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect;
-
-/// Where a menu of `size` opens at the pointer `at`: to the right and below, flipped left / up when it would leave the viewport, then clamped into it.
-pub fn place_menu(at: Point, size: Vec2, viewport: Vec2) -> Rect;
-
-/// Where a submenu opens next to its item: to the right (overlapping the parent's padding), else to the left; top item aligned with the parent item; clamped.
-pub fn place_submenu(item: Rect, size: Vec2, viewport: Vec2) -> Rect;
-
-/// The shortcut text of `action` in words: its last global binding in `keymap` (see [`shortcut_for_as`]).
-pub fn shortcut_for(keymap: &Keymap, action: &str) -> Option<String>;
-
-/// The shortcut text of `action` in the convention `labels` (menus use [`App::key_labels`]).
-pub fn shortcut_for_as(
-    keymap: &Keymap,
-    action: &str,
-    labels: KeyLabels,
-) -> Option<String>;
 
 /// Motion scope of canvas zoom (`[overrides.canvas]`).
 pub const CANVAS_SCOPE: &str = "canvas";
