@@ -254,7 +254,9 @@ keyboard between its name and the Window menu. Who does what:
 - **What is not trusted.** An app's menus are cut at 32 titles, 2000 items,
   8 levels and 256 letters, and its words are cleaned as titles are. Only the program that
   registered menus can take them back, and it is known by its process, which
-  the bus says.
+  the bus says. At most 64 windows are registered by one connection and 1024 in
+  all; a program that makes many connections can use these up, and then only
+  apps that register are without menus until it ends.
 - **The app keeps the keyboard** while a menu of Livspeil's is open, as on
   macOS: the menu hears the keys, and the app is not told that it lost them
   (`Env::keys_return_to`). Told so, it would hear what is chosen, on the bus,
