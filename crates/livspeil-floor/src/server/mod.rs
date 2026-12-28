@@ -357,6 +357,15 @@ pub enum FromFloor {
         /// Whether it wants to be fullscreen.
         fullscreen: bool,
     },
+    /// A window asks to be put away (`xdg_toplevel.set_minimized`, an X11
+    /// window's change to iconic), or an X11 one to be shown again. Live does
+    /// it or not, and says how it is with [`ToFloor::Minimized`].
+    Minimized {
+        /// The window.
+        window: WindowId,
+        /// Whether it is to be put away.
+        minimized: bool,
+    },
     /// A pointer constraint of a window became active (the window has the
     /// pointer and the keyboard), or the active one ended. While one is
     /// active Live holds the real pointer for it and sends relative
@@ -610,6 +619,14 @@ pub enum ToFloor {
         resizing: bool,
         /// It fills the output without a frame (`fullscreen`).
         fullscreen: bool,
+    },
+    /// Whether a window is put away. An X11 window is told
+    /// (`_NET_WM_STATE_HIDDEN`): it may have asked for it and waits.
+    Minimized {
+        /// The window.
+        window: WindowId,
+        /// Whether it is.
+        minimized: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),

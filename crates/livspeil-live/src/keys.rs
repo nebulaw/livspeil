@@ -111,6 +111,7 @@ pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
         "shift-f",
         Act::Focused(Command::ToggleFullscreen),
     ),
+    ("desk.minimize", "m", Act::Focused(Command::Minimize)),
     (CLOSE, "q", Act::Focused(Command::Close)),
     (FLOAT, "v", Act::Focused(Command::ToggleFloat)),
     ("desk.layout.next", "l", Act::NextLayout),

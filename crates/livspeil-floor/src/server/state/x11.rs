@@ -294,6 +294,14 @@ impl ServerState {
         }
     }
 
+    /// X11 window `id` is put away, or no longer ([`ToFloor::Minimized`]).
+    pub(super) fn tell_minimized(&self, id: WindowId, minimized: bool) {
+        let window = self.window(id).and_then(|w| w.x11());
+        if let Some(Err(e)) = window.map(|x| x.set_suspended(minimized)) {
+            tracing::debug!("floor server: cannot tell an X11 window it is hidden: {e}");
+        }
+    }
+
     /// Tell Live where overlay `index` is, at `size` if X11 has none.
     pub(super) fn tell_overlay(&mut self, index: usize, size: (u32, u32)) {
         let w = &self.windows[index];
@@ -573,6 +581,14 @@ impl XwmHandler for ServerState {
 
     fn unfullscreen_request(&mut self, _xwm: XwmId, window: X11Surface) {
         self.ask_fullscreen(&Shell::X11(window), false);
+    }
+
+    fn minimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.ask_minimized(&Shell::X11(window), true);
+    }
+
+    fn unminimize_request(&mut self, _xwm: XwmId, window: X11Surface) {
+        self.ask_minimized(&Shell::X11(window), false);
     }
 
     fn resize_request(

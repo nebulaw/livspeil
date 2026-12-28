@@ -279,7 +279,7 @@ impl Desktop {
     }
 
     /// Every shown surface, from back to front: those on the shown
-    /// workspace.
+    /// workspace that are not minimized.
     pub fn stack(&self) -> impl Iterator<Item = &Surface> {
         self.stack_on(self.shown)
     }
@@ -290,7 +290,7 @@ impl Desktop {
     /// workspace whatever their layers.
     pub fn stack_on(&self, index: usize) -> impl Iterator<Item = &Surface> {
         let ws = self.workspaces.get(index).map(|w| w.id);
-        let on = move |s: &&Surface| Some(s.workspace) == ws;
+        let on = move |s: &&Surface| Some(s.workspace) == ws && !s.minimized;
         let all = self
             .layers
             .iter()
@@ -299,6 +299,12 @@ impl Desktop {
             .filter(on);
         let full = all.clone().filter(|s| s.is_fullscreen());
         all.filter(|s| !s.is_fullscreen()).chain(full)
+    }
+
+    /// The windows that are put away, of every workspace.
+    pub fn minimized(&self) -> impl Iterator<Item = &Surface> {
+        let all = self.surfaces.iter().map(|(_, s)| s);
+        all.filter(|s| s.minimized)
     }
 
     /// The surface `id`, if it exists.
@@ -420,14 +426,26 @@ impl Desktop {
         if self.layout_locked && command.changes_layout() {
             return Err(Refused::LayoutLocked);
         }
+        if let Some(id) = command.needs_shown()
+            && self.window(id)?.minimized
+        {
+            return Err(Refused::Minimized(id));
+        }
         match command {
             Command::Focus(id) => {
                 // A window on another workspace is shown there, as macOS
                 // does when an application is chosen.
-                let ws = self.window(id)?.workspace;
+                let s = self.window(id)?;
+                let (ws, away) = (s.workspace, s.minimized);
+                if away && self.layout_locked {
+                    return Err(Refused::LayoutLocked);
+                }
                 let index = self.index_of(ws);
                 if index != self.shown {
                     self.show_workspace(index)?;
+                }
+                if away {
+                    self.unminimize(id);
                 }
                 self.set_focus(Some(id));
             }
@@ -507,6 +525,10 @@ impl Desktop {
                     self.enter_fullscreen(id);
                 }
             }
+            Command::Minimize(id) => {
+                self.window(id)?;
+                self.minimize(id);
+            }
             Command::Close(id) => {
                 let s = self.window(id)?;
                 let client = s.owner;
@@ -537,7 +559,7 @@ impl Desktop {
         let valid = self
             .focus
             .and_then(|f| self.surfaces.get(f))
-            .is_some_and(|s| s.workspace == shown);
+            .is_some_and(|s| s.workspace == shown && !s.minimized);
         if valid {
             return;
         }
@@ -676,6 +698,21 @@ impl Desktop {
                 }
                 Reply::Done
             }
+            Request::SetMinimized { surface, minimized } => {
+                let s = self.owned(client, *surface)?;
+                if s.is_fullscreen() {
+                    return Err(Refused::Fullscreen(*surface));
+                }
+                if *minimized {
+                    self.minimize(*surface);
+                } else if s.minimized {
+                    if let Some(s) = self.surfaces.get_mut(*surface) {
+                        s.attention = true;
+                    }
+                    self.emit(Event::Changed(*surface));
+                }
+                Reply::Done
+            }
             Request::Destroy(surface) => {
                 self.owned(client, *surface)?;
                 self.remove_surface(*surface);
@@ -768,6 +805,7 @@ impl Desktop {
                 menu: None,
                 attention: false,
                 closing: false,
+                minimized: false,
                 ruled: Vec::new(),
                 floated: floating,
                 born,
@@ -922,7 +960,9 @@ impl Desktop {
                 if matches!(state, WindowState::Filled { .. }) {
                     let _ = self.restore(id);
                 }
-                if self.surfaces.get(id).is_some_and(Surface::is_tiled) {
+                // Also one that is minimized, and waits for its tile.
+                let state = self.surfaces.get(id).map(|s| s.state);
+                if state == Some(WindowState::Tiled) {
                     self.untile(id);
                     // A size the rule gives is centred; else where it last
                     // floated, or centred at its size.
@@ -950,7 +990,10 @@ impl Desktop {
                     && self.has_room(i, &[id])
                 {
                     self.set_state(id, WindowState::Tiled);
-                    self.add_tile(i, id);
+                    // One that is minimized has its tile when it is shown.
+                    if !self.surfaces.get(id).is_some_and(|s| s.minimized) {
+                        self.add_tile(i, id);
+                    }
                 }
             }
         }
@@ -1183,7 +1226,8 @@ impl Desktop {
         if layout == Layout::Dwindle {
             let mut tiles = self.workspaces[i].tiles.clone();
             let surfaces = &self.surfaces;
-            for &w in &windows {
+            let shown = |w: &&SurfaceId| !surfaces.get(**w).is_some_and(|s| s.minimized);
+            for &w in windows.iter().filter(shown) {
                 tiles
                     .insert(self.area, GAP, w, |x| rank(surfaces, x))
                     .map_err(|Full| Refused::TilesFull)?;
@@ -1352,7 +1396,10 @@ impl Desktop {
         let back = self
             .fullscreen_on(ws)
             .or(self.workspaces[index].last_focus)
-            .filter(|&f| self.surfaces.get(f).is_some_and(|s| s.workspace == ws))
+            .filter(|&f| {
+                let s = self.surfaces.get(f);
+                s.is_some_and(|s| s.workspace == ws && !s.minimized)
+            })
             .or_else(|| self.shown_windows().last().copied());
         self.focus = None;
         match back {
@@ -1397,7 +1444,7 @@ impl Desktop {
         let Some(s) = self.surfaces.get(id) else {
             return;
         };
-        let (state, from) = (s.state, self.index_of(s.workspace));
+        let (state, away, from) = (s.state, s.minimized, self.index_of(s.workspace));
         self.workspaces[from].tiles.remove(id);
         let tiling = self.workspaces[index].layout == Layout::Dwindle && !float;
         let target = self.workspaces[index].id;
@@ -1405,15 +1452,9 @@ impl Desktop {
             s.workspace = target;
         }
         let was_tiled = state == WindowState::Tiled;
-        // Without room (which callers check first) it floats there.
-        let tiled = tiling && {
-            let area = self.area;
-            let surfaces = &self.surfaces;
-            self.workspaces[index]
-                .tiles
-                .insert(area, GAP, id, |x| rank(surfaces, x))
-                .is_ok()
-        };
+        // Without room (which callers check first) it floats there. One that
+        // is minimized has its tile when it is shown again.
+        let tiled = tiling && (away || self.insert_tile(index, id));
         let state = match (state, tiled) {
             (WindowState::Filled { restore, .. }, t) => WindowState::Filled { restore, tiled: t },
             (
@@ -1614,24 +1655,80 @@ impl Desktop {
         let Some(ws) = self.workspaces.get(index) else {
             return true;
         };
+        // What is minimized takes no room.
+        let shown = |id: &SurfaceId| !self.surfaces.get(*id).is_some_and(|s| s.minimized);
+        let new: Vec<SurfaceId> = new.iter().copied().filter(shown).collect();
         ws.layout != Layout::Dwindle
             || ws
                 .tiles
-                .has_room(self.area, GAP, new, |x| rank(&self.surfaces, x))
+                .has_room(self.area, GAP, &new, |x| rank(&self.surfaces, x))
     }
 
     /// Tile window `id` on the workspace at `index`, whose room the caller
     /// has checked, and lay the tiles out. Without room it floats.
     fn add_tile(&mut self, index: usize, id: SurfaceId) {
-        let area = self.area;
-        let surfaces = &self.surfaces;
-        let added = self.workspaces[index]
-            .tiles
-            .insert(area, GAP, id, |x| rank(surfaces, x));
-        if added.is_err() {
+        if !self.insert_tile(index, id) {
             self.set_state(id, WindowState::Floating);
         }
         self.relayout(index);
+    }
+
+    /// Make room for window `id` among the tiles of the workspace at `index`,
+    /// and whether there was some.
+    fn insert_tile(&mut self, index: usize, id: SurfaceId) -> bool {
+        let (area, surfaces) = (self.area, &self.surfaces);
+        let tiles = &mut self.workspaces[index].tiles;
+        tiles.insert(area, GAP, id, |x| rank(surfaces, x)).is_ok()
+    }
+
+    /// Put window `id` away: its tile closes up, and the front window has the
+    /// keyboard if it had it.
+    fn minimize(&mut self, id: SurfaceId) {
+        if self.surfaces.get(id).is_none_or(|s| s.minimized) {
+            return;
+        }
+        self.leave_fullscreen(id);
+        self.untile(id);
+        if let Some(s) = self.surfaces.get_mut(id) {
+            s.minimized = true;
+        }
+        self.emit(Event::Changed(id));
+        // Who has the keyboard now is settled with every change.
+    }
+
+    /// Show window `id` again, as it was placed. A tile is a tile again, next
+    /// to the one used last; without room for it, it floats.
+    fn unminimize(&mut self, id: SurfaceId) {
+        let Some(s) = self.surfaces.get_mut(id) else {
+            return;
+        };
+        s.minimized = false;
+        let (state, workspace) = (s.state, s.workspace);
+        let index = self.index_of(workspace);
+        self.emit(Event::Changed(id));
+        match state {
+            WindowState::Tiled => {
+                if self.insert_tile(index, id) {
+                    self.relayout(index);
+                } else {
+                    let place = self.floated_place(id);
+                    self.set_rect(id, place, Some(WindowState::Floating));
+                }
+            }
+            WindowState::Filled {
+                restore,
+                tiled: true,
+            } => {
+                if self.insert_tile(index, id) {
+                    self.relayout(index);
+                } else {
+                    let tiled = false;
+                    self.set_state(id, WindowState::Filled { restore, tiled });
+                }
+            }
+            WindowState::Floating | WindowState::Filled { .. } | WindowState::Fullscreen { .. } => {
+            }
+        }
     }
 
     /// Put the tiles of the workspace at `index` where its layout says.
@@ -1671,14 +1768,17 @@ impl Desktop {
             .collect()
     }
 
-    /// The windows on the shown workspace, from back to front (a
+    /// The windows shown on the shown workspace, from back to front (a
     /// fullscreen one in front).
     fn shown_windows(&self) -> Vec<SurfaceId> {
         let shown = self.shown_id();
         let (mut windows, full): (Vec<SurfaceId>, Vec<SurfaceId>) = self
             .windows()
             .into_iter()
-            .filter(|&w| self.surfaces.get(w).is_some_and(|s| s.workspace == shown))
+            .filter(|&w| {
+                let s = self.surfaces.get(w);
+                s.is_some_and(|s| s.workspace == shown && !s.minimized)
+            })
             .partition(|&w| !self.surfaces.get(w).is_some_and(Surface::is_fullscreen));
         windows.extend(full);
         windows
@@ -1801,10 +1901,15 @@ impl Desktop {
         }
         if let Some(id) = focus {
             self.raise(id);
-            self.clock += 1;
+            // Who has the keyboard already was the last to get it.
+            if self.focus != focus {
+                self.clock += 1;
+            }
             let clock = self.clock;
             if let Some(s) = self.surfaces.get_mut(id) {
-                s.focused = clock;
+                if self.focus != focus {
+                    s.focused = clock;
+                }
                 if s.attention {
                     s.attention = false;
                     self.emit(Event::Changed(id));

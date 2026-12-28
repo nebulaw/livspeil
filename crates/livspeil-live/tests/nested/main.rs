@@ -2039,6 +2039,34 @@ fn n74_an_app_goes_fullscreen_over_the_whole_window_without_a_frame() {
 }
 
 #[test]
+fn n278_an_app_puts_its_window_away_and_the_person_shows_it_again() {
+    let mut fx = fx();
+    let i = fx.open("one");
+    let id = fx.id("one");
+    let state = |fx: &Fx| fx.desktop().surface(id).cloned().expect("the window");
+    fx.client(i).set_minimized();
+    fx.until("put away", |fx| state(fx).is_minimized());
+    assert_ne!(fx.desktop().focus(), Some(id));
+    fx.until("no keyboard", |fx| !fx.client(i).keyboard_focus);
+    fx.command(Command::Focus(id));
+    fx.until("the keyboard", |fx| fx.client(i).keyboard_focus);
+    assert!(!state(&fx).is_minimized());
+    // Over the whole screen it is not put away by itself: games do that when
+    // they lose the keyboard.
+    fx.command(Command::ToggleFullscreen(id));
+    let full = |fx: &Fx| {
+        let state = fx.client(i).state;
+        state.is_some_and(|s| s.contains(XdgState::FULLSCREEN))
+    };
+    fx.until("fullscreen", full);
+    fx.client(i).set_minimized();
+    for _ in 0..20 {
+        fx.step();
+    }
+    assert!(state(&fx).is_fullscreen() && !state(&fx).is_minimized());
+}
+
+#[test]
 fn n75_mod_shift_f_makes_the_focused_window_fullscreen_and_back() {
     let mut fx = fx();
     let i = fx.open("one");

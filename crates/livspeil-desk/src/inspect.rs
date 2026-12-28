@@ -87,6 +87,9 @@ fn inspect_surface(s: &Surface, out: &mut Inspector<'_>) {
             if s.wants_attention() {
                 out.row("attention", "wanted");
             }
+            if s.is_minimized() {
+                out.row("minimized", "put away");
+            }
             if s.is_closing() {
                 out.row("closing", "asked");
             }

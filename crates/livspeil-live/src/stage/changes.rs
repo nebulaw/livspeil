@@ -27,7 +27,8 @@ use super::strip::Strip;
 
 /// How small a window is when it starts to open or ends closing.
 const SHRUNK: f32 = 0.92;
-/// How far a window sent to another workspace slides toward it.
+/// How far a window sent to another workspace slides toward it, and one that
+/// is minimized toward the dock.
 const SENT: f32 = 48.0;
 /// How far the workspace goes toward where a key could not take the window.
 const NUDGE: f32 = 8.0;
@@ -51,6 +52,9 @@ pub(crate) struct Desk {
 pub(crate) struct Space {
     pub(crate) id: WorkspaceId,
     pub(crate) windows: Vec<(SurfaceId, Rect)>,
+    /// The windows on it that are minimized, and where they are when they are
+    /// shown again.
+    pub(crate) minimized: Vec<(SurfaceId, Rect)>,
 }
 
 impl Desk {
@@ -59,12 +63,17 @@ impl Desk {
             let stack = desktop.stack_on(i);
             stack.map(|s: &Surface| (s.id(), s.rect())).collect()
         };
+        let minimized = |id| {
+            let its = desktop.minimized().filter(move |s| s.workspace() == id);
+            its.map(|s| (s.id(), s.rect())).collect()
+        };
         let spaces = desktop.workspaces().iter().enumerate();
         Desk {
             spaces: spaces
                 .map(|(i, w)| Space {
                     id: w.id(),
                     windows: windows(i),
+                    minimized: minimized(w.id()),
                 })
                 .collect(),
             shown: desktop.shown_workspace(),
@@ -177,8 +186,10 @@ struct Placed {
     rect: Rect,
     /// Whether the pointer has it: the desktop's place waits until it is let go.
     grip: Grip,
-    /// On its way out of the workspace it was sent from.
+    /// On its way out of the workspace it was sent from, or minimized.
     away: Option<Away>,
+    /// It is minimized: once it is gone it is nowhere, until it is shown again.
+    minimized: bool,
 }
 
 /// What the pointer has of a window.
@@ -345,6 +356,12 @@ impl Placed {
     fn is_held(&self) -> bool {
         self.grip != Grip::Free
     }
+
+    /// Whether it is where the desktop has it, or on its way there: the
+    /// pointer can take it.
+    fn is_there(&self) -> bool {
+        self.away.is_none() && !self.minimized
+    }
 }
 
 /// Whether the window of `node` stands still, whatever workspaces do.
@@ -359,10 +376,13 @@ impl Book {
     }
 
     /// The workspace window `id` is seen in: until it is gone from there,
-    /// the one it was sent from.
+    /// the one it was sent from; none for one that is minimized.
     pub(super) fn space(&self, id: SurfaceId) -> Option<WorkspaceId> {
         let p = self.windows.get(&id)?;
-        Some(p.away.map_or(p.space, |away| away.from))
+        match p.away {
+            Some(away) => Some(away.from),
+            None => (!p.minimized).then_some(p.space),
+        }
     }
 
     pub(super) fn is_leaving(&self, id: SurfaceId) -> bool {
@@ -439,6 +459,10 @@ impl Book {
                 there.insert(id);
                 self.window(id, rect, space.id, turn, &order, moves, tree, &mut out);
             }
+            for &(id, rect) in &space.minimized {
+                there.insert(id);
+                self.minimize(id, rect, space.id, turn, moves, tree, &mut out);
+            }
         }
         let closed: Vec<SurfaceId> = self
             .windows
@@ -458,6 +482,86 @@ impl Book {
         }
         self.go_on(&mut out);
         out
+    }
+
+    /// Window `id` of `space` is minimized, and has its place at `rect` when it
+    /// is shown again. It goes toward the dock and fades, as one that is sent
+    /// to another workspace goes toward that.
+    #[allow(clippy::too_many_arguments)] // one fact each, used together once
+    fn minimize(
+        &mut self,
+        id: SurfaceId,
+        rect: Rect,
+        space: WorkspaceId,
+        turn: Turn,
+        moves: Moves,
+        tree: &Tree,
+        out: &mut Vec<Change>,
+    ) {
+        let Some(group) = self.strip.group(space) else {
+            return;
+        };
+        let Some(p) = self.windows.get_mut(&id) else {
+            // It was so before anybody looked.
+            let node = self.names.node();
+            out.push(Change::Create {
+                node,
+                parent: group,
+                content: Content::Surface(ContentId(node.0)),
+            });
+            let placed = Placed {
+                node,
+                space,
+                rect,
+                grip: Grip::Free,
+                away: None,
+                minimized: true,
+            };
+            self.windows.insert(id, placed);
+            nowhere(node, rect, out);
+            return;
+        };
+        let was = std::mem::replace(
+            p,
+            Placed {
+                space,
+                rect,
+                grip: Grip::Free,
+                minimized: true,
+                ..*p
+            },
+        );
+        if was.minimized {
+            if was.space != space && p.away.is_none() {
+                out.push(Change::Reparent {
+                    node: p.node,
+                    parent: group,
+                });
+            }
+            return;
+        }
+        if was.is_held() {
+            out.push(now(p.node, Prop::Dim(0.0)));
+        }
+        let seen = was.away.is_none() && was.space == turn.shown && !turn.switched;
+        if !seen {
+            // Nobody sees it, or it is already on its way out.
+            if was.away.is_none() {
+                out.push(Change::Reparent {
+                    node: p.node,
+                    parent: group,
+                });
+                nowhere(p.node, rect, out);
+            }
+            return;
+        }
+        let tag = self.names.tag();
+        p.away = Some(Away {
+            from: was.space,
+            tag,
+        });
+        let by = moves.send.then_some(Vec2::new(0.0, SENT));
+        go(p.node, by, tag, tree, out);
     }
 
     /// Window `id` is on `space` at `rect`.
@@ -494,6 +598,7 @@ impl Book {
                 rect,
                 grip: Grip::Free,
                 away: None,
+                minimized: false,
             };
             self.windows.insert(id, placed);
             return;
@@ -503,6 +608,7 @@ impl Book {
             Placed {
                 space,
                 rect,
+                minimized: false,
                 grip: if p.space == space { p.grip } else { Grip::Free },
                 ..*p
             },
@@ -510,6 +616,13 @@ impl Book {
         let node = p.node;
         if was.is_held() && !p.is_held() {
             out.push(now(node, Prop::Dim(0.0)));
+        }
+        if was.minimized && was.away.is_none() {
+            land(node, group, rect, out);
+            if here {
+                come(node, moves, out);
+            }
+            return;
         }
         match was.away {
             // Sent back before it was gone: it turns round.
@@ -552,17 +665,10 @@ impl Book {
                     from: was.space,
                     tag,
                 });
-                // First: what leaves goes on from where it is seen, whatever
-                // `interrupt` says.
-                out.push(flags(node, NodeFlags::INERT));
-                stop(node, ChangeKind::Send, tree, out);
-                if moves.send {
-                    let at = |w| order.iter().position(|o| *o == w);
-                    let side = if at(space) < at(was.space) { -1.0 } else { 1.0 };
-                    let by = Prop::Translate(Vec2::new(side * SENT, 0.0));
-                    out.push(animate(node, by, ChangeKind::Send));
-                }
-                out.push(tagged(node, Prop::Opacity(0.0), ChangeKind::Send, tag));
+                let at = |w| order.iter().position(|o| *o == w);
+                let side = if at(space) < at(was.space) { -1.0 } else { 1.0 };
+                let by = moves.send.then_some(Vec2::new(side * SENT, 0.0));
+                go(node, by, tag, tree, out);
             }
             None => match turn.gone {
                 // Its workspace was removed: it stays where it is seen while
@@ -604,6 +710,9 @@ impl Book {
                 p.away = None;
                 self.arrived = true;
                 land(p.node, group, p.rect, out);
+                if p.minimized {
+                    nowhere(p.node, p.rect, out);
+                }
             }
         }
     }
@@ -640,7 +749,7 @@ impl Book {
         // Windows that stand still: the slide brings the rest beside them, and
         // does not wait.
         let beside = self.windows.values().any(|p| is_still(tree, p.node));
-        let p = self.windows.get_mut(&id).filter(|p| p.away.is_none())?;
+        let p = self.windows.get_mut(&id).filter(|p| p.is_there())?;
         p.grip = if aside { Grip::Moved } else { Grip::Edge };
         let mut out = Vec::new();
         let slides = self.strip.is_sliding() && self.strip.shown() == Some(p.space);
@@ -672,7 +781,7 @@ impl Book {
     }
 
     fn put(&mut self, id: SurfaceId, rect: Rect, grip: Grip) -> Vec<Change> {
-        let Some(p) = self.windows.get_mut(&id).filter(|p| p.away.is_none()) else {
+        let Some(p) = self.windows.get_mut(&id).filter(|p| p.is_there()) else {
             return Vec::new();
         };
         p.grip = grip;
@@ -831,7 +940,7 @@ fn open(node: NodeId, moves: Moves, out: &mut Vec<Change>) {
 fn close(p: Placed, turn: Turn, moves: Moves, tree: &Tree, out: &mut Vec<Change>) {
     let node = p.node;
     if p.away.is_none() {
-        if p.space != turn.shown || turn.switched {
+        if p.minimized || p.space != turn.shown || turn.switched {
             out.push(Change::Remove { node });
             return;
         }
@@ -844,6 +953,33 @@ fn close(p: Placed, turn: Turn, moves: Moves, tree: &Tree, out: &mut Vec<Change>
         out.push(animate(node, Prop::Opacity(0.0), ChangeKind::Close));
     }
     out.push(Change::Retire { node });
+}
+
+/// The window goes away by `by`, if that may be seen, and fades. Its arrival
+/// has `tag`. First of all it goes on from where it is seen, whatever
+/// `interrupt` says.
+fn go(node: NodeId, by: Option<Vec2>, tag: Tag, tree: &Tree, out: &mut Vec<Change>) {
+    out.push(flags(node, NodeFlags::INERT));
+    stop(node, ChangeKind::Send, tree, out);
+    out.extend(by.map(|by| animate(node, Prop::Translate(by), ChangeKind::Send)));
+    out.push(tagged(node, Prop::Opacity(0.0), ChangeKind::Send, tag));
+}
+
+/// The window was minimized and comes back to its place, from where it went.
+fn come(node: NodeId, moves: Moves, out: &mut Vec<Change>) {
+    if moves.send {
+        out.push(now(node, Prop::Translate(Vec2::new(0.0, SENT))));
+        out.push(animate(node, Prop::Translate(Vec2::ZERO), ChangeKind::Send));
+    }
+    out.push(now(node, Prop::Opacity(0.0)));
+    out.push(animate(node, Prop::Opacity(1.0), ChangeKind::Send));
+}
+
+/// The window is not seen, and takes no input.
+fn nowhere(node: NodeId, rect: Rect, out: &mut Vec<Change>) {
+    at_rest(node, rect, out);
+    out.push(now(node, Prop::Opacity(0.0)));
+    out.push(flags(node, NodeFlags::INERT));
 }
 
 /// The window goes nowhere any more: it stays where it is seen, its speed

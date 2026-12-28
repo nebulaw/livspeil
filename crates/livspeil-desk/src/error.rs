@@ -42,6 +42,8 @@ pub enum Refused {
     /// A fullscreen window is placed by being fullscreen; it leaves
     /// fullscreen first.
     Fullscreen(SurfaceId),
+    /// A minimized window is not shown; it is given the focus first.
+    Minimized(SurfaceId),
     /// Only the window with the keyboard focus may go fullscreen.
     NotFocused(SurfaceId),
     /// There is no workspace at this position.
@@ -77,6 +79,7 @@ impl fmt::Display for Refused {
             Refused::Filled(s) => write!(f, "{s} fills the workspace"),
             Refused::Tiled(s) => write!(f, "{s} is tiled"),
             Refused::Fullscreen(s) => write!(f, "{s} is fullscreen"),
+            Refused::Minimized(s) => write!(f, "{s} is minimized"),
             Refused::NotFocused(s) => write!(f, "{s} does not have the focus"),
             Refused::UnknownWorkspace(i) => write!(f, "there is no workspace {}", i + 1),
             Refused::LastWorkspace => write!(f, "the last workspace stays"),

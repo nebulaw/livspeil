@@ -180,6 +180,8 @@ pub enum Command {
     ToggleFill(SurfaceId),
     /// Make the window fullscreen and give it the focus, or end its fullscreen (desk spec, slice N3).
     ToggleFullscreen(SurfaceId),
+    /// Put the window away: it is not shown and has no tile, and stays on its workspace, as it was placed, until it is given the focus.
+    Minimize(SurfaceId),
     /// Ask the window's client to close it.
     Close(SurfaceId),
     /// Remove the window without asking its client.
@@ -302,6 +304,13 @@ pub enum Request {
         /// Whether it wants to be fullscreen.
         fullscreen: bool,
     },
+    /// Put one of its windows away, or ask for it to be shown again.
+    SetMinimized {
+        /// The window.
+        surface: SurfaceId,
+        /// Whether it is to be put away.
+        minimized: bool,
+    },
     /// Close one of its windows.
     Destroy(SurfaceId),
 }
@@ -339,10 +348,12 @@ impl Desktop {
     pub fn workspaces(&self) -> &[Workspace];
     /// The position of the shown workspace.
     pub fn shown_workspace(&self) -> usize;
-    /// Every shown surface, from back to front: those on the shown workspace.
+    /// Every shown surface, from back to front: those on the shown workspace that are not minimized.
     pub fn stack(&self) -> impl Iterator<Item = &Surface>;
     /// The surfaces on the workspace at `index`, from back to front (none for a position past the last).
     pub fn stack_on(&self, index: usize) -> impl Iterator<Item = &Surface>;
+    /// The windows that are put away, of every workspace.
+    pub fn minimized(&self) -> impl Iterator<Item = &Surface>;
     /// The surface `id`, if it exists.
     pub fn surface(&self, id: SurfaceId) -> Option<&Surface>;
     /// The window that has the keyboard.
@@ -423,6 +434,8 @@ pub enum Refused {
     Tiled(SurfaceId),
     /// A fullscreen window is placed by being fullscreen; it leaves fullscreen first.
     Fullscreen(SurfaceId),
+    /// A minimized window is not shown; it is given the focus first.
+    Minimized(SurfaceId),
     /// Only the window with the keyboard focus may go fullscreen.
     NotFocused(SurfaceId),
     /// There is no workspace at this position.
@@ -713,7 +726,7 @@ impl Surface {
     pub fn rect(&self) -> Rect;
     /// How it is placed.
     pub fn state(&self) -> WindowState;
-    /// Whether it is a tile (and not filling the workspace).
+    /// Whether it is a tile (and not filling the workspace, nor minimized).
     pub fn is_tiled(&self) -> bool;
     /// Whether it fills the workspace.
     pub fn is_filled(&self) -> bool;
@@ -729,6 +742,12 @@ impl Surface {
     pub fn floated(&self) -> Rect;
     /// Whether its client asked for attention since it last had focus.
     pub fn wants_attention(&self) -> bool;
+    /// Whether it is put away: on its workspace, and not shown.
+    pub fn is_minimized(&self) -> bool;
+    /// The desktop's clock when it opened: of two windows the one with the smaller number was there first.
+    pub fn opened(&self) -> u64;
+    /// The desktop's clock when it last had the focus: of two windows the one with the larger number was used last (0 if it never had it).
+    pub fn last_used(&self) -> u64;
     /// Whether its client was asked to close it and has not answered.
     pub fn is_closing(&self) -> bool;
 }

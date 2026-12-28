@@ -26,6 +26,7 @@ enum Op {
     AskSize(u8, u8, f32, f32),
     Attention(u8, u8),
     Fullscreen(u8, u8, bool),
+    Minimized(u8, u8, bool),
     Destroy(u8, u8),
     Cmd(CmdOp),
     Area(f32, f32),
@@ -51,6 +52,7 @@ enum CmdOp {
     Send(u8, u8),
     ToggleFill(u8),
     ToggleFullscreen(u8),
+    Minimize(u8),
     Close(u8),
     ForceClose(u8),
 }
@@ -104,6 +106,7 @@ fn cmd() -> impl Strategy<Value = CmdOp> {
         (any::<u8>(), any::<u8>()).prop_map(|(s, w)| CmdOp::Send(s, w)),
         any::<u8>().prop_map(CmdOp::ToggleFill),
         any::<u8>().prop_map(CmdOp::ToggleFullscreen),
+        any::<u8>().prop_map(CmdOp::Minimize),
         any::<u8>().prop_map(CmdOp::Close),
         any::<u8>().prop_map(CmdOp::ForceClose),
     ]
@@ -119,6 +122,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => (any::<u8>(), any::<u8>(), coord(), coord()).prop_map(|(c, s, w, h)| Op::AskSize(c, s, w, h)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Attention(c, s)),
         1 => (any::<u8>(), any::<u8>(), any::<bool>()).prop_map(|(c, s, f)| Op::Fullscreen(c, s, f)),
+        1 => (any::<u8>(), any::<u8>(), any::<bool>()).prop_map(|(c, s, m)| Op::Minimized(c, s, m)),
         1 => (any::<u8>(), any::<u8>()).prop_map(|(c, s)| Op::Destroy(c, s)),
         10 => cmd().prop_map(Op::Cmd),
         1 => (100.0f32..2500.0, 100.0f32..1600.0).prop_map(|(w, h)| Op::Area(w, h)),
@@ -198,6 +202,7 @@ fn to_command(seen: &Seen, c: &CmdOp) -> Option<Command> {
         },
         CmdOp::ToggleFill(i) => Command::ToggleFill(s(i)?),
         CmdOp::ToggleFullscreen(i) => Command::ToggleFullscreen(s(i)?),
+        CmdOp::Minimize(i) => Command::Minimize(s(i)?),
         CmdOp::Close(i) => Command::Close(s(i)?),
         CmdOp::ForceClose(i) => Command::ForceClose(s(i)?),
     })
@@ -289,6 +294,24 @@ fn check(d: &Desktop, seen: &Seen, events: &[Event]) -> Result<(), String> {
             .iter()
             .find(|w| w.id() == s.workspace())
             .map(|w| w.layout());
+        // What is minimized is in no stack and has no tile.
+        if s.is_minimized() {
+            for i in 0..n {
+                if d.stack_on(i).any(|s| s.id() == id) {
+                    return Err(format!("{id} is minimized and shown"));
+                }
+                if d.tiles_on(i).iter().any(|&(t, _)| t == id) {
+                    return Err(format!("{id} is minimized and has a tile"));
+                }
+            }
+            if s.is_fullscreen() {
+                return Err(format!("{id} is minimized and fullscreen"));
+            }
+            if s.state() == WindowState::Tiled && layout != Some(Layout::Dwindle) {
+                return Err(format!("{id} waits for a tile on {layout:?}"));
+            }
+            continue;
+        }
         match s.state() {
             WindowState::Filled { .. } => {
                 if r != area {
@@ -418,6 +441,7 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
             | Op::SetAppId(c, s, _)
             | Op::Attention(c, s)
             | Op::Fullscreen(c, s, _)
+            | Op::Minimized(c, s, _)
             | Op::AskSize(c, s, _, _)
             | Op::Destroy(c, s) => {
                 if let (Some(c), Some(s)) = (seen.client(*c), seen.surface(*s)) {
@@ -444,6 +468,14 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                                 fullscreen: *f,
                             },
                             true,
+                        ),
+                        // Its tile closes up, or it only asks for attention.
+                        Op::Minimized(_, _, minimized) => (
+                            Request::SetMinimized {
+                                surface: s,
+                                minimized: *minimized,
+                            },
+                            false,
                         ),
                         Op::AskSize(_, _, w, h) => (
                             Request::AskSize {

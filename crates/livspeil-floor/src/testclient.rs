@@ -695,6 +695,11 @@ impl TestClient {
         }
     }
 
+    /// Ask to be put away.
+    pub fn set_minimized(&self) {
+        self.window.set_minimized();
+    }
+
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self) {
         let surface = self.window.wl_surface();

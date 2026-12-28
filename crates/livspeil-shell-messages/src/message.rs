@@ -109,6 +109,8 @@ pub enum WindowAsk {
     Arrange(Arrangement),
     /// Go to another workspace.
     SendTo(WorkspaceId),
+    /// Put it away; [`WindowAsk::Focus`] shows it again.
+    Minimize,
     /// Ask its app to close it.
     Close,
 }

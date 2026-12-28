@@ -47,6 +47,8 @@ fn state() -> State {
             title: "A window".to_owned(),
             workspace: all[0].id,
             place: WindowPlace::Floating,
+            minimized: false,
+            last_used: 0,
             attention: false,
             menu: Some(MenuPlace::Address {
                 service: ":1.7".to_owned(),

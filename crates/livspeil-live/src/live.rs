@@ -15,6 +15,7 @@ use std::path::PathBuf;
 
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
+    WindowState,
 };
 use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
@@ -290,9 +291,11 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
         focused,
         keyboard: focused,
         filled: surface.is_filled(),
-        tiled: surface.is_tiled(),
+        // Put away it is still what it was placed as.
+        tiled: surface.state() == WindowState::Tiled,
         resizing: false,
         fullscreen,
+        minimized: surface.is_minimized(),
     }
 }
 

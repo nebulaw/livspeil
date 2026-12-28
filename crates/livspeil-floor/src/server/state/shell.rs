@@ -281,6 +281,20 @@ impl ServerState {
         });
     }
 
+    /// Tell Live that the mapped window of `shell` asks to be put away, or to
+    /// be shown again. Before it is mapped there is nothing to put away.
+    pub(super) fn ask_minimized(&mut self, shell: &Shell, minimized: bool) {
+        let its = |w: &&Window| match (&w.shell, shell) {
+            (Shell::Xdg(a), Shell::Xdg(b)) => a == b,
+            (Shell::X11(a), Shell::X11(b)) => a == b,
+            _ => false,
+        };
+        let window = self.windows.iter().filter(|w| w.mapped && !w.overlay);
+        if let Some(window) = window.into_iter().find(its).map(|w| w.id) {
+            self.out.send(FromFloor::Minimized { window, minimized });
+        }
+    }
+
     pub(super) fn opened(&self, index: usize, size: (u32, u32)) -> Option<FromFloor> {
         let w = &self.windows[index];
         let toplevel = match &w.shell {
@@ -550,6 +564,10 @@ impl XdgShellHandler for ServerState {
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, _output: Option<WlOutput>) {
         self.ask_fullscreen(&Shell::Xdg(surface), true);
+    }
+
+    fn minimize_request(&mut self, surface: ToplevelSurface) {
+        self.ask_minimized(&Shell::Xdg(surface), true);
     }
 
     fn unfullscreen_request(&mut self, surface: ToplevelSurface) {

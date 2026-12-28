@@ -114,6 +114,7 @@ pub fn window_entries(state: &State, window: &Window) -> Vec<Entry> {
             ask: Ask::Window(window.id, ask),
         })
     };
+    entries.push(act("Minimise", "desk.minimize", WindowAsk::Minimize));
     entries.push(act(
         if fullscreen {
             "Leave fullscreen"

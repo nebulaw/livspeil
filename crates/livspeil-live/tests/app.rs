@@ -1118,6 +1118,33 @@ fn j34_a_window_sent_away_slides_toward_its_workspace_and_fades() {
 }
 
 #[test]
+fn j101_a_minimized_window_is_gone_until_it_is_wanted_again() {
+    let mut f = fx();
+    f.key("enter");
+    let two = f.desktop().focus().expect("the new window");
+    let is_drawn = |f: &Fx| f.h.app.find("window:Window 2").is_some();
+    let r = f.rect("Window 2");
+    f.h.key(&format!("{MOD}-m"));
+    f.h.step();
+    f.h.step();
+    let seen = f.seen(f.el("leaving:Window 2"));
+    assert!(seen.y > r.y + 0.5 && seen.y < r.y + 48.5, "down: {seen:?}");
+    assert!(f.opacity("leaving:Window 2") < 1.0);
+    f.settle();
+    assert!(!is_drawn(&f) && f.h.app.find("leaving:Window 2").is_none());
+    assert_eq!(f.windows(), ["Window 1"], "it has the keyboard now");
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        l.command(livspeil_desk::Command::Focus(two)).unwrap();
+        cx.notify();
+    });
+    f.h.step();
+    assert!(is_drawn(&f));
+    f.settle();
+    assert_eq!(f.desktop().focus(), Some(two));
+}
+
+#[test]
 fn j35_the_workspace_slide_has_its_own_motion_scope() {
     let mut f = fx();
     let config = MotionConfig::parse("[overrides.workspaces]\nspeed = 0\n").unwrap();

@@ -182,6 +182,8 @@ pub enum WindowAsk {
     Arrange(Arrangement),
     /// Go to another workspace.
     SendTo(WorkspaceId),
+    /// Put it away; [`WindowAsk::Focus`] shows it again.
+    Minimize,
     /// Ask its app to close it.
     Close,
 }
@@ -237,6 +239,10 @@ pub struct Window {
     pub workspace: WorkspaceId,
     /// How it is placed.
     pub place: WindowPlace,
+    /// It is put away: on its workspace, and not shown.
+    pub minimized: bool,
+    /// Of two windows the one with the larger number had the keyboard last.
+    pub last_used: u64,
     /// Its app asked for attention since it last had the focus.
     pub attention: bool,
     /// Where its app's menus are to be looked for, if that is known.

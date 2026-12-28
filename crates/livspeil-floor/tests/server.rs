@@ -6292,6 +6292,24 @@ fn n73_fullscreen_asked_before_the_window_maps_is_told_after_it_opens() {
     assert!(opened < at, "after it opened: {:?}", fx.log);
 }
 
+#[test]
+fn n277_a_window_that_asks_to_be_minimized_is_told_once_it_is_mapped() {
+    let mut fx = fx();
+    fx.client.set_minimized();
+    let window = fx.opened();
+    let asked = |fx: &Fx| {
+        let asks = |m: &&FromFloor| matches!(m, FromFloor::Minimized { .. });
+        fx.log.iter().filter(asks).count()
+    };
+    assert_eq!(asked(&fx), 0, "there was nothing to put away");
+    fx.client.set_minimized();
+    fx.expect(|m| {
+        matches!(m, FromFloor::Minimized { window: w, minimized: true } if *w == window)
+            .then_some(())
+    });
+    assert_eq!(asked(&fx), 1);
+}
+
 /// N79: the opt-in layer-shell bridge performs the real protocol handshake,
 /// maps a surface only after the client commits its acknowledged size, and
 /// routes the detached placement without manufacturing an XDG `Opened`.

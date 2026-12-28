@@ -26,6 +26,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-desk/tests/clients.rs`    | A, B, C                  |
 | `crates/livspeil-desk/tests/placing.rs`    | D, E, F                  |
 | `crates/livspeil-desk/tests/tiling.rs`     | G, H                     |
+| `crates/livspeil-desk/tests/minimizing.rs` | Y                        |
 | `crates/livspeil-desk/tests/rules.rs`      | I                        |
 | `crates/livspeil-desk/tests/invariants.rs` | Z                        |
 | `crates/livspeil-shell-messages`, `crates/livspeil-live/src/live/shell` | Q |
@@ -315,6 +316,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J98 | Another app gets the keyboard, and the first one again, before anything is told; with a menu open, a third; something is told late of the second | Each has its own menus, the first at once; the open menu closes; what came late is not shown |
 | J99 | Open a menu, choose an item; then an app that does not answer | The app hears opened, closed and chosen, in this order; the menu says that the app is not answering |
 | J100 | The same menus on screens of 1280 to 420 px, with four workspaces | No title reaches the dots; what does not fit is under "…", with its submenus |
+| J101 | mod+M on the window in use; it is given the focus | It fades and is not drawn; the one behind it has the keyboard; it is there again |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -619,6 +621,8 @@ desktop and views run in a test host too. No display, GPU or compositor.
 | N274 | 18 surfaces drawn and taken off while Live returns nothing; the oldest put back before its picture is returned | Never more than 16 are named; the oldest comes whole once its picture is back |
 | N275 | Live asks 20 times for a buffer that it shows | It comes each time, and one release gives it back |
 | N276 | An imported buffer is committed once more and destroyed before it is drawn, by Live or on the screen as it is | The last commit is shown |
+| N277 | An app asks to be minimized before it is mapped, then after | Only the second is told |
+| N278 | A real app minimizes itself; the person shows it; it is fullscreen and minimizes itself again | It is put away without the keyboard; it has it again; it stays: a game does that when it loses the keyboard |
 | N255 | The last app leaves with Alt and D held, which are let go before the next app opens (A116) | No key is down for the next app |
 
 Not automated: `xdg_activation` (attention), app id changes, unmapping and
@@ -677,6 +681,7 @@ without the Xwayland binary.
 | Q16 | Every key named in the Window menu, for a window floating, filled and fullscreen | The desktop has it |
 | Q17 | The launcher is opened and closed by the core and by the shell, twice each; the shell connects again | One state, the same for both; closed after connecting |
 | Q19 | An app says where a window's menus are, then that it has none | The shell hears both, for that window only |
+| Q21 | A window is put away and shown again through the messages | It is told of all the time, with whether it is shown and who had the keyboard last |
 | Q18 | An app is asked for before Live can start any, before it is installed, then so that it starts, so that it fails, and as a command line | `NotHere`, `NotInstalled`, done, `NotStarted` with the reason, `NotInstalled`; the shell knows whether apps can be started |
 
 ## V. The menus of apps (D122)
@@ -881,6 +886,24 @@ desktop runs one session in a process.
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
+
+## Y. Minimized windows
+
+| Id | Do | Expect |
+|---|---|---|
+| Y01 | A floating window; again; the focus | It is in no stack, the one behind has the keyboard; nothing; where it was |
+| Y02 | One of three tiles | The others take its room; three tiles again |
+| Y03 | A filled tile; a fullscreen window | Filled again; it leaves fullscreen first and is a tile again |
+| Y04 | The layout changes meanwhile, both ways | It is as that layout has windows, and takes no room before it is shown |
+| Y05 | No tile has room when it is shown | It floats |
+| Y06 | Shown from another workspace; its workspace is removed | That workspace is shown; it goes to the neighbour and stays away |
+| Y07 | Cycling; fill, float, fullscreen and raise it; close it | It is not found; `Minimized`; it closes |
+| Y08 | An app minimizes another's window, its own, asks for it back, and is fullscreen | `NotOwner`; done; attention, never the focus; `Fullscreen` |
+| Y09 | The layout is locked | Neither away nor back |
+
+The stage: down toward the dock with a fade, back from there, turned round
+halfway, with its workspace, and under Reduce Motion only the fade
+(`stage/tests.rs`); Z01 and the stage's hostile orders have it too.
 
 ## Z. Guarantees under random use
 

@@ -425,3 +425,26 @@ fn the_shell_hears_where_a_windows_menus_are() {
         assert_eq!(state.window(windows[1]).unwrap().menu, None);
     }
 }
+
+#[test]
+fn q21_a_window_is_put_away_and_shown_again() {
+    let (mut live, mut shell, windows) = fixture();
+    let w = windows[1];
+    let ask = |ask| Ask::Window(w, ask);
+    asked(&mut live, &mut shell, ask(WindowAsk::Focus)).unwrap();
+    let used = shell.state().unwrap().window(w).unwrap().last_used;
+    asked(&mut live, &mut shell, ask(WindowAsk::Minimize)).unwrap();
+    let state = shell.state().unwrap();
+    assert!(state.window(w).unwrap().minimized, "it is told of, still");
+    assert!(state.focus.is_some() && state.focus != Some(w));
+    let now = state.focused().unwrap();
+    assert!(now.last_used > used, "who had the keyboard last is told");
+    assert_eq!(sorted(state), as_it_is(&live));
+    asked(&mut live, &mut shell, ask(WindowAsk::Focus)).unwrap();
+    let state = shell.state().unwrap();
+    assert!(!state.window(w).unwrap().minimized && state.focus == Some(w));
+    assert_eq!(sorted(state), as_it_is(&live));
+    let entries = window_entries(state, state.window(w).unwrap());
+    let minimise = |e: &Entry| matches!(e, Entry::Do(a) if a.label == "Minimise");
+    assert!(entries.iter().any(minimise));
+}

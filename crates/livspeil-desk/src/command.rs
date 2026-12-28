@@ -123,6 +123,10 @@ pub enum Command {
     /// Make the window fullscreen and give it the focus, or end its
     /// fullscreen (desk spec, slice N3).
     ToggleFullscreen(SurfaceId),
+    /// Put the window away: it is not shown and has no tile, and stays on its
+    /// workspace, as it was placed, until it is given the focus. A fullscreen
+    /// one leaves fullscreen first.
+    Minimize(SurfaceId),
     /// Ask the window's client to close it.
     Close(SurfaceId),
     /// Remove the window without asking its client.
@@ -150,7 +154,8 @@ impl Command {
             | Command::Fill(_)
             | Command::Restore(_)
             | Command::ToggleFill(_)
-            | Command::ToggleFullscreen(_) => true,
+            | Command::ToggleFullscreen(_)
+            | Command::Minimize(_) => true,
             Command::Focus(_)
             | Command::Raise(_)
             | Command::FocusToward(_)
@@ -160,6 +165,25 @@ impl Command {
             | Command::StepWorkspace { .. }
             | Command::Close(_)
             | Command::ForceClose(_) => false,
+        }
+    }
+
+    /// The window that has to be shown for it: what a minimized one cannot do.
+    pub(crate) fn needs_shown(&self) -> Option<SurfaceId> {
+        match *self {
+            Command::Raise(id)
+            | Command::Move { surface: id, .. }
+            | Command::Place { surface: id, .. }
+            | Command::Arrange { surface: id, .. }
+            | Command::Resize { surface: id, .. }
+            | Command::Nudge { surface: id, .. }
+            | Command::ToggleFloat(id)
+            | Command::Fill(id)
+            | Command::Restore(id)
+            | Command::ToggleFill(id)
+            | Command::ToggleFullscreen(id) => Some(id),
+            // A swap says itself which of its two is no tile.
+            _ => None,
         }
     }
 }
@@ -218,6 +242,16 @@ pub enum Request {
         surface: SurfaceId,
         /// Whether it wants to be fullscreen.
         fullscreen: bool,
+    },
+    /// Put one of its windows away, or ask for it to be shown again. A
+    /// fullscreen window is not put away: a game does that by itself when it
+    /// loses the keyboard, and the person did not ask for it. Shown again it
+    /// is by the person only, so that is asked for as attention is.
+    SetMinimized {
+        /// The window.
+        surface: SurfaceId,
+        /// Whether it is to be put away.
+        minimized: bool,
     },
     /// Close one of its windows.
     Destroy(SurfaceId),

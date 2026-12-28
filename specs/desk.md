@@ -136,6 +136,17 @@ command, a key, later the Shell). Removing one moves its windows to its
 neighbour. One output for now (the app window); several outputs come with
 the Floor.
 
+**Minimized windows** (F14.2). A minimized window stays on its workspace and
+is not shown: it is in no stack and has no tile, so its neighbours take the
+room, and keys do not find it. It keeps how it was placed, follows its
+workspace's layout, and is shown again only by being given the focus: as a tile
+if it was one, or floating when no tile has room. A fullscreen one leaves
+fullscreen first. An app may minimize its own window, but not while it is
+fullscreen (games do that by themselves when they lose the keyboard), and when
+it wants to be back that is a wish for attention, never the focus. An X11 app is
+told (`_NET_WM_STATE_HIDDEN`). It goes 48 px down, toward the dock, and fades,
+as a window sent to another workspace goes toward that (`[overrides.send]`).
+
 **Focus.** At most one window has the keyboard. Focus changes only by a
 user action, a rule, or the desktop closing the focused window. A client
 asking for focus gets an attention marker instead, never the focus. The
@@ -509,6 +520,7 @@ and Super (Linux compositors such as Hyprland) for itself.
 | `desk.fill` (fill or restore) | mod + F |
 | `desk.fullscreen` (fullscreen or back) | mod + shift + F |
 | `desk.float` (float or tile) | mod + V |
+| `desk.minimize` | mod + M |
 | `desk.close` | mod + Q |
 | `desk.workspace.1..9` | mod + 1..9 (the first nine, if they exist) |
 | `desk.to_workspace.1..9` | mod + shift + 1..9 |

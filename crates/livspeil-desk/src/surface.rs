@@ -83,6 +83,9 @@ pub struct Surface {
     pub(crate) menu: Option<MenuPlace>,
     pub(crate) attention: bool,
     pub(crate) closing: bool,
+    /// It is put away. `state` is how it is placed when it is shown again, as
+    /// its workspace's layout has it now; it has no tile meanwhile.
+    pub(crate) minimized: bool,
     /// The rules that matched it when rules last ran on it.
     pub(crate) ruled: Vec<usize>,
     /// Where it floats: where it last floated, or where it would have
@@ -137,10 +140,10 @@ impl Surface {
         self.state
     }
 
-    /// Whether it is a tile (and not filling the workspace).
+    /// Whether it is a tile (and not filling the workspace, nor minimized).
     #[must_use]
     pub fn is_tiled(&self) -> bool {
-        self.state == WindowState::Tiled
+        self.state == WindowState::Tiled && !self.minimized
     }
 
     /// Whether it fills the workspace.
@@ -184,6 +187,26 @@ impl Surface {
     #[must_use]
     pub fn wants_attention(&self) -> bool {
         self.attention
+    }
+
+    /// Whether it is put away: on its workspace, and not shown.
+    #[must_use]
+    pub fn is_minimized(&self) -> bool {
+        self.minimized
+    }
+
+    /// The desktop's clock when it opened: of two windows the one with the
+    /// smaller number was there first.
+    #[must_use]
+    pub fn opened(&self) -> u64 {
+        self.born
+    }
+
+    /// The desktop's clock when it last had the focus: of two windows the one
+    /// with the larger number was used last (0 if it never had it).
+    #[must_use]
+    pub fn last_used(&self) -> u64 {
+        self.focused
     }
 
     /// Whether its client was asked to close it and has not answered.

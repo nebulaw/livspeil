@@ -128,6 +128,8 @@ pub struct Configure {
     pub resizing: bool,
     /// It covers the whole output without a frame.
     pub fullscreen: bool,
+    /// It is put away.
+    pub minimized: bool,
 }
 
 /// The requests a client sends back.

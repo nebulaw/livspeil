@@ -171,7 +171,13 @@ impl Fixture {
             return;
         }
         let groups = self.desktop.workspaces().len();
-        assert_eq!(tree.len(), 2 + groups + windows.len(), "nothing is left");
+        let away: Vec<SurfaceId> = self.desktop.minimized().map(Surface::id).collect();
+        let all = windows.len() + away.len();
+        assert_eq!(tree.len(), 2 + groups + all, "nothing is left");
+        for id in away {
+            assert_eq!(self.stage.space(id), None, "{id} is drawn");
+            assert!(self.seen(id).1 == 0.0 && self.inert(self.node(id)), "{id}");
+        }
         for (i, id) in windows {
             if self.stage.is_held(id) {
                 continue;
@@ -243,6 +249,94 @@ fn a_window_sent_back_before_it_is_gone_turns_round() {
     assert!(!f.inert(f.node(w)));
     f.settle();
     assert_eq!(f.seen(w), (home, 1.0));
+}
+
+#[test]
+fn a_minimized_window_goes_down_and_comes_back_from_there() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.user(Command::Minimize(w));
+    f.step();
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert!(at.y > home.y && at.y < home.y + 48.5, "down: {at:?}");
+    assert_eq!((at.x, at.width), (home.x, home.width), "it does not scale");
+    assert!(opacity > 0.0 && opacity < 1.0 && f.inert(f.node(w)));
+    assert_eq!(f.stage.space(w), Some(f.space(0)), "it is still seen");
+    f.settle();
+    assert_eq!((f.stage.space(w), f.seen(w).1), (None, 0.0), "nowhere");
+    assert!(f.stage.take_arrived(), "and what draws it hears of that");
+    f.user(Command::Focus(w));
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert!(at.y > home.y && opacity < 1.0 && !f.inert(f.node(w)));
+    assert_eq!(f.stage.space(w), Some(f.space(0)));
+    f.settle();
+    assert_eq!(f.seen(w), (home, 1.0));
+}
+
+#[test]
+fn a_window_minimized_and_wanted_at_once_turns_round() {
+    let mut f = fixture("");
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.user(Command::Minimize(w));
+    f.step();
+    f.step();
+    let seen = f.seen(w);
+    f.user(Command::Focus(w));
+    assert_eq!(f.seen(w), seen, "nothing jumps");
+    assert!(!f.inert(f.node(w)));
+    // And away again, before it was there.
+    f.step();
+    f.user(Command::Minimize(w));
+    f.settle();
+    assert_eq!(f.stage.space(w), None);
+    f.user(Command::Focus(w));
+    f.settle();
+    assert_eq!(f.seen(w), (home, 1.0));
+}
+
+#[test]
+fn a_minimized_window_of_another_workspace_comes_in_with_it() {
+    let mut f = fixture("");
+    f.two_spaces();
+    let w = f.open();
+    f.settle();
+    f.user(Command::Minimize(w));
+    f.user(Command::ShowWorkspace(1));
+    f.settle();
+    assert_eq!(f.stage.space(w), None);
+    f.user(Command::Focus(w));
+    f.step();
+    assert_eq!(f.seen(w).1, 1.0, "one motion at a time");
+    f.settle();
+    assert_eq!(f.seen(w), (f.placed(w), 1.0));
+    // Closed while it is away, there is nothing to see of it.
+    f.user(Command::Minimize(w));
+    f.settle();
+    let node = f.node(w);
+    f.close(w);
+    assert!(f.stage.seen(node).is_none());
+}
+
+#[test]
+fn under_reduce_motion_a_minimized_window_only_fades() {
+    let mut f = fixture("reduce_motion = true");
+    let w = f.open();
+    f.settle();
+    let home = f.placed(w);
+    f.user(Command::Minimize(w));
+    f.step();
+    let (at, opacity) = f.seen(w);
+    assert!(at == home && opacity < 1.0, "{at:?} {opacity}");
+    f.settle();
+    f.user(Command::Focus(w));
+    f.step();
+    assert_eq!(f.seen(w).0, home);
 }
 
 #[test]
@@ -834,10 +928,11 @@ fn hostile_orders_end_as_the_desktop_has_it() {
         for _ in 0..60 {
             let ids: Vec<SurfaceId> = (0..f.desktop.workspaces().len())
                 .flat_map(|i| f.desktop.stack_on(i).map(Surface::id))
+                .chain(f.desktop.minimized().map(Surface::id))
                 .collect();
             let some = (!ids.is_empty()).then(|| ids[next(ids.len() as u64) as usize]);
             let index = next(f.desktop.workspaces().len() as u64) as usize;
-            let command = match (next(14), some) {
+            let command = match (next(17), some) {
                 (0 | 1, _) => {
                     f.open();
                     None
@@ -876,6 +971,8 @@ fn hostile_orders_end_as_the_desktop_has_it() {
                 (9, _) => Some(Command::RemoveWorkspace),
                 (10 | 11, _) => Some(Command::ShowWorkspace(index)),
                 (12, Some(w)) => Some(Command::Fill(w)),
+                (13 | 14, Some(w)) => Some(Command::Minimize(w)),
+                (15, Some(w)) => Some(Command::Focus(w)),
                 (_, Some(w)) => Some(Command::ToWorkspace { surface: w, index }),
                 _ => None,
             };

@@ -58,8 +58,11 @@ impl Port {
                 self.windows.insert(id);
             }
             Event::Workspaces => self.workspaces = true,
-            // The focus is told as it is, whatever happened.
-            Event::Focus(_) | Event::CloseRequested { .. } => {}
+            // The focus itself is told as it is, whatever happened.
+            Event::Focus(Some(id)) => {
+                self.windows.insert(id);
+            }
+            Event::Focus(None) | Event::CloseRequested { .. } => {}
         }
     }
 
@@ -101,7 +104,8 @@ fn state(desktop: &Desktop) -> State {
 }
 
 fn all_windows(desktop: &Desktop) -> impl Iterator<Item = &Surface> {
-    (0..desktop.workspaces().len()).flat_map(|index| desktop.stack_on(index))
+    let shown = (0..desktop.workspaces().len()).flat_map(|index| desktop.stack_on(index));
+    shown.chain(desktop.minimized())
 }
 
 fn window(surface: &Surface) -> Window {
@@ -116,6 +120,8 @@ fn window(surface: &Surface) -> Window {
             livspeil_desk::WindowState::Filled { .. } => WindowPlace::Filled,
             livspeil_desk::WindowState::Fullscreen { .. } => WindowPlace::Fullscreen,
         },
+        minimized: surface.is_minimized(),
+        last_used: surface.last_used(),
         attention: surface.wants_attention(),
         menu: surface.menu().cloned(),
     }
@@ -187,6 +193,7 @@ fn command(desktop: &Desktop, ask: &Ask) -> Result<Option<Command>, Refusal> {
                     surface: id,
                     index: position(workspace)?,
                 },
+                WindowAsk::Minimize => Command::Minimize(id),
                 WindowAsk::Close => Command::Close(id),
             }
         }

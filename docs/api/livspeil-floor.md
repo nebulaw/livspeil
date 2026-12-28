@@ -705,6 +705,8 @@ impl TestClient {
     pub fn request_presentation_feedback(&self, qh: &QueueHandle<TestClient>) -> bool;
     /// Ask to be fullscreen, or with `false` not to be.
     pub fn set_fullscreen(&self, on: bool);
+    /// Ask to be put away.
+    pub fn set_minimized(&self);
     /// Unmap the window: attach no buffer and commit.
     pub fn unmap(&mut self);
     /// Bind the server's output once more, as a client's second toolkit in one process does.
@@ -1482,6 +1484,13 @@ pub enum FromFloor {
         /// Whether it wants to be fullscreen.
         fullscreen: bool,
     },
+    /// A window asks to be put away (`xdg_toplevel.set_minimized`, an X11 window's change to iconic), or an X11 one to be shown again.
+    Minimized {
+        /// The window.
+        window: WindowId,
+        /// Whether it is to be put away.
+        minimized: bool,
+    },
     /// A pointer constraint of a window became active (the window has the pointer and the keyboard), or the active one ended.
     Pointer {
         /// The window whose constraint it is.
@@ -1687,6 +1696,13 @@ pub enum ToFloor {
         resizing: bool,
         /// It fills the output without a frame (`fullscreen`).
         fullscreen: bool,
+    },
+    /// Whether a window is put away.
+    Minimized {
+        /// The window.
+        window: WindowId,
+        /// Whether it is.
+        minimized: bool,
     },
     /// Ask a window's client to close it (`xdg_toplevel.close`).
     Close(WindowId),

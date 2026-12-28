@@ -741,6 +741,7 @@ impl Nested {
             | FromFloor::AppId { window, .. }
             | FromFloor::Menu { window, .. }
             | FromFloor::Fullscreen { window, .. }
+            | FromFloor::Minimized { window, .. }
             | FromFloor::Attention(window) => {
                 if let Some(&client) = self.owners.get(&window) {
                     self.deliver(app, client, message);
@@ -1289,6 +1290,7 @@ impl Client for Wayland {
                         | FromFloor::Menu { window, .. }
                         | FromFloor::Attention(window)
                         | FromFloor::Fullscreen { window, .. }
+                        | FromFloor::Minimized { window, .. }
                         | FromFloor::AskSize { window, .. }
                         | FromFloor::Closed(window),
                     ) if self.waiting.contains(window) => {
@@ -1355,6 +1357,12 @@ impl Client for Wayland {
                             fullscreen,
                         };
                         self.send(out, request, Sent::Fullscreen(window, fullscreen));
+                    }
+                }
+                FromFloor::Minimized { window, minimized } => {
+                    if let Some(&surface) = self.windows.get(&window) {
+                        let request = Request::SetMinimized { surface, minimized };
+                        self.send(out, request, Sent::Other);
                     }
                 }
                 FromFloor::Closed(window) => {
@@ -1549,6 +1557,10 @@ fn configure(floor: &FloorSender, window: WindowId, c: Configure) {
         },
         resizing: c.resizing,
         fullscreen: c.fullscreen,
+    });
+    floor.send(ToFloor::Minimized {
+        window,
+        minimized: c.minimized,
     });
     // An app without the keyboard cannot hold the pointer either.
     floor.send(ToFloor::KeyboardFocus {

@@ -23,6 +23,7 @@ impl ServerState {
                 (activated, maximized, resizing, fullscreen),
                 tiled,
             ),
+            ToFloor::Minimized { window, minimized } => self.tell_minimized(window, minimized),
             ToFloor::Resend { window, has } => self.resend(window, &has),
             ToFloor::Dmabuf {
                 render_node,
