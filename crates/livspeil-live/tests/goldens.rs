@@ -15,7 +15,7 @@ use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
 use livspeil_shell::Clock;
-use livspeil_shell::{Recents, load_icons};
+use livspeil_shell::{Kept, Recents, load_icons};
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -247,7 +247,7 @@ fn j50_frame_with_its_arrange_menu() {
 /// The top strip under the macOS traffic lights, with `count` workspaces
 /// and the third (if any) holding a window that asks for attention.
 fn strip(width: f32, count: usize, tiled: bool) -> Fx {
-    let mut f = fx(width, 64.0, 28.0, |live| {
+    let mut f = fx(width, 240.0, 28.0, |live| {
         let rules =
             Rules::parse("[[rule]]\nmatch = { title = \"Mail\" }\nworkspace = 3\n").unwrap();
         live.set_rules(rules);
@@ -266,6 +266,8 @@ fn strip(width: f32, count: usize, tiled: bool) -> Fx {
             .unwrap();
     });
     f.h.run_until_idle(2000);
+    // Only the top of it is looked at.
+    f.size = ViewSize::new(width, 64.0);
     f
 }
 
@@ -352,10 +354,10 @@ fn j50_notice() {
     f.golden("notice");
 }
 
-/// The desktop with two windows and the launcher's apps; `hooked`: apps
+/// The desktop with two windows and a few installed apps; `hooked`: apps
 /// can start (nested Live).
-fn launcher(recent: &[&str], hooked: bool) -> Fx {
-    let mut f = fx(760.0, 520.0, 0.0, |live| {
+fn with_apps(w: f32, h: f32, recent: &[&str], hooked: bool) -> Fx {
+    let mut f = fx(w, h, 0.0, |live| {
         for title in ["Window 1", "Window 2"] {
             live.launch(Launch::User, Box::new(Blank::new(title)))
                 .unwrap();
@@ -404,7 +406,7 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
         })
         .collect();
     let shell = f.m.shell;
-    shell.set_icons(&f.h.app, logos(&apps));
+    shell.set_icons(&mut f.h.app, logos(&apps));
     f.m.set_apps(&mut f.h.app, Catalog::fixed(apps));
     let recent = recent.iter().map(|s| (*s).to_owned()).collect();
     shell.set_recents(&f.h.app, Recents::new(recent));
@@ -412,9 +414,15 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
         let live = f.m.live;
         live.update(&mut f.h.app, |l, _| l.start_apps_with(|_| Ok(())));
     }
+    f
+}
+
+/// The launcher, open over it.
+fn launcher(recent: &[&str], hooked: bool) -> Fx {
+    let mut f = with_apps(760.0, 520.0, recent, hooked);
     f.h.key(&format!("{MOD}-space"));
     f.h.run_until_idle(2000);
-    assert!(shell.shows_launcher(&f.h.app));
+    assert!(f.m.shell.shows_launcher(&f.h.app));
     f
 }
 
@@ -461,6 +469,30 @@ fn k10_launcher() {
     f.h.key("down");
     f.h.run_until_idle(2000);
     f.golden("launcher-query");
+}
+
+#[test]
+fn j102_dock() {
+    let mut f = with_apps(1000.0, 700.0, &["foot.desktop"], true);
+    let kept = ["firefox", "nautilus", "thunderbird", "code", "vkcube"];
+    let kept = kept.iter().map(|id| format!("{id}.desktop")).collect();
+    let shell = f.m.shell;
+    shell.set_kept(&mut f.h.app, Kept::new(kept));
+    f.command(Command::SetLayout(Layout::Dwindle));
+    f.golden("dock");
+    let press = |f: &mut Fx, name: &str| {
+        let found = f.h.app.find(name).unwrap_or_else(|| panic!("no {name}"));
+        let at = f.h.app.visual_bounds(found).unwrap().center();
+        f.h.click(at.x, at.y);
+        f.h.pointer_move(4.0, 400.0);
+        f.h.run_until_idle(2000);
+    };
+    press(&mut f, "dock-expand");
+    f.golden("dock-board");
+    press(&mut f, "dock-find");
+    f.h.type_text("te");
+    f.h.run_until_idle(2000);
+    f.golden("dock-search");
 }
 
 #[test]

@@ -441,8 +441,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   (D100, which D113 replaces). Next, after S6 (December 26). The messages
   between core and shell (D121) are built (December 26, `specs/desk.md` 5a),
   and the menubar and the launcher are on them; the apps' own menus are in the
-  bar (D122, `specs/desk.md` 5b); all seat-verified in Eden 0.1.16. Next: the
-  dock (F14.2).
+  bar (D122, `specs/desk.md` 5b); all seat-verified in Eden 0.1.16. The dock
+  (F14.2) is built (December 28, D123, `specs/desk.md` 5c), with minimized
+  windows; next, after the seat: status and controls (F14.3).
 
 ### Track L: Livspeil
 

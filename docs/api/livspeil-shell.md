@@ -19,6 +19,23 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `launcher::recents_path`
 
 ```rust
+/// The apps kept in the dock, in a file between runs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept(_);
+// (and private fields)
+impl Kept {
+    /// These apps, in memory only.
+    pub fn new(ids: Vec<String>) -> Self;
+    /// The apps kept in the file at `path` (see [`kept_path`]); changes are written back to it.
+    pub fn load(path: PathBuf) -> Self;
+    /// The desktop file ids, from left to right.
+    pub fn ids(&self) -> &[String];
+}
+// impl Default
+
+/// Where the kept apps are: `livspeil/dock.toml` under `$XDG_STATE_HOME` (default `~/.local/state`).
+pub fn kept_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf>;
+
 /// Says what time it is here.
 #[derive(Clone)]
 pub struct Clock(_);
@@ -68,9 +85,15 @@ impl Shell {
     /// Offer the apps of `catalog`, and know windows' apps by their names.
     pub fn set_apps(self, app: &mut App, catalog: Catalog);
     /// Show the apps with `icons`, by app id (see [`load_icons`]), and not with those that are being read.
-    pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>);
+    pub fn set_icons(self, app: &mut App, icons: HashMap<String, ImageData>);
     /// Put the apps launched last first, and remember launches there.
     pub fn set_recents(self, app: &App, recents: Recents);
+    /// Keep these apps in the dock, and what the person keeps with them.
+    pub fn set_kept(self, app: &mut App, kept: Kept);
+    /// The apps kept in the dock, from left to right.
+    pub fn kept(self, app: &App) -> Vec<String>;
+    /// Whether the dock is expanded to its board.
+    pub fn shows_board(self, app: &App) -> bool;
     /// The apps launched last, most recent first.
     pub fn recents(self, app: &App) -> Vec<String>;
     /// Whether the launcher is shown.
@@ -83,6 +106,8 @@ impl Shell {
     pub fn set_clock(self, app: &mut App, clock: Clock);
     /// The bar, for the top of the screen: [`HEIGHT`] high and as wide as what it is put in.
     pub fn menubar(self) -> Element;
+    /// The dock, for all of the screen: over the windows, under the menus of apps.
+    pub fn dock(self) -> Element;
     /// Hear what the core told, and show it.
     pub fn hear(self, app: &mut App);
 }

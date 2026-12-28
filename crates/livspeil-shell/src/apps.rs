@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use livspeil_apps::{AppEntry, Catalog};
+use livspeil_desk::clean_text;
 use livspeil_ui_core::ImageData;
 use livspeil_ui_theme::Theme;
 
@@ -18,11 +19,26 @@ use crate::names::Names;
 /// One reading of them for every part of the shell.
 pub(crate) type SharedApps = Rc<RefCell<Apps>>;
 
-/// The side icons are read at, in pixels: twice the side they are shown at,
+/// The sides icons are read at, in pixels: twice the sides they are shown at,
 /// so they are sharp at a scale of 2 and halve evenly at 1.
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-pub(crate) fn icon_px(theme: &Theme) -> u32 {
-    (theme.tokens.components.picker.icon_size * 2.0).round() as u32
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct IconSizes {
+    /// In the rows of a search.
+    row: u32,
+    /// In the dock and on the board.
+    large: u32,
+}
+
+impl IconSizes {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    pub(crate) fn of(theme: &Theme) -> Self {
+        let px = |side: f32| (side * 2.0).round() as u32;
+        let styles = &theme.tokens.components;
+        IconSizes {
+            row: px(styles.picker.icon_size),
+            large: px(styles.dock.icon_size),
+        }
+    }
 }
 
 /// The installed apps, their names and their icons.
@@ -30,35 +46,46 @@ pub(crate) fn icon_px(theme: &Theme) -> u32 {
 pub(crate) struct Apps {
     catalog: Catalog,
     names: Names,
+    /// For the rows of a search.
     icons: Icons,
+    /// For the dock and the board.
+    large: Icons,
+    /// Another number whenever the apps or their icons are others.
+    version: u64,
 }
 
 impl Apps {
-    /// Show the apps of `catalog`, with icons `px` pixels a side.
-    pub(crate) fn set(&mut self, catalog: Catalog, px: u32) {
+    /// Show the apps of `catalog`, with icons of `sizes`.
+    pub(crate) fn set(&mut self, catalog: Catalog, sizes: IconSizes) {
         self.catalog = catalog;
+        self.version += 1;
         self.names.forget();
-        self.read_icons(px);
+        self.read_icons(sizes);
     }
 
     /// Look for apps installed or removed since, and read the icons again for
     /// those or for another size. Whether the apps are others now.
-    pub(crate) fn refresh(&mut self, px: u32) -> bool {
+    pub(crate) fn refresh(&mut self, sizes: IconSizes) -> bool {
         let changed = self.catalog.refresh();
         if changed {
+            self.version += 1;
             self.names.forget();
         }
-        if changed || px != self.icons.px() {
-            self.read_icons(px);
+        let read = (self.icons.px(), self.large.px());
+        if changed || read != (sizes.row, sizes.large) {
+            self.read_icons(sizes);
         }
         changed
     }
 
-    fn read_icons(&mut self, px: u32) {
+    fn read_icons(&mut self, sizes: IconSizes) {
         // Without folders there is nothing to read them from.
         if self.catalog.follows_the_disk() {
             let entries = self.catalog.entries().to_vec();
-            self.icons.reload(entries, self.catalog.data_dirs(), px);
+            let dirs = self.catalog.data_dirs();
+            self.large
+                .reload(entries.clone(), dirs.clone(), sizes.large);
+            self.icons.reload(entries, dirs, sizes.row);
         }
     }
 
@@ -72,6 +99,18 @@ impl Apps {
         self.names.of(self.catalog.entries(), app_id)
     }
 
+    /// The desktop file id of the app whose windows say `app_id`, if it is
+    /// installed. As [`Apps::name_of`], it reads nothing from the disk.
+    pub(crate) fn id_of(&mut self, app_id: &str) -> Option<String> {
+        self.names.id_of(self.catalog.entries(), app_id)
+    }
+
+    /// The name of the installed app `id`.
+    pub(crate) fn title_of(&self, id: &str) -> Option<String> {
+        let entry = self.entries().iter().find(|e| e.id == id);
+        entry.map(|e| clean_text(&e.name))
+    }
+
     /// Whether a name was asked for that [`Apps::refresh`] may find, once for
     /// each.
     pub(crate) fn missed(&mut self) -> bool {
@@ -80,17 +119,35 @@ impl Apps {
 
     /// Take over the icons read since the last call.
     pub(crate) fn take_icons(&mut self) {
-        self.icons.poll();
+        let taken = [self.icons.poll(), self.large.poll()];
+        self.version += u64::from(taken.contains(&true));
+    }
+
+    /// The same as long as the apps and their icons are.
+    pub(crate) fn version(&self) -> u64 {
+        self.version
+    }
+
+    /// Whether icons are still being read.
+    pub(crate) fn reads_icons(&self) -> bool {
+        self.icons.is_loading() || self.large.is_loading()
     }
 
     /// Use `icons`, by app id.
     pub(crate) fn set_icons(&mut self, icons: HashMap<String, ImageData>) {
+        self.version += 1;
+        self.large.set(icons.clone());
         self.icons.set(icons);
     }
 
     /// The icon of the app `id`, if it has one that is read.
     pub(crate) fn icon(&self, id: &str) -> Option<&ImageData> {
         self.icons.get(id)
+    }
+
+    /// The same for the dock and the board.
+    pub(crate) fn large_icon(&self, id: &str) -> Option<&ImageData> {
+        self.large.get(id)
     }
 }
 
@@ -107,14 +164,18 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let mut apps = Apps::default();
         let installed = Installed::new(vec![folder.clone()], None);
-        apps.set(Catalog::read(installed), 40);
+        let sizes = |row| IconSizes { row, large: 88 };
+        apps.set(Catalog::read(installed), sizes(40));
         assert_eq!(apps.name_of("org.example.late"), "Late");
         assert!(apps.missed() && !apps.missed(), "once");
-        assert!(!apps.refresh(40), "nothing changed");
+        assert!(!apps.refresh(sizes(40)), "nothing changed");
         let entry = "[Desktop Entry]\nType=Application\nName=Better late\nExec=true\n";
         std::fs::write(folder.join("org.example.late.desktop"), entry).unwrap();
-        assert!(apps.refresh(40));
+        assert!(apps.refresh(sizes(40)));
         assert_eq!(apps.name_of("org.example.late"), "Better late");
-        assert!(!apps.refresh(80) && apps.icons.px() == 80, "another size");
+        assert!(
+            !apps.refresh(sizes(80)) && apps.icons.px() == 80,
+            "another size"
+        );
     }
 }

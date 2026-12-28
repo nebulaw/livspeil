@@ -183,6 +183,20 @@ impl DesktopView {
             .children(self.shell.map(Shell::menubar))
     }
 
+    /// The shell's dock over the stage, for all of the screen; it takes no
+    /// press where nothing of it is.
+    fn dock(&self) -> Element {
+        let live = self.live;
+        let nothing = livspeil_ui_layout::Rect::new(0.0, 0.0, 0.0, 0.0);
+        div()
+            .key("dock-room")
+            .absolute(nothing)
+            .on_pointer(PointerFilter::Down, Phase::Capture, move |_, cx| {
+                live.update(cx, |l, _| l.pointer_pressed());
+            })
+            .children(self.shell.map(Shell::dock))
+    }
+
     /// Show system notices in `toasts`.
     pub(crate) fn set_toasts(&mut self, toasts: View<Toasts>) {
         self.toasts = Some(toasts);
@@ -507,7 +521,8 @@ impl Render for DesktopView {
         let mut root = self
             .desktop_root(cx)
             .child(stage)
-            .child(self.menubar(viewport.width));
+            .child(self.menubar(viewport.width))
+            .child(self.dock());
         // Client-owned unframed surfaces (layer-shell and X11 menus) are
         // already sorted by Live's compositor-layer contract.
         let overlays = live.read(cx).overlays().to_vec();
@@ -562,10 +577,11 @@ impl DesktopView {
             // reads what Live says.
             cx.request_window(WindowRequest::Close);
         }
-        // Windows start below that room, and below the host window's buttons.
-        let reserved = live.read(cx).reserved_top(viewport.height);
-        let top = reserved.max(self.inset);
-        let area = Rect::new(0.0, top, viewport.width, (viewport.height - top).max(1.0));
+        // Windows are between those rooms, and below the host window's buttons.
+        let rooms = live.read(cx).reserved(viewport.height);
+        let top = rooms.top.max(self.inset);
+        let height = (viewport.height - top - rooms.bottom).max(1.0);
+        let area = Rect::new(0.0, top, viewport.width, height);
         let output = Rect::new(0.0, 0.0, viewport.width.max(1.0), viewport.height.max(1.0));
         // The workspace follows the window; this changes no view.
         live.update(cx, |l, _| {

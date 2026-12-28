@@ -31,5 +31,5 @@ mod window_menu;
 
 pub use channel::{ASKS, CoreEnd, Heard, ShellEnd, TOLD, channel};
 pub use message::{Ask, AskId, Change, Refusal, Told, WindowAsk};
-pub use state::{Screen, State, Window, WindowPlace, Workspace};
+pub use state::{Edge, Screen, State, Window, WindowPlace, Workspace};
 pub use window_menu::{Action, Entry, arrange_entries, window_entries};

@@ -16,7 +16,7 @@ use livspeil_desk::{Launch, Rect};
 use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::releases::{Offers, ReleaseMonitor, Restart};
 use livspeil_live::{Blank, HostMode, Live, load_rules, mount_for_mode, rules_path};
-use livspeil_shell::{Recents, recents_path};
+use livspeil_shell::{Kept, Recents, kept_path, recents_path};
 use livspeil_ui_core::App;
 use livspeil_ui_host_winit::frame_stats::default_log_path;
 use livspeil_ui_host_winit::{
@@ -177,6 +177,9 @@ fn main() -> ExitCode {
     mounted.set_apps(&mut app, Catalog::read(Installed::from_env()));
     if let Some(path) = recents_path(|k| std::env::var(k).ok()) {
         mounted.shell.set_recents(&app, Recents::load(path));
+    }
+    if let Some(path) = kept_path(|k| std::env::var(k).ok()) {
+        mounted.shell.set_kept(&mut app, Kept::load(path));
     }
 
     // Run from an installed release, Live offers newer ones (D93); from

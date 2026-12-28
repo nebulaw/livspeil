@@ -193,24 +193,30 @@ fn an_app_is_asked_to_close_all_its_windows_and_no_others() {
 
 /// The shell cannot take the screen from the windows.
 #[test]
-fn the_room_at_the_top_is_bounded() {
+fn the_rooms_at_the_edges_are_bounded() {
     let (mut live, mut shell, _) = fixture();
-    assert_eq!(live.reserved_top(800.0), 0.0);
+    assert_eq!(live.reserved(800.0), Rooms::default());
     for (asks, gets) in [(28, 28.0), (u16::MAX, 200.0), (0, 0.0)] {
-        let room = Ask::ReserveTop(asks);
-        assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
-        assert_eq!(live.reserved_top(800.0), gets);
+        let mut rooms = Rooms::default();
+        for edge in [Edge::Top, Edge::Bottom] {
+            let room = Ask::Reserve(edge, asks);
+            assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
+            *rooms.at(edge) = gets;
+        }
+        assert_eq!(live.reserved(800.0), rooms);
     }
-    assert_eq!(live.reserved_top(-1.0), 0.0);
+    assert_eq!(live.reserved(-1.0), Rooms::default());
 }
 
-/// The top edge calls the bar out over a fullscreen window only, and until
+/// An edge calls out what is there over a fullscreen window only, and until
 /// the pointer leaves its room; each is told once.
 #[test]
-fn the_top_edge_calls_the_bar_out() {
+fn an_edge_calls_out_what_is_there() {
     let (mut live, mut shell, windows) = fixture();
-    let room = Ask::ReserveTop(28);
-    assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
+    assert_eq!(live.desktop().output().bottom(), 800.0);
+    for room in [Ask::Reserve(Edge::Top, 28), Ask::Reserve(Edge::Bottom, 64)] {
+        assert_eq!(asked(&mut live, &mut shell, room), Ok(()));
+    }
     assert!(!live.reveal(Some(0.0)), "nothing covers it");
     let fullscreen = |on| Ask::Window(windows[2], WindowAsk::Fullscreen(on));
     assert_eq!(asked(&mut live, &mut shell, fullscreen(true)), Ok(()));
@@ -219,16 +225,29 @@ fn the_top_edge_calls_the_bar_out() {
         assert_eq!(shell.poll().changed, new, "{y:?}");
         shell.state().unwrap().screen.revealed
     };
-    for (y, out) in [(1.0, false), (0.0, true), (27.0, true), (28.0, false)] {
+    let (top, bottom) = (Some(Edge::Top), Some(Edge::Bottom));
+    for (y, out) in [
+        (1.0, None),
+        (0.0, top),
+        (27.0, top),
+        (28.0, None),
+        (798.0, None),
+        (799.5, bottom),
+        (736.0, bottom),
+        (735.0, None),
+        (799.0, bottom),
+        // From one to the other at once.
+        (0.0, top),
+        (799.0, bottom),
+    ] {
         assert_eq!(at(&mut live, Some(y)), out, "{y}");
     }
-    assert!(at(&mut live, Some(0.0)));
-    assert!(!at(&mut live, None), "it is gone, or held");
-    assert!(at(&mut live, Some(0.0)));
+    assert_eq!(at(&mut live, None), None, "it is gone, or held");
+    assert_eq!(at(&mut live, Some(0.0)), top);
     // It is not still out the next time.
     for on in [false, true] {
         assert_eq!(asked(&mut live, &mut shell, fullscreen(on)), Ok(()));
-        assert!(!shell.state().unwrap().screen.revealed);
+        assert_eq!(shell.state().unwrap().screen.revealed, None);
     }
 }
 
@@ -447,4 +466,16 @@ fn q21_a_window_is_put_away_and_shown_again() {
     let entries = window_entries(state, state.window(w).unwrap());
     let minimise = |e: &Entry| matches!(e, Entry::Do(a) if a.label == "Minimise");
     assert!(entries.iter().any(minimise));
+}
+
+/// However they are stacked now, or put away.
+#[test]
+fn q22_windows_are_told_in_the_order_they_were_opened() {
+    let (mut live, _, windows) = fixture();
+    live.command(Command::Focus(windows[0])).unwrap();
+    live.command(Command::Minimize(windows[1])).unwrap();
+    let mut shell = live.connect_shell();
+    let _ = shell.poll();
+    let told = shell.state().unwrap().windows.iter().map(|w| w.id);
+    assert_eq!(told.collect::<Vec<_>>(), windows);
 }

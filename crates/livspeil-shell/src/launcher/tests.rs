@@ -5,9 +5,12 @@
 
 use livspeil_apps::{Catalog, Installed, parse};
 use livspeil_desk::{Desktop, Rect};
-use livspeil_shell_messages::{ASKS, Change, CoreEnd, Screen, State as Told, TOLD, Workspace};
-use livspeil_ui_core::{Render, TestHost, ViewContext, div};
+use livspeil_shell_messages::{
+    ASKS, Change, CoreEnd, Refusal, Screen, State as Told, TOLD, Workspace,
+};
+use livspeil_ui_core::{Render, TestHost, View, ViewContext, div};
 use livspeil_ui_layout::Size;
+use livspeil_ui_widgets::Toasts;
 
 use super::*;
 use crate::{Clock, Shell};
@@ -37,7 +40,7 @@ fn desktop() -> Told {
             output: area,
             area,
             fullscreen: None,
-            revealed: false,
+            revealed: None,
         },
         workspaces: vec![Workspace {
             id: first.id(),
@@ -62,18 +65,22 @@ fn fixture(catalog: Catalog) -> Fx {
     let root = env.root(&mut app, content);
     app.set_root(root);
     let toasts = Toasts::new(&env, &mut app);
-    let (mut core, end) = livspeil_shell_messages::channel(desktop());
+    let (core, end) = livspeil_shell_messages::channel(desktop());
     let clock = Clock::stopped((2026, 12, 26, 14, 5)).unwrap();
     let shell = Shell::mount(&mut app, &env, end, toasts, clock, 0.0);
     shell.set_apps(&mut app, catalog);
-    let (room, _) = core.next_ask().unwrap();
-    core.answer(room, Ok(()));
     let mut f = Fx {
         h: TestHost::new(app, Size::new(800.0, 600.0)),
         shell,
         core,
         toasts,
     };
+    f.hear();
+    // The menubar's room and the dock's.
+    for (room, ask) in f.asked() {
+        assert!(matches!(ask, Ask::Reserve(..)), "{ask:?}");
+        f.core.answer(room, Ok(()));
+    }
     f.hear();
     f
 }

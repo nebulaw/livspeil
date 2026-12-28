@@ -3,78 +3,55 @@
 
 //! The apps launched last.
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
+
+use crate::id_list::{Full, IdList, Kind};
 
 /// How many recent apps are remembered.
 const KEEP: usize = 32;
 
-/// The largest recents file read.
-const MAX_RECENTS_FILE: u64 = 256 * 1024;
+const KIND: Kind = Kind {
+    key: "recent",
+    about: "Apps opened from Live's launcher, most recent first.",
+    most: KEEP,
+    full: Full::DropLast,
+};
 
 /// The apps launched last, kept in a file between runs (best effort: a
 /// file that is missing or cannot be read is no recents, one that cannot
 /// be written is left as it was).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Recents {
-    path: Option<PathBuf>,
-    ids: Vec<String>,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Recents(IdList);
+
+impl Default for Recents {
+    fn default() -> Self {
+        Recents::new(Vec::new())
+    }
 }
 
 impl Recents {
     /// Recents in memory only, most recent first.
     #[must_use]
     pub fn new(ids: Vec<String>) -> Self {
-        let mut recents = Recents { path: None, ids };
-        recents.normalize();
-        recents
+        Recents(IdList::new(KIND, ids))
     }
 
     /// The recents kept in the file at `path` (see [`recents_path`]);
     /// launches are written back to it.
     #[must_use]
     pub fn load(path: PathBuf) -> Self {
-        let ids = read_recents(&path).unwrap_or_default();
-        Recents {
-            path: Some(path),
-            ids,
-        }
+        Recents(IdList::load(KIND, path))
     }
 
     /// The desktop file ids, most recent first.
     #[must_use]
     pub fn ids(&self) -> &[String] {
-        &self.ids
+        self.0.ids()
     }
 
     /// `id` was launched: it comes first, and the file is written.
     pub fn note(&mut self, id: &str) {
-        if id.is_empty() {
-            return;
-        }
-        self.ids.retain(|i| i != id);
-        self.ids.insert(0, id.to_owned());
-        self.normalize();
-        if let Some(path) = &self.path
-            && let Err(e) = write_recents(path, &self.ids)
-        {
-            tracing::warn!(path = %path.display(), error = %e, "cannot write launcher recents");
-        }
-    }
-
-    /// Restore the bounded, newest-first identity invariant at every public
-    /// input boundary. Desktop-file IDs are untrusted data when loaded from
-    /// disk or supplied by an embedding host.
-    fn normalize(&mut self) {
-        let mut unique = Vec::with_capacity(self.ids.len().min(KEEP));
-        for id in self.ids.drain(..) {
-            if !id.is_empty() && !unique.iter().any(|seen| seen == &id) {
-                unique.push(id);
-            }
-            if unique.len() == KEEP {
-                break;
-            }
-        }
-        self.ids = unique;
+        self.0.put(id, 0);
     }
 }
 
@@ -83,48 +60,6 @@ impl Recents {
 /// environment variable.
 pub fn recents_path(env: impl Fn(&str) -> Option<String>) -> Option<PathBuf> {
     livspeil_state_file::state_path(env, "launcher.toml")
-}
-
-/// The ids in a recents file: `recent = ["foot.desktop", ...]`.
-fn read_recents(path: &Path) -> Option<Vec<String>> {
-    let text = livspeil_state_file::read_bounded(path, MAX_RECENTS_FILE)?;
-    let table: toml::Table = text.parse().ok()?;
-    let list = table.get("recent")?.as_array()?;
-    let mut ids: Vec<String> = Vec::new();
-    for id in list.iter().filter_map(toml::Value::as_str) {
-        if !id.is_empty() && !ids.iter().any(|i| i == id) {
-            ids.push(id.to_owned());
-        }
-    }
-    ids.truncate(KEEP);
-    Some(ids)
-}
-
-/// Write the recents file so a crash never leaves half of one.
-fn write_recents(path: &Path, ids: &[String]) -> std::io::Result<()> {
-    let mut text =
-        String::from("# Apps opened from Live's launcher, most recent first.\nrecent = [\n");
-    for id in ids {
-        text.push_str("  \"");
-        text.push_str(&toml_escape(id));
-        text.push_str("\",\n");
-    }
-    text.push_str("]\n");
-    livspeil_state_file::write_atomically(path, &text)
-}
-
-/// `s` as the inside of a TOML basic string.
-fn toml_escape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    for c in s.chars() {
-        match c {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            c if c.is_control() => out.push_str(&format!("\\u{:04X}", u32::from(c))),
-            c => out.push(c),
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -172,10 +107,7 @@ mod tests {
             r.note("b.desktop");
             assert_eq!(Recents::load(path.clone()).ids()[0], "b.desktop");
         }
-        let oversized = format!(
-            "recent = [\"x.desktop\"]\n{}",
-            " ".repeat(MAX_RECENTS_FILE as usize)
-        );
+        let oversized = format!("recent = [\"x.desktop\"]\n{}", " ".repeat(256 * 1024));
         std::fs::write(&path, oversized).unwrap();
         assert!(Recents::load(path.clone()).ids().is_empty());
         // A stale legacy staging file must not be reused or overwritten.

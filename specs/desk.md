@@ -165,11 +165,11 @@ Every change is a command with an origin: `user`, `shell`, `client(id)`,
 
 - Window commands: open, close, focus, raise, move, resize (by the
   pointer, or by the keys one edge at a time: `Resize`), fill, restore,
-  set state (float, tile), move to workspace, move to layer.
+  set state (float, tile), minimize, move to workspace, move to layer.
 - Layer and workspace commands: add, remove, reorder, switch.
 - **Client requests** are the only commands a client can send: set its
   title and app id, ask for a size, ask for attention, ask to be
-  fullscreen or not (slice N3), close itself, open a popup inside its own
+  fullscreen or not (slice N3), minimize one of its windows, close itself, open a popup inside its own
   window. Everything else from a client is refused.
 - Policy runs before a command applies. Refusals are values (typed errors),
   logged, and never crash the desktop.
@@ -290,6 +290,54 @@ keyboard between its name and the Window menu. Who does what:
 - **Not there:** GTK's own way (`gtk_shell1`), as no app here offers a menu bar
   by it, and Electron apps in a sandbox with processes of its own (Flatpak),
   whose process the bus and the Floor see differently.
+
+## 5c. The dock and the board
+
+Built 2026-12-28 (F14.2, D123), after the owner's prototype
+(`prototype-dock.html`). `livspeil-shell/src/board` is the board, `dock` the row
+it stands on, `launcher` its other setup.
+
+- **The row** has the apps that are kept, then the others that are open in the
+  order of their windows, then the search and the icon that expands it, with a
+  light line between the three. It never wraps: its icons get smaller before it
+  is wider than the screen. An app is its desktop file; one without is what its
+  windows say, and a window that says nothing is by itself.
+- **A press** on an app starts it, or shows its window used last (one that is
+  minimized only if all are); with that one in use already, its next one in the
+  order they were opened. It counts down to the edge of the screen. The
+  keyboard stays with the app that has it. Under the icon is the mark of an
+  open app: 6 px, 16 px for the one in use, faint when all of its windows are
+  minimized. A line, as no dot stands for a status (`DESIGN.md`); an app that
+  wants attention has the bell. An app that was started fades in and out until
+  its window is there, 10 s at most.
+- **Its menu**: its windows, "New window", "Keep in dock" or "Remove from dock",
+  "Quit". What does not apply is not there.
+- **Expanded**, the board stands on the row, with a light line between, and is
+  over the windows, which do not make room for it. It is 8 by 6 icons, less on
+  a small screen, whatever is in the row; more apps scroll. A row that is
+  longer than the board wraps on the same columns, with the two icons at the
+  end of the lowest row; one that fits stays where it is. All apps are icons,
+  whose name is seen under the pointer; typing goes on in the search, the
+  arrows and Enter choose. A press on an app here does what it does in the row;
+  in the search it starts the app, as in the launcher.
+- **One view in two places.** Closed it is drawn in the desktop, under the menus
+  of apps, and does not take the keyboard. Expanded, the kit's dialog without a
+  look of its own (`Dialog::set_bare`) draws the same view over everything: it
+  has the keyboard, takes the press beside it, and the desktop's keys close it
+  as they close the launcher. It is in one of the two at a time (`Slot`).
+- **Dragging.** An app is moved within the row, kept by dragging it in from the
+  open ones or the board, and taken off by letting it go elsewhere ("Remove").
+  Escape puts it back. The row makes room where the app would be: of all the
+  places, the one nearest the pointer.
+- **Kept apps** are in `~/.local/state/livspeil/dock.toml` until the settings
+  store (D113). One that is not installed stays in the list and is not shown.
+- **Its room** is asked for as the menubar's (`Ask::Reserve`), and is the closed
+  dock's; notices stand on it. Over a fullscreen window it is out and nothing of
+  it is drawn; the pointer at the bottom edge calls it out
+  (`Screen::revealed`), but not while an app holds the pointer.
+- **Left out:** a key that goes to the dock (the launcher has all apps by keys);
+  dragging out of the launcher; badges with a count (F14.4); several screens. In
+  the Debug mode the expanded board is not in the emulated screen.
 
 ## 6. Layouts
 

@@ -83,6 +83,7 @@ impl Keys {
 
     /// Do `action`, on the desktop: not on what was open over it.
     fn take(&self, action: &'static str, app: &mut App) {
+        let board_was_open = self.shell.shows_board(app);
         let launcher_was_open = show_launcher(app, self.live, self.shell, false);
         self.live.update(app, |l, _| l.close_menus());
         self.env.dismiss_popups(app);
@@ -92,6 +93,9 @@ impl Keys {
         // The key that opened the launcher closes it, and the one that closes
         // a window closes what is in front of the windows.
         if launcher_was_open && matches!(action, keys::LAUNCHER | keys::CLOSE) {
+            return;
+        }
+        if board_was_open && action == keys::CLOSE {
             return;
         }
         app.dispatch_action(action);

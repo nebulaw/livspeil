@@ -33,7 +33,7 @@ PROPTEST_CASES=20000 cargo test -p livspeil-desk --test invariants   # a deeper 
 | `crates/livspeil-live/tests/app.rs`        | J (the window, headless) |
 | `crates/livspeil-live/tests/goldens.rs`    | J50, K10 (pictures)      |
 | `crates/livspeil-live/tests/launcher.rs`   | K01 to K09, K27 to K33 (the launcher, and who has the keyboard) |
-| `crates/livspeil-apps`, `crates/livspeil-shell/src/launcher`, `crates/livspeil-state-file` (unit tests) | K20 to K26 (desktop entries, matching, recents), K34 to K38 |
+| `crates/livspeil-apps`, `crates/livspeil-shell/src/launcher`, `board`, `dock`, `crates/livspeil-state-file` (unit tests) | K20 to K26 (desktop entries, matching, recents), K34 to K49, K51 to K54 |
 | `crates/livspeil-floor/tests/server.rs`    | N01 to N16, N40 to N47, N50 to N73, N189, N191, N194 to N196, N203, N204, N209, N210, N214, N220, N221, N223, N224, N227 (the Floor; N56 to N62, N64, N189, N191, N195, N196, N203 and N204 skipped without render node 226:128 or syncobj eventfd) |
 | `crates/livspeil-floor/tests/app_menu.rs`  | N256, N257 (where a window's menus are) |
 | `crates/livspeil-floor/tests/pointer_surfaces.rs` | N258 to N264 (which surface of a window has the pointer) |
@@ -317,6 +317,7 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J99 | Open a menu, choose an item; then an app that does not answer | The app hears opened, closed and chosen, in this order; the menu says that the app is not answering |
 | J100 | The same menus on screens of 1280 to 420 px, with four workspaces | No title reaches the dots; what does not fit is under "…", with its submenus |
 | J101 | mod+M on the window in use; it is given the focus | It fades and is not drawn; the one behind it has the keyboard; it is there again |
+| J102 | The dock with five kept apps and an open one; expanded; its search with "te" (goldens `dock`, `dock-board`, `dock-search`) | As they are |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was
@@ -361,6 +362,20 @@ and htop (`Terminal=true`).
 | K34 | The core opens and closes the launcher; the person closes it, and the core says something else before it heard | It follows the core, and does not open again until the core opens it anew, also when all of that is read at once or the shell fell behind |
 | K39 | Escape while the core takes no more requests; the core closes and opens it unseen by a shell that fell behind | It stays closed and asks again; it is open |
 | K40 | An app fails twice, then one starts | One notice; none |
+| K41 | The dock with kept apps, one of them not installed; apps open, one without a desktop file, one that says nothing | Kept first, then each open app once; what is not installed is not shown and stays kept |
+| K42 | Press an app: closed, again at once, with windows, in use, with minimized ones | It starts, once; its window used last; the next one; minimized ones last; the keyboard stays with the desktop |
+| K43 | A press on the last line of the screen, under an icon and beside the dock | The app; the desktop |
+| K44 | Expand; again; Escape; a press beside; choose an app; open more than fit | The icon stays under the pointer; all of them close it and give the keyboard back; the board is as large and the row wraps under it; the room does not change |
+| K45 | The search in the dock; type among all apps; the arrows and Enter there | It starts what is found; the first letter counts; the app the keys went to |
+| K46 | Drag an app within the dock, out of it, out and Escape, an open one in, one from the board | In its new place; taken off; back; kept; kept, and the board stays open |
+| K47 | The menu of an app that is closed, and of one that is open and not kept; "Quit" with two windows, the board open | Only what applies; the app is not pressed by it; both are asked to close, and the board closes |
+| K48 | A window goes fullscreen; the pointer at the top edge, at the bottom; expanded, and the pointer leaves | Nothing of the dock is drawn; still; it comes; it stays while it is in use, a menu of its own too, one of the menubar not |
+| K49 | An app is started and opens a window; another one never does | It is in the dock at once and stays; it goes after 10 s |
+| K50 | The dock is expanded over a window; the key that closes windows; the launcher's key | Only the board closes; the launcher opens |
+| K51 | The theme has other sizes for the dock | They are there at once, and the icons are read at the new size |
+| K52 | A press that begins while the board closes and ends when it is gone, or before | It counts, once |
+| K53 | The board closes without motion, and with something else drawn anew in any of its frames | The dock is drawn in every frame |
+| K54 | A press on the closing board, let go when it is gone; then assistive technology presses the same app | The app is shown |
 | K35 | Enter on an app | The core is asked to close the launcher and to start `two.desktop`; it is remembered once it started |
 | K36 | The start is refused in each way; the core takes no more requests | A toast with the app and the reason; nothing remembered |
 | K37 | Another app is installed, and read, while the list is up; Enter | The app of the row that is lit starts |
@@ -682,6 +697,7 @@ without the Xwayland binary.
 | Q17 | The launcher is opened and closed by the core and by the shell, twice each; the shell connects again | One state, the same for both; closed after connecting |
 | Q19 | An app says where a window's menus are, then that it has none | The shell hears both, for that window only |
 | Q21 | A window is put away and shown again through the messages | It is told of all the time, with whether it is shown and who had the keyboard last |
+| Q22 | Windows are raised, put away and moved between workspaces | They are told in the order they were opened |
 | Q18 | An app is asked for before Live can start any, before it is installed, then so that it starts, so that it fails, and as a command line | `NotHere`, `NotInstalled`, done, `NotStarted` with the reason, `NotInstalled`; the shell knows whether apps can be started |
 
 ## V. The menus of apps (D122)
@@ -900,6 +916,7 @@ Not automated: the seat, the modeset, flips and vblanks themselves
 | Y07 | Cycling; fill, float, fullscreen and raise it; close it | It is not found; `Minimized`; it closes |
 | Y08 | An app minimizes another's window, its own, asks for it back, and is fullscreen | `NotOwner`; done; attention, never the focus; `Fullscreen` |
 | Y09 | The layout is locked | Neither away nor back |
+| Y10 | A rule makes a minimized window float, fill or tile, also on another workspace; it is shown again | No tile while it is away, and none is left empty; then it is as the rule says |
 
 The stage: down toward the dock with a fade, back from there, turned round
 halfway, with its workspace, and under Reduce Motion only the fade

@@ -8,7 +8,7 @@ use std::fmt;
 use livspeil_desk::{Arrangement, Layout, Refused, SurfaceId, WorkspaceId};
 use serde::{Deserialize, Serialize};
 
-use crate::state::{Screen, State, Window, Workspace};
+use crate::state::{Edge, Screen, State, Window, Workspace};
 
 /// What the core tells the shell, in this order.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -80,9 +80,10 @@ pub enum Ask {
     RemoveWorkspace(WorkspaceId),
     /// Give a workspace a layout, if it is still the one that is shown.
     SetLayout(WorkspaceId, Layout),
-    /// Keep this many logical pixels free of windows at the top of the
-    /// screen, for the menubar. The core gives at most a quarter of it.
-    ReserveTop(u16),
+    /// Keep this many logical pixels free of windows at an edge of the screen:
+    /// at the top for the menubar, at the bottom for the dock. The core gives
+    /// at most a quarter of it at each.
+    Reserve(Edge, u16),
     /// Ask the app of this window to close all of its windows.
     CloseApp(SurfaceId),
     /// Open the launcher, or close it.

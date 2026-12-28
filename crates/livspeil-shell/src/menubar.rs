@@ -10,7 +10,7 @@ use std::time::Instant;
 
 use livspeil_desk::{Layout, SurfaceId, WorkspaceId};
 use livspeil_shell_messages::{
-    Action, Ask, Entry, State, Window, WindowAsk, Workspace, window_entries,
+    Action, Ask, Edge, Entry, State, Window, WindowAsk, Workspace, window_entries,
 };
 use livspeil_ui_core::{
     App, Element, FontFeature, Model, Render, Role, Semantics, SharedString, View, ViewContext,
@@ -111,7 +111,7 @@ impl Facts {
                 .filter(|w| w.attention && w.workspace != state.shown)
                 .map(|w| w.workspace)
                 .collect(),
-            covered: state.screen.fullscreen.is_some() && !state.screen.revealed,
+            covered: state.screen.fullscreen.is_some() && state.screen.revealed != Some(Edge::Top),
             width: state.screen.output.width,
         };
         Facts {

@@ -558,6 +558,24 @@ opened last come first; they are kept in
 Alacritty. In augmented Live the launcher lists your apps but starts none: they
 would open on the desktop Live runs in.
 
+### The dock
+
+At the bottom are the apps you keep, the others that are open, the search and
+the icon that expands the dock. A click on an app starts it, or shows its window
+used last; clicked again, its next one. A line under the icon says that it is
+open, a longer one that it is in use, a faint one that its windows are
+minimised. Right-click for its windows, a new one, "Keep in dock" and "Quit".
+Drag an app to move it, out of the dock to take it off.
+
+Expanded, the dock shows all your apps on a board: click one, drag it into the
+dock, or type to search. The same icon, Escape or a click outside close it. The
+apps you keep are in `~/.local/state/livspeil/dock.toml`; the sizes are
+`[components.dock]` in `theme.toml`. Over a fullscreen window the dock is gone,
+and comes when the pointer reaches the bottom edge; not over a game that holds
+the pointer.
+
+mod+M minimises a window; its icon in the dock brings it back.
+
 ## Try the gallery
 
 ```sh

@@ -7,7 +7,7 @@ use livspeil_desk::{
 
 use super::*;
 use crate::message::WindowAsk;
-use crate::state::{Screen, Window, WindowPlace, Workspace};
+use crate::state::{Edge, Screen, Window, WindowPlace, Workspace};
 
 const AREA: Rect = Rect::new(0.0, 28.0, 1200.0, 772.0);
 
@@ -38,7 +38,7 @@ fn state() -> State {
             output: Rect::new(0.0, 0.0, 1200.0, 800.0),
             area: AREA,
             fullscreen: None,
-            revealed: false,
+            revealed: None,
         },
         shown: all[0].id,
         windows: vec![Window {
@@ -249,7 +249,7 @@ fn every_message_survives_as_bytes() {
         Ask::Start("foot.desktop".to_owned()),
         Ask::RemoveWorkspace(workspace),
         Ask::SetLayout(workspace, livspeil_desk::Layout::Dwindle),
-        Ask::ReserveTop(28),
+        Ask::Reserve(Edge::Top, 28),
         Ask::CloseApp(window.id),
         Ask::LogOut,
     ] {

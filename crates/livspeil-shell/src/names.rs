@@ -18,7 +18,7 @@ const KNOWN: usize = 256;
 /// The names of apps, by what their windows say they are.
 #[derive(Debug, Default)]
 pub(crate) struct Names {
-    known: HashMap<String, String>,
+    known: HashMap<String, (String, Option<String>)>,
     /// An app was asked for that is not among the entries. It may have been
     /// installed since they were read.
     missed: bool,
@@ -28,17 +28,26 @@ impl Names {
     /// What the app whose windows say `app_id` is called, if it is
     /// one of `entries`.
     pub(crate) fn of(&mut self, entries: &[AppEntry], app_id: &str) -> String {
-        if let Some(name) = self.known.get(app_id) {
-            return name.clone();
+        self.known(entries, app_id).0
+    }
+
+    /// Its desktop file id, if it is one of `entries`.
+    pub(crate) fn id_of(&mut self, entries: &[AppEntry], app_id: &str) -> Option<String> {
+        self.known(entries, app_id).1
+    }
+
+    fn known(&mut self, entries: &[AppEntry], app_id: &str) -> (String, Option<String>) {
+        if let Some(known) = self.known.get(app_id) {
+            return known.clone();
         }
         let entry = app_of(entries, app_id);
         let name = entry.map_or_else(|| from_id(app_id), |e| clean_text(&e.name));
-        let name = shortened(&name);
+        let known = (shortened(&name), entry.map(|e| e.id.clone()));
         if self.known.len() < KNOWN {
             self.missed |= entry.is_none();
-            self.known.insert(app_id.to_owned(), name.clone());
+            self.known.insert(app_id.to_owned(), known.clone());
         }
-        name
+        known
     }
 
     /// Whether an app was asked for that is not among the entries, once for

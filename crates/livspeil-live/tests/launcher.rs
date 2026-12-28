@@ -575,6 +575,35 @@ fn k28_desktop_keys_act_from_the_launcher() {
     assert_eq!(f.focus(), Some(keys));
 }
 
+/// The same with the dock expanded: what a key closes is what is in front.
+#[test]
+fn k50_desktop_keys_act_from_the_expanded_dock() {
+    let mut f = fx(Hook::Records, &[]);
+    f.command(Command::Focus(f.id("Other")));
+    let expand = |f: &mut Fx| {
+        let found = f.find("dock-expand").expect("the icon");
+        let at = f.h.app.visual_bounds(found).unwrap();
+        f.h.click(at.center().x, at.y + 20.0);
+        f.settle();
+        assert!(f.m.shell.shows_board(&f.h.app));
+    };
+    expand(&mut f);
+    f.chord("q");
+    assert!(!f.m.shell.shows_board(&f.h.app));
+    assert_eq!(f.focus(), Some(f.id("Other")), "it is still there");
+    expand(&mut f);
+    f.chord("space");
+    assert!(!f.m.shell.shows_board(&f.h.app) && f.open());
+    f.chord("space");
+    expand(&mut f);
+    f.chord("f");
+    let live = f.m.live;
+    let desktop = live.read(&f.h.app).desktop();
+    let other = desktop.focus().and_then(|w| desktop.surface(w));
+    assert!(other.unwrap().is_filled());
+    assert!(!f.m.shell.shows_board(&f.h.app));
+}
+
 /// A toast is answered without taking the keyboard from the app.
 #[test]
 fn k29_after_a_toast_is_closed_the_app_has_the_keyboard() {

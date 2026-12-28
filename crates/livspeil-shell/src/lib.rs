@@ -1,8 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! Livspeil's shell (F14): the menubar and the launcher; the dock comes here
-//! too. It knows the desktop by the messages of
+//! Livspeil's shell (F14): the menubar, the launcher and the dock. It knows the desktop by the messages of
 //! `livspeil-shell-messages` only (D121), so it can become a process of its
 //! own (D112).
 //!
@@ -15,12 +14,17 @@
 
 mod app_menus;
 mod apps;
+mod board;
 mod clock;
+mod dock;
+mod icon;
 mod icons;
+mod id_list;
 mod launcher;
 mod menubar;
 mod names;
 mod slide;
+mod starts;
 mod window_menu;
 
 use std::collections::HashMap;
@@ -29,19 +33,22 @@ use std::time::Instant;
 
 use livspeil_app_menus::AppMenus;
 use livspeil_apps::Catalog;
-use livspeil_shell_messages::{Ask, AskId, Refusal, ShellEnd};
+use livspeil_shell_messages::{Ask, AskId, Edge, Refusal, ShellEnd};
 use livspeil_ui_core::{App, Element, EntityId, ImageData, Model, View};
 use livspeil_ui_widgets::{Env, Toasts};
 
+pub use board::kept::{Kept, kept_path};
 pub use clock::Clock;
 pub use icons::load as load_icons;
 pub use launcher::{Recents, recents_path};
 pub use menubar::HEIGHT;
 pub use window_menu::menu;
 
-use apps::{SharedApps, icon_px};
+use apps::{IconSizes, SharedApps};
+use dock::Dock;
 use launcher::Launcher;
 use menubar::{Facts, Menubar};
+use starts::Starts;
 
 /// The shell of a mounted desktop: a handle.
 #[derive(Clone, Copy, Debug)]
@@ -49,6 +56,8 @@ pub struct Shell {
     core: Model<Core>,
     bar: View<Menubar>,
     launcher: Launcher,
+    dock: Dock,
+    starts: Starts,
 }
 
 /// What the shell knows, and its way to ask for more.
@@ -91,13 +100,17 @@ impl Shell {
             app_menus: app_menus::Known::default(),
         });
         let bar = Menubar::mount(app, env, core, clock, start);
-        let launcher = Launcher::mount(app, env, core, apps, toasts);
+        let starts = Starts::mount(app, core, toasts);
+        let launcher = Launcher::mount(app, env, core, Rc::clone(&apps), starts);
+        let dock = Dock::mount(app, env, core, apps, starts);
         // Nothing waits yet, so it is not refused.
-        let _ = ask(app, core, Ask::ReserveTop(HEIGHT));
+        let _ = ask(app, core, Ask::Reserve(Edge::Top, HEIGHT));
         Shell {
             core,
             bar,
             launcher,
+            dock,
+            starts,
         }
     }
 
@@ -109,15 +122,17 @@ impl Shell {
 
     /// Offer the apps of `catalog`, and know windows' apps by their names.
     pub fn set_apps(self, app: &mut App, catalog: Catalog) {
-        let px = icon_px(app.theme());
-        self.apps(app).borrow_mut().set(catalog, px);
+        let sizes = IconSizes::of(app.theme());
+        self.apps(app).borrow_mut().set(catalog, sizes);
         self.show(app);
+        self.dock.await_icons(app);
     }
 
     /// Show the apps with `icons`, by app id (see [`load_icons`]), and not
     /// with those that are being read.
-    pub fn set_icons(self, app: &App, icons: HashMap<String, ImageData>) {
+    pub fn set_icons(self, app: &mut App, icons: HashMap<String, ImageData>) {
         self.apps(app).borrow_mut().set_icons(icons);
+        self.dock.follow(app);
     }
 
     fn apps(self, app: &App) -> SharedApps {
@@ -126,13 +141,30 @@ impl Shell {
 
     /// Put the apps launched last first, and remember launches there.
     pub fn set_recents(self, app: &App, recents: Recents) {
-        self.launcher.set_recents(app, recents);
+        *self.starts.recents(app).borrow_mut() = recents;
+    }
+
+    /// Keep these apps in the dock, and what the person keeps with them.
+    pub fn set_kept(self, app: &mut App, kept: Kept) {
+        self.dock.set_kept(app, kept);
+    }
+
+    /// The apps kept in the dock, from left to right.
+    #[must_use]
+    pub fn kept(self, app: &App) -> Vec<String> {
+        self.dock.kept(app)
+    }
+
+    /// Whether the dock is expanded to its board.
+    #[must_use]
+    pub fn shows_board(self, app: &App) -> bool {
+        self.dock.is_expanded(app)
     }
 
     /// The apps launched last, most recent first.
     #[must_use]
     pub fn recents(self, app: &App) -> Vec<String> {
-        self.launcher.recents(app)
+        self.starts.recents(app).borrow().ids().to_vec()
     }
 
     /// Whether the launcher is shown.
@@ -168,6 +200,13 @@ impl Shell {
         Element::view(&self.bar)
     }
 
+    /// The dock, for all of the screen: over the windows, under the menus of
+    /// apps. Where it is not, it takes no press.
+    #[must_use]
+    pub fn dock(self) -> Element {
+        self.dock.element()
+    }
+
     /// Hear what the core told, and show it. A host may do so while it draws:
     /// it is not drawn again for what the shell looks up here.
     pub fn hear(self, app: &mut App) {
@@ -178,7 +217,7 @@ impl Shell {
         let heard = self.core.update(app, |core, _| core.end.poll());
         let answered = !heard.answers.is_empty();
         for (id, result) in heard.answers {
-            if self.launcher.answered(app, id, &result) {
+            if self.launcher.answered(app, id) || self.starts.answered(app, id, &result) {
                 continue;
             }
             match result {
@@ -205,6 +244,7 @@ impl Shell {
         if let Some(facts) = facts {
             menubar::show(self.bar, app, facts);
         }
+        self.dock.follow(app);
         if apps.borrow_mut().missed() {
             // Not now: the desktop is being drawn.
             app.at(Instant::now(), self.core.id(), "names", move |app| {
@@ -215,9 +255,10 @@ impl Shell {
 
     /// Look for apps installed or removed since they were read.
     fn look_again(self, app: &mut App) {
-        let px = icon_px(app.theme());
-        if self.apps(app).borrow_mut().refresh(px) {
+        let sizes = IconSizes::of(app.theme());
+        if self.apps(app).borrow_mut().refresh(sizes) {
             self.show(app);
         }
+        self.dock.await_icons(app);
     }
 }

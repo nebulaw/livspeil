@@ -258,7 +258,8 @@ fn n22_the_desk_rect_becomes_a_configure_of_the_content() {
     // Filled: the whole area, without the title bar.
     let id = fx.id("one");
     fx.command(Command::Fill(id));
-    let (w, h) = (W as u32, (H - TOP - TITLE_BAR) as u32);
+    // Above the dock's room.
+    let (w, h) = (W as u32, (H - TOP - TITLE_BAR - 64.0) as u32);
     fx.until("filled", |fx| fx.client(i).asked == (Some(w), Some(h)));
     assert!(
         fx.client(i)

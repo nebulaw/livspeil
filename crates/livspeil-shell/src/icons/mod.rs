@@ -65,22 +65,30 @@ impl Icons {
         }
     }
 
+    pub(crate) fn is_loading(&self) -> bool {
+        self.loading.is_some()
+    }
+
     /// Use `icons` from now on.
     pub(crate) fn set(&mut self, icons: HashMap<String, ImageData>) {
         self.ready = icons;
         self.loading = None;
     }
 
-    /// Take over what the thread has read, if it is done.
-    pub(crate) fn poll(&mut self) {
+    /// Take over what the thread has read, if it is done; whether it was.
+    pub(crate) fn poll(&mut self) -> bool {
         match self.loading.as_ref().map(Receiver::try_recv) {
-            Some(Ok(icons)) => self.set(icons),
+            Some(Ok(icons)) => {
+                self.set(icons);
+                return true;
+            }
             Some(Err(TryRecvError::Disconnected)) => {
                 tracing::warn!("reading app icons failed");
                 self.loading = None;
             }
             Some(Err(TryRecvError::Empty)) | None => {}
         }
+        false
     }
 
     /// The icon of the app `id`.

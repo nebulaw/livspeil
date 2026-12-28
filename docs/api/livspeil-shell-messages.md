@@ -69,8 +69,8 @@ pub enum Ask {
     RemoveWorkspace(WorkspaceId),
     /// Give a workspace a layout, if it is still the one that is shown.
     SetLayout(WorkspaceId, Layout),
-    /// Keep this many logical pixels free of windows at the top of the screen, for the menubar.
-    ReserveTop(u16),
+    /// Keep this many logical pixels free of windows at an edge of the screen: at the top for the menubar, at the bottom for the dock.
+    Reserve(Edge, u16),
     /// Ask the app of this window to close all of its windows.
     CloseApp(SurfaceId),
     /// Open the launcher, or close it.
@@ -188,6 +188,15 @@ pub enum WindowAsk {
     Close,
 }
 
+/// An edge of the screen where the shell has room of its own.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Edge {
+    /// The menubar's.
+    Top,
+    /// The dock's.
+    Bottom,
+}
+
 /// The screen, in its logical coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Screen {
@@ -197,8 +206,8 @@ pub struct Screen {
     pub area: Rect,
     /// The window that covers all of it now, if one does.
     pub fullscreen: Option<SurfaceId>,
-    /// The pointer went to the top edge over that window and is still in the room kept there: what lives there may come out.
-    pub revealed: bool,
+    /// The edge the pointer went to over that window, while it is still in the room kept there: what lives there may come out.
+    pub revealed: Option<Edge>,
 }
 
 /// The desktop as the shell knows it.

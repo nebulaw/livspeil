@@ -10,8 +10,8 @@ use std::collections::BTreeSet;
 use livspeil_desk::{Actor, Command, Desktop, Event, Surface, SurfaceId, WorkspaceId};
 use livspeil_shell::Shell;
 use livspeil_shell_messages::{
-    Ask, Change, CoreEnd, Entry, Refusal, Screen, ShellEnd, State, Window, WindowAsk, WindowPlace,
-    Workspace, arrange_entries, channel,
+    Ask, Change, CoreEnd, Edge, Entry, Refusal, Screen, ShellEnd, State, Window, WindowAsk,
+    WindowPlace, Workspace, arrange_entries, channel,
 };
 use livspeil_ui_core::{App, Model};
 
@@ -24,13 +24,40 @@ pub(super) struct Port {
     windows: BTreeSet<SurfaceId>,
     /// So may the workspaces, and which window is on which.
     workspaces: bool,
-    /// The room it keeps at the top of the screen.
-    top: f32,
-    /// The pointer went to the top edge over a fullscreen window and is still
-    /// in that room.
-    revealed: bool,
+    /// The room it keeps at the top and at the bottom of the screen.
+    rooms: Rooms,
+    /// The edge the pointer went to over a fullscreen window, while it is
+    /// still in the room there.
+    revealed: Option<Edge>,
     /// The launcher is open.
     launcher: bool,
+}
+
+/// What is kept free of windows at the edges of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(crate) struct Rooms {
+    pub(crate) top: f32,
+    pub(crate) bottom: f32,
+}
+
+impl Rooms {
+    fn at(&mut self, edge: Edge) -> &mut f32 {
+        match edge {
+            Edge::Top => &mut self.top,
+            Edge::Bottom => &mut self.bottom,
+        }
+    }
+
+    /// The edge whose room a pointer at `y` of a screen `height` high is in.
+    fn edge_at(self, y: f32, height: f32) -> Option<Edge> {
+        if y < self.top {
+            Some(Edge::Top)
+        } else if self.bottom > 0.0 && y >= height - self.bottom {
+            Some(Edge::Bottom)
+        } else {
+            None
+        }
+    }
 }
 
 impl Port {
@@ -44,8 +71,8 @@ impl Port {
             end,
             windows: BTreeSet::new(),
             workspaces: false,
-            top: 0.0,
-            revealed: false,
+            rooms: Rooms::default(),
+            revealed: None,
             launcher: false,
         };
         (port, shell)
@@ -81,7 +108,7 @@ impl Port {
         }));
         changes.push(Change::Focus(desktop.focus()));
         let mut screen = screen(desktop);
-        self.revealed &= screen.fullscreen.is_some();
+        self.revealed = self.revealed.filter(|_| screen.fullscreen.is_some());
         screen.revealed = self.revealed;
         changes.push(Change::Screen(screen));
         self.end.tell(changes);
@@ -103,9 +130,12 @@ fn state(desktop: &Desktop) -> State {
     }
 }
 
+/// Every window, in the order they were opened.
 fn all_windows(desktop: &Desktop) -> impl Iterator<Item = &Surface> {
     let shown = (0..desktop.workspaces().len()).flat_map(|index| desktop.stack_on(index));
-    shown.chain(desktop.minimized())
+    let mut all: Vec<&Surface> = shown.chain(desktop.minimized()).collect();
+    all.sort_by_key(|s| s.opened());
+    all.into_iter()
 }
 
 fn window(surface: &Surface) -> Window {
@@ -143,7 +173,7 @@ fn screen(desktop: &Desktop) -> Screen {
         output: desktop.output(),
         area: desktop.area(),
         fullscreen: desktop.stack().find(|s| s.is_fullscreen()).map(Surface::id),
-        revealed: false,
+        revealed: None,
     }
 }
 
@@ -169,7 +199,7 @@ fn command(desktop: &Desktop, ask: &Ask) -> Result<Option<Command>, Refusal> {
             shown(id)?;
             Command::SetLayout(layout)
         }
-        Ask::ReserveTop(_)
+        Ask::Reserve(..)
         | Ask::CloseApp(_)
         | Ask::ShowLauncher(_)
         | Ask::Start(_)
@@ -239,9 +269,9 @@ impl Live {
     /// core's own that offers the same.
     pub(crate) fn do_ask(&mut self, actor: Actor, ask: &Ask) -> Result<(), Refusal> {
         match ask {
-            Ask::ReserveTop(height) => {
+            Ask::Reserve(edge, room) => {
                 if let Some(port) = &mut self.shell {
-                    port.top = f32::from(*height);
+                    *port.rooms.at(*edge) = f32::from(*room);
                 }
             }
             Ask::CloseApp(id) => self.close_app(actor, *id)?,
@@ -305,11 +335,15 @@ impl Live {
         window.map_or_else(Vec::new, |w| arrange_entries(&state(&self.desktop), &w))
     }
 
-    /// The room the shell keeps at the top of a screen `height` high: at
-    /// most a quarter of it, and none without a shell.
-    pub(crate) fn reserved_top(&self, height: f32) -> f32 {
-        let top = self.shell.as_ref().map_or(0.0, |port| port.top);
-        top.min(height.max(0.0) / 4.0)
+    /// The room the shell keeps at the edges of a screen `height` high: at
+    /// most a quarter of it at each, and none without a shell.
+    pub(crate) fn reserved(&self, height: f32) -> Rooms {
+        let most = height.max(0.0) / 4.0;
+        let rooms = self.shell.as_ref().map_or_else(Rooms::default, |p| p.rooms);
+        Rooms {
+            top: rooms.top.min(most),
+            bottom: rooms.bottom.min(most),
+        }
     }
 
     /// Whether a window covers the whole screen.
@@ -317,17 +351,28 @@ impl Live {
         screen(&self.desktop).fullscreen.is_some()
     }
 
-    /// The pointer is at `y`, or gone, or an app holds it (a game that scrolls
-    /// at the edges). At the top edge over a fullscreen window it calls out
-    /// what the shell keeps there, until it leaves that room again. Whether
-    /// that is different now, and the desktop to be drawn again.
+    /// The pointer is at `y` of the screen, or gone, or an app holds it (a game
+    /// that scrolls at the edges). At the top or the bottom edge over a
+    /// fullscreen window it calls out what the shell keeps there, until it
+    /// leaves that room again. Whether that is different now, and the desktop
+    /// to be drawn again.
     pub(crate) fn reveal(&mut self, y: Option<f32>) -> bool {
+        let height = self.desktop.output().bottom();
         let Some(port) = &mut self.shell else {
             return false;
         };
         let was = port.revealed;
-        let within = if was { port.top } else { 1.0 };
-        port.revealed = y.is_some_and(|y| y < within) && screen(&self.desktop).fullscreen.is_some();
+        // The last pixel of the screen calls it out, and all of its room keeps
+        // it there.
+        let line = Rooms {
+            top: port.rooms.top.min(1.0),
+            bottom: port.rooms.bottom.min(1.0),
+        };
+        let now = y.filter(|_| screen(&self.desktop).fullscreen.is_some());
+        port.revealed = now.and_then(|y| {
+            let stays = port.rooms.edge_at(y, height).filter(|e| Some(*e) == was);
+            stays.or_else(|| line.edge_at(y, height))
+        });
         let new = port.revealed != was;
         if new {
             port.tell(&self.desktop);

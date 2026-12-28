@@ -29,14 +29,17 @@ const H: f32 = 800.0;
 /// Windows start below the menubar at the top (no host inset in tests).
 const TOP: f32 = 28.0;
 
+/// The dock's room.
+const BOTTOM: f32 = 64.0;
+
 /// The whole desktop area: what a filled window covers.
 fn full() -> Rect {
-    Rect::new(0.0, TOP, W, H - TOP)
+    Rect::new(0.0, TOP, W, H - TOP - BOTTOM)
 }
 
 /// The left of two tiles in a `w` by `h` window.
 fn left_tile(w: f32, h: f32) -> Rect {
-    Rect::new(8.0, TOP + 8.0, w / 2.0 - 12.0, h - TOP - 16.0)
+    Rect::new(8.0, TOP + 8.0, w / 2.0 - 12.0, h - TOP - BOTTOM - 16.0)
 }
 
 struct Fx {
@@ -711,7 +714,10 @@ fn j22_resizing_the_window_lays_the_desktop_out_again_without_input() {
     assert_eq!(f.rect("Window 1"), left_tile(W, H));
     f.h.app.set_viewport(ViewSize::new(800.0, 600.0));
     f.settle();
-    assert_eq!(f.desktop().area(), Rect::new(0.0, TOP, 800.0, 600.0 - TOP));
+    assert_eq!(
+        f.desktop().area(),
+        Rect::new(0.0, TOP, 800.0, 600.0 - TOP - BOTTOM)
+    );
     let left = f.rect("Window 1");
     assert_eq!(left, left_tile(800.0, 600.0));
     let shown = f.seen(f.el("window:Window 1"));
@@ -736,8 +742,10 @@ fn j23_a_change_draws_only_the_windows_it_changes() {
     // Fill: the desktop and the window. Focus: the desktop and the two
     // windows. Open: the desktop, the new window and the one that lost
     // the focus. Close: the desktop, the window that leaves, the one that
-    // takes the focus, and the desktop once more when it is gone.
-    assert_eq!(few, (2, 3, 3, 4));
+    // takes the focus, and the desktop once more when it is gone. The dock
+    // is drawn when its app has another number of windows, and not when
+    // another window of the same app has the focus.
+    assert_eq!(few, (2, 3, 4, 5));
 }
 
 #[test]
@@ -746,9 +754,9 @@ fn j24_workspaces_stay_mounted_and_a_switch_only_moves_them() {
     let window = f.el("window:Window 2");
     let r = f.rect("Window 2");
     // Away: the windows stay, hidden, without pointer or semantics. Only
-    // the desktop, the window losing the focus, and the menubar with its
-    // menus are drawn.
-    assert_eq!(f.renders("n"), 4);
+    // the desktop, the window losing the focus, the menubar with its menus
+    // and the dock, whose app is not in use there, are drawn.
+    assert_eq!(f.renders("n"), 5);
     let group = f.el("workspace:1");
     assert_eq!(f.el("window:Window 2"), window, "still mounted");
     assert_eq!(f.h.app.opacity_of(group), Some(0.0));
@@ -759,7 +767,7 @@ fn j24_workspaces_stay_mounted_and_a_switch_only_moves_them() {
         "a hidden window takes no pointer"
     );
     // Back: the same, and nothing else is drawn while it slides.
-    assert_eq!(f.renders("1"), 4);
+    assert_eq!(f.renders("1"), 5);
     assert_eq!(f.h.app.opacity_of(group), Some(1.0));
     assert!(!f.h.app.semantic_node(group).unwrap().is_hidden());
     assert_eq!(f.seen(window), as_view(r));
