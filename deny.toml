@@ -3,6 +3,13 @@ all-features = true
 
 [advisories]
 version = 2
+ignore = [
+    # Board A125: remove with it. A program of the same person can cut the
+    # service of app menus off the session bus; menus are gone until the next
+    # login, and nothing else is touched. Fixed in zbus 6.9, which is another
+    # runtime, and AccessKit needs zbus 5.
+    { id = "RUSTSEC-2026-0724", reason = "only the menus of apps can stop; board A125" },
+]
 
 [licenses]
 version = 2
