@@ -200,9 +200,20 @@ only the names listed in `livspeil-ui-icons`' registry are embedded, so to use
 another icon add its name there. `livspeil_ui_icons::IconId::all` lists the
 embedded names, and the `icons-*` screenshot scenes show them.
 
-Pictures in their own colors (an app's logo) are `livspeil_ui_core::image(data)`:
+Pictures in their own colors are `livspeil_ui_core::image(data)`:
 `ImageData::new(width, height, rgba)` holds decoded, premultiplied pixels and
 can be made on any thread; `Element::size` and `rounded` shape it.
+
+An app is shown as `app_tile(picture, side, theme)` (D124): the raised tile,
+drawn in code from the theme's `[components.tile]` and `tile.*` colours
+(its face lit from above, the light along its top, a hairline inside its
+edge, its own shadow, superellipse corners), with the app's picture over the
+whole icon, or `NO_PICTURE` (a window) when there is none. A picture is only
+what lies on the tile, drawn for it on the icon's whole canvas: Livspeil's
+own are, and the shell fits an app's own logo onto such a canvas, with its
+shadow, as it reads it. `flat_tile(glyph, side, color, theme)` is a flat tile
+of its shape, for a button among apps (the dock's Find). The
+`app-tiles-*` screenshot scenes show them.
 
 A name outside the set is not an error: it draws an outlined, rounded box of
 the icon's size in the icon's color, so the mistake is visible. Icons are
@@ -301,7 +312,7 @@ window, as Live's launcher does: no title, corner radii of its own, a
 dimmed scrim, a Frost panel, and the panel fades and scales in; its rows have no hover look. A search
 mark (`basic/bx-search`) stands before the query, at the panel's padding. A
 row's icon is optional: `PickerItem::icon(name)` for a glyph of the set,
-`PickerItem::image(data)` for a picture in its own colors. The
+`PickerItem::app(picture)` for an app, on its tile. The
 rounded rows and the separator stand clear of the panel's edges. The sizes are the
 theme's component styles, `[components.picker]` for the rows and
 `[components.launcher]` for the floating panel (`docs/configuration.md`).

@@ -866,7 +866,11 @@ One piece of work each, on `main` when the checks pass.
   Files are untrusted: not UTF-8, over 64 KB, past 8192 files or four
   folders deep are skipped. Localised keys are not read yet. They are read
   again when the launcher opens and a folder changed; each app's icon is read
-  on a thread (`livspeil-shell/src/icons`).
+  on a thread (`livspeil-shell/src/icons`) and laid on its tile's canvas
+  there, once (`IconLayout`: at the theme's `fit` of the side, `fit_small` for
+  icons of `small` px or less, over a soft shadow), so that every app is
+  drawn as its tile with its picture on it (`app_tile`, D124), in the dock,
+  on the board and in the launcher's rows.
   Matching (`launcher/rank.rs`): an exact name, then a name starting with
   the query, a word of the name starting with it, the generic name or a
   keyword (or a word of them) starting with it, the query's letters in

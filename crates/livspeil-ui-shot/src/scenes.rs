@@ -394,6 +394,7 @@ pub fn scenes() -> Vec<Scene> {
     v.extend(crate::gallery::scenes());
     v.extend(crate::overlays::scenes());
     v.extend(crate::icons::scenes());
+    v.extend(crate::tiles::scenes());
     v
 }
 

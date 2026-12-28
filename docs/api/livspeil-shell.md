@@ -15,6 +15,7 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
+- `icons::IconLayout`
 - `launcher::Recents`
 - `launcher::recents_path`
 
@@ -50,11 +51,11 @@ impl Clock {
 }
 // impl Debug
 
-/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), each `px` pixels a side.
+/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), as `layout` lays them out.
 pub fn load_icons(
     apps: &[AppEntry],
     dirs: &[PathBuf],
-    px: u32,
+    layout: IconLayout,
 ) -> HashMap<String, ImageData>;
 
 /// The bar's height, in logical pixels.

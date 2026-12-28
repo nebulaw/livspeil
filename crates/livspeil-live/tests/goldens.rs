@@ -15,7 +15,7 @@ use livspeil_live::{
     Blank, Client, ClientEvent, HostMode, Live, MOD, Mounted, Outbox, mount_for_mode,
 };
 use livspeil_shell::Clock;
-use livspeil_shell::{Kept, Recents, load_icons};
+use livspeil_shell::{IconLayout, Kept, Recents, load_icons};
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
@@ -456,7 +456,8 @@ fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
         );
         std::fs::write(folder.join(format!("{name}.svg")), svg).unwrap();
     }
-    load_icons(apps, &[data.path().to_owned()], 48)
+    let layout = IconLayout::new(24.0, 2.0, &livspeil_ui_theme::TileStyle::default());
+    load_icons(apps, &[data.path().to_owned()], layout)
 }
 
 #[test]

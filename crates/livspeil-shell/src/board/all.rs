@@ -12,10 +12,9 @@ use livspeil_ui_core::{
     PointerKind, Render, View, ViewContext, div,
 };
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_widgets::{Env, Role, ScrollView, Semantics, Tooltip};
+use livspeil_ui_widgets::{Env, Role, ScrollView, Semantics, Tooltip, app_tile};
 
 use crate::apps::SharedApps;
-use crate::icon::app_icon;
 
 /// What is done with an app of the tab.
 pub(crate) enum Act<'a> {
@@ -315,7 +314,7 @@ fn cell(v: &Apps, item: &Item, picked: bool, theme: &livspeil_ui_theme::Theme) -
             let id = &dragged.1;
             dragged.0(cx, Act::Drag { id, event });
         })
-        .child(app_icon(item.icon.as_ref(), s.icon, theme).press_with_parent());
+        .child(app_tile(item.icon.as_ref(), s.icon, theme).press_with_parent());
     if picked {
         cell = cell.bg(theme.colors().row_highlight);
     }

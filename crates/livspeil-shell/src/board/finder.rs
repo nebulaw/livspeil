@@ -13,9 +13,6 @@ use super::rank::rank;
 use crate::apps::{Apps, SharedApps};
 use crate::starts::SharedRecents;
 
-/// Shown for an app that installs no icon of its own, or none yet read.
-pub(crate) const NO_ICON: &str = "filled/bx-window";
-
 /// The rows offered last, each with its app: shared by the search, which asks
 /// for them, and what it calls with the one that is chosen.
 #[derive(Clone)]
@@ -67,9 +64,5 @@ fn row(app: &AppEntry, apps: &Apps) -> PickerItem {
     } else {
         app.generic_name.clone()
     };
-    let row = PickerItem::new(app.name.clone(), detail);
-    match apps.icon(&app.id) {
-        Some(icon) => row.image(icon.clone()),
-        None => row.icon(NO_ICON),
-    }
+    PickerItem::new(app.name.clone(), detail).app(apps.icon(&app.id).cloned())
 }

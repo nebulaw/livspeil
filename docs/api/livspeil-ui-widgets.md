@@ -72,6 +72,15 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `node_canvas::rubber_select`
 
 ```rust
+/// What an app without a picture of its own shows on its tile.
+pub const NO_PICTURE: &str = "filled/bx-window";
+
+/// The icon of an app, `side` wide and high: the theme's tile with `picture` on it, or with a window on it for an app that has none (or none read yet).
+pub fn app_tile(picture: Option<&ImageData>, side: f32, theme: &Theme) -> Element;
+
+/// A tile of an app tile's shape, flat in `color`, with `glyph` in its middle: for a button that stands among apps.
+pub fn flat_tile(glyph: Element, side: f32, color: Color, theme: &Theme) -> Element;
+
 /// A push button with a text label.
 #[derive(Clone)]
 pub struct Button { /* private fields */ }
@@ -1000,8 +1009,8 @@ pub enum ListLook {
 pub enum PickerIcon {
     /// An icon of the embedded set, by name, in the text's color.
     Glyph(SharedString),
-    /// A picture in its own colors, such as an app's logo.
-    Image(ImageData),
+    /// An app: its tile with its picture on it, or with a window on it when it has none ([`app_tile`](crate::app_tile)).
+    App(Option<ImageData>),
 }
 
 /// One thing a [`Picker`] offers.
@@ -1019,8 +1028,8 @@ impl PickerItem {
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
     /// Show the icon `name` (a Boxicons name) before the label.
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
-    /// Show the picture `data` before the label.
-    pub fn image(mut self, data: ImageData) -> Self;
+    /// Show an app's tile before the label, with its `picture` on it.
+    pub fn app(mut self, picture: Option<ImageData>) -> Self;
 }
 
 /// A query field over what its source offers for it.

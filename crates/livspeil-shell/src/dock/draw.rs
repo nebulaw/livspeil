@@ -9,13 +9,12 @@ use livspeil_ui_core::{
     App, Element, Layer, MouseButton, PointerKind, Render, View, ViewContext, div, icon, text,
 };
 use livspeil_ui_layout::{Point, Rect, Transform2D};
-use livspeil_ui_theme::{Elevation, Material, MotionClass, Theme};
-use livspeil_ui_widgets::{Role, Semantics, Tooltip, on_color};
+use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Theme};
+use livspeil_ui_widgets::{Role, Semantics, Tooltip, app_tile, flat_tile, on_color};
 
 use super::{DockView, Key, click, drag, open_app_menu, press_down, resize};
 use crate::board::Tab;
 use crate::board::cells::Cell;
-use crate::icon::{app_icon, tile};
 
 /// The mark of an open app: its height, and its width; it is wider for the app
 /// in use.
@@ -208,11 +207,11 @@ impl DockView {
             icon(name).size(side, side).text_color(mark)
         };
         let shown = if find {
-            tile(glyph("basic/bx-search", 0.5), at.width, fill)
+            flat_tile(glyph("basic/bx-search", 0.5), at.width, fill, theme)
         } else {
             let turn = Transform2D::rotate(self.turned.value() * TURN);
             let clover = glyph("lv-clover", 0.55).transform(turn);
-            tile(clover, at.width, fill).rounded(at.width)
+            disc(clover, at.width, fill, theme)
         };
         let (pressed, down) = (key.clone(), key.clone());
         let place = place
@@ -244,7 +243,7 @@ impl DockView {
     ) -> Option<Element> {
         let apps = self.apps.borrow();
         let data = key.app().and_then(|id| apps.large_icon(id));
-        let shown = app_icon(data, at.width, theme);
+        let shown = app_tile(data, at.width, theme);
         let Some(cell) = self.cell(key) else {
             // It is dragged here from the board, or it is on its way out.
             let (place, inside) = self.place(at, "dock-guest".to_owned(), theme);
@@ -361,6 +360,22 @@ fn centred(shown: Element, at: Rect, theme: &Theme) -> Element {
         .active(move |r| r.scale(pressed))
         .press_with_parent()
         .child(shown)
+}
+
+/// `glyph` on a disc of `color` as wide as an app's tile in an icon of
+/// `side`.
+fn disc(glyph: Element, side: f32, color: Color, theme: &Theme) -> Element {
+    let wide = side - 2.0 * (side * theme.tokens.components.tile.inset).round();
+    div()
+        .key("icon")
+        .size(wide, wide)
+        .rounded(wide)
+        .bg(color)
+        .flex_row()
+        .items_center()
+        .justify_center()
+        .hit_test(false)
+        .child(glyph.key("glyph").hit_test(false))
 }
 
 /// The badge of an app that wants attention, on the corner of its icon.

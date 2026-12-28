@@ -24,6 +24,7 @@ pub mod gallery;
 pub mod icons;
 pub mod overlays;
 pub mod scenes;
+pub mod tiles;
 pub mod ui;
 
 use std::fmt;

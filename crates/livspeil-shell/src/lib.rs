@@ -17,7 +17,6 @@ mod apps;
 mod board;
 mod clock;
 mod dock;
-mod icon;
 mod icons;
 mod id_list;
 mod launcher;
@@ -39,7 +38,7 @@ use livspeil_ui_widgets::{Env, Toasts};
 
 pub use board::kept::{Kept, kept_path};
 pub use clock::Clock;
-pub use icons::load as load_icons;
+pub use icons::{IconLayout, load as load_icons};
 pub use launcher::{Recents, recents_path};
 pub use menubar::HEIGHT;
 pub use window_menu::menu;

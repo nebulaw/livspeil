@@ -74,7 +74,8 @@ components.
 - **An app is a raised tile with its picture on it. The shell draws the tile,
   in code, under every app icon; the picture is only the object.** The tile is
   the owner's raised tile (D124: its colours, superellipse corners, top
-  highlight, edge and shadow are in `assets/icons/catalogue.toml`). Livspeil's
+  highlight, edge and shadow are the theme's `[components.tile]` and `tile.*`
+  colours; the kit's `app_tile` draws it). Livspeil's
   styles are drawn for it, on the icon's whole canvas, with their own shadows;
   an app's own logo is laid on it at 80 % of the side (84 % at 48 px and
   below) with a small drop shadow. No picture carries a tile of its own, so

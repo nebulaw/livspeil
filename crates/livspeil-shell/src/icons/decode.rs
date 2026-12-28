@@ -7,7 +7,6 @@
 use std::io::Read as _;
 use std::path::Path;
 
-use livspeil_ui_core::ImageData;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 
@@ -18,15 +17,14 @@ const MAX_SIDE: u32 = 2048;
 
 /// The icon in the file at `path`, fitted into a square of `px` pixels;
 /// `None` when it cannot be read or shows nothing.
-pub(super) fn decode(path: &Path, px: u32) -> Option<ImageData> {
+pub(super) fn decode(path: &Path, px: u32) -> Option<Pixmap> {
     let bytes = read(path)?;
     let icon = if bytes.starts_with(b"\x89PNG") {
         fit(&png(&bytes)?, px)?
     } else {
         svg(&bytes, px)?
     };
-    let shows = icon.pixels().iter().any(|p| p.alpha() > 0);
-    shows.then(|| ImageData::new(px, px, icon.take())).flatten()
+    icon.pixels().iter().any(|p| p.alpha() > 0).then_some(icon)
 }
 
 fn read(path: &Path) -> Option<Vec<u8>> {
@@ -142,15 +140,15 @@ mod tests {
 
     use super::*;
 
-    fn decoded(bytes: &[u8]) -> Option<ImageData> {
+    fn decoded(bytes: &[u8]) -> Option<Pixmap> {
         let file = tempfile::NamedTempFile::new().unwrap();
         std::fs::write(file.path(), bytes).unwrap();
         decode(file.path(), 8)
     }
 
-    fn pixel(icon: &ImageData, x: usize, y: usize) -> [u8; 4] {
+    fn pixel(icon: &Pixmap, x: usize, y: usize) -> [u8; 4] {
         let at = (y * 8 + x) * 4;
-        icon.rgba()[at..at + 4].try_into().unwrap()
+        icon.data()[at..at + 4].try_into().unwrap()
     }
 
     fn red(w: u32, h: u32) -> Vec<u8> {

@@ -61,6 +61,7 @@
 //! assert_eq!(*count.read(&host.app), 1);
 //! ```
 
+mod app_tile;
 mod button;
 mod dialog;
 mod dock;
@@ -89,6 +90,7 @@ mod toast;
 mod toggle;
 mod tooltip;
 
+pub use app_tile::{NO_PICTURE, app_tile, flat_tile};
 pub use button::{Button, ButtonVariant, press_look};
 pub use dialog::{DIALOG_WIDTH, Dialog, DialogButton, SHEET_WIDTH};
 pub use dock::{DockView, PANEL_SCOPE, Panel, PanelMaterial, SlotFn};

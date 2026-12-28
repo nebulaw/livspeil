@@ -13,30 +13,29 @@ use livspeil_desk::clean_text;
 use livspeil_ui_core::ImageData;
 use livspeil_ui_theme::Theme;
 
-use crate::icons::Icons;
+use crate::icons::{IconLayout, Icons};
 use crate::names::Names;
 
 /// One reading of them for every part of the shell.
 pub(crate) type SharedApps = Rc<RefCell<Apps>>;
 
-/// The sides icons are read at, in pixels: twice the sides they are shown at,
-/// so they are sharp at a scale of 2 and halve evenly at 1.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+/// How icons are read: at twice the sides they are shown at, so they are
+/// sharp at a scale of 2 and halve evenly at 1, on the theme's tile.
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct IconSizes {
     /// In the rows of a search.
-    row: u32,
+    row: IconLayout,
     /// In the dock and on the board.
-    large: u32,
+    large: IconLayout,
 }
 
 impl IconSizes {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     pub(crate) fn of(theme: &Theme) -> Self {
-        let px = |side: f32| (side * 2.0).round() as u32;
         let styles = &theme.tokens.components;
+        let layout = |side: f32| IconLayout::new(side, 2.0, &styles.tile);
         IconSizes {
-            row: px(styles.picker.icon_size),
-            large: px(styles.dock.icon_size),
+            row: layout(styles.picker.icon_size),
+            large: layout(styles.dock.icon_size),
         }
     }
 }
@@ -71,8 +70,8 @@ impl Apps {
             self.version += 1;
             self.names.forget();
         }
-        let read = (self.icons.px(), self.large.px());
-        if changed || read != (sizes.row, sizes.large) {
+        let read = (self.icons.layout(), self.large.layout());
+        if changed || read != (Some(sizes.row), Some(sizes.large)) {
             self.read_icons(sizes);
         }
         changed
@@ -164,17 +163,21 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let mut apps = Apps::default();
         let installed = Installed::new(vec![folder.clone()], None);
-        let sizes = |row| IconSizes { row, large: 88 };
-        apps.set(Catalog::read(installed), sizes(40));
+        let tile = livspeil_ui_theme::TileStyle::default();
+        let sizes = |row: f32| IconSizes {
+            row: IconLayout::new(row, 2.0, &tile),
+            large: IconLayout::new(44.0, 2.0, &tile),
+        };
+        apps.set(Catalog::read(installed), sizes(20.0));
         assert_eq!(apps.name_of("org.example.late"), "Late");
         assert!(apps.missed() && !apps.missed(), "once");
-        assert!(!apps.refresh(sizes(40)), "nothing changed");
+        assert!(!apps.refresh(sizes(20.0)), "nothing changed");
         let entry = "[Desktop Entry]\nType=Application\nName=Better late\nExec=true\n";
         std::fs::write(folder.join("org.example.late.desktop"), entry).unwrap();
-        assert!(apps.refresh(sizes(40)));
+        assert!(apps.refresh(sizes(20.0)));
         assert_eq!(apps.name_of("org.example.late"), "Better late");
         assert!(
-            !apps.refresh(sizes(80)) && apps.icons.px() == 80,
+            !apps.refresh(sizes(40.0)) && apps.icons.layout().map(|l| l.px) == Some(80),
             "another size"
         );
     }

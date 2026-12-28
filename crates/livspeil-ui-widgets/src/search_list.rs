@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use livspeil_ui_core::{
     Animated, App, Element, EntityId, ImageData, Key, Model, NamedKey, Phase, Render, SharedString,
-    View, ViewContext, div, icon, image, text,
+    View, ViewContext, div, icon, text,
 };
 use livspeil_ui_layout::style::length;
 use livspeil_ui_layout::{Rect, Vec2};
@@ -36,8 +36,9 @@ const HEIGHT_TIME: Duration = Duration::from_millis(180);
 pub enum PickerIcon {
     /// An icon of the embedded set, by name, in the text's color.
     Glyph(SharedString),
-    /// A picture in its own colors, such as an app's logo.
-    Image(ImageData),
+    /// An app: its tile with its picture on it, or with a window on it
+    /// when it has none ([`app_tile`](crate::app_tile)).
+    App(Option<ImageData>),
 }
 
 /// One thing a [`Picker`] offers.
@@ -69,10 +70,10 @@ impl PickerItem {
         self
     }
 
-    /// Show the picture `data` before the label.
+    /// Show an app's tile before the label, with its `picture` on it.
     #[must_use]
-    pub fn image(mut self, data: ImageData) -> Self {
-        self.icon = Some(PickerIcon::Image(data));
+    pub fn app(mut self, picture: Option<ImageData>) -> Self {
+        self.icon = Some(PickerIcon::App(picture));
         self
     }
 }
@@ -602,7 +603,7 @@ fn mark(shown: PickerIcon, color: Color, theme: &Theme) -> Element {
     let glyph = theme.tokens.icons.0[2].min(side);
     let shown = match shown {
         PickerIcon::Glyph(name) => icon(name).size(glyph, glyph).text_color(color),
-        PickerIcon::Image(data) => image(data).size(side, side),
+        PickerIcon::App(picture) => crate::app_tile(picture.as_ref(), side, theme),
     };
     div()
         .key("mark")
