@@ -19,8 +19,8 @@ use crate::names::Names;
 /// One reading of them for every part of the shell.
 pub(crate) type SharedApps = Rc<RefCell<Apps>>;
 
-/// How icons are read: at twice the sides they are shown at, so they are
-/// sharp at a scale of 2 and halve evenly at 1, on the theme's tile.
+/// How icons are read: at the sides they are shown at, at the screen's scale,
+/// so that a pixel of an icon is a pixel of the screen, on the theme's tile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct IconSizes {
     /// In the rows of a search.
@@ -30,9 +30,9 @@ pub(crate) struct IconSizes {
 }
 
 impl IconSizes {
-    pub(crate) fn of(theme: &Theme) -> Self {
+    pub(crate) fn of(theme: &Theme, scale: f32) -> Self {
         let styles = &theme.tokens.components;
-        let layout = |side: f32| IconLayout::new(side, 2.0, theme);
+        let layout = |side: f32| IconLayout::new(side, scale, theme);
         IconSizes {
             row: layout(styles.picker.icon_size),
             large: layout(styles.dock.icon_size),
@@ -192,8 +192,10 @@ mod tests {
             ..Theme::default()
         };
         assert!(apps.icons_are_for(sizes(40.0)));
-        assert!(!apps.icons_are_for(IconSizes::of(&light)));
-        apps.refresh(IconSizes::of(&light));
-        assert!(apps.icons_are_for(IconSizes::of(&light)));
+        assert!(!apps.icons_are_for(IconSizes::of(&light, 2.0)));
+        apps.refresh(IconSizes::of(&light, 2.0));
+        assert!(apps.icons_are_for(IconSizes::of(&light, 2.0)));
+        // So does another scale.
+        assert!(!apps.icons_are_for(IconSizes::of(&light, 1.5)));
     }
 }

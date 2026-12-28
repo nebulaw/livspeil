@@ -66,10 +66,12 @@ impl IconLayout {
         clippy::cast_sign_loss,
         clippy::cast_precision_loss
     )]
+    /// As many pixels are left on each side of it, so that it lies in the
+    /// middle on whole pixels.
     pub(super) fn logo_px(&self) -> u32 {
-        (self.px as f32 * self.fit.clamp(0.0, 1.0))
-            .round()
-            .clamp(1.0, self.px as f32) as u32
+        let px = self.px as f32;
+        let side = ((px - px * self.fit.clamp(0.0, 1.0)) / 2.0).round();
+        (px - 2.0 * side).max(1.0 + px % 2.0) as u32
     }
 }
 
@@ -199,10 +201,18 @@ mod tests {
 
     #[test]
     fn a_logo_takes_the_tile_s_fit_of_the_icon_and_its_small_fit_when_small() {
-        // By default 60 % at every size: a 26 px logo on the dock's 40 px tile.
+        // By default 60 % at every size: a 26 px logo on the dock's 40 px tile,
+        // and as many pixels on each side of it at every size and scale.
         let theme = Theme::default();
+        assert_eq!(IconLayout::new(44.0, 1.0, &theme).logo_px(), 26);
         assert_eq!(IconLayout::new(44.0, 2.0, &theme).px, 88);
-        assert_eq!(IconLayout::new(44.0, 2.0, &theme).logo_px(), 53);
+        assert_eq!(IconLayout::new(44.0, 2.0, &theme).logo_px(), 52);
+        for side in 8..=128 {
+            for scale in [1.0, 1.25, 4.0 / 3.0, 1.5, 2.0, 3.0] {
+                let l = IconLayout::new(side as f32, scale, &theme);
+                assert_eq!((l.px - l.logo_px()) % 2, 0, "{side} at {scale}");
+            }
+        }
         let theme = Theme::parse("[components.tile]\nfit = 0.5\nfit_small = 0.7\n").unwrap();
         assert_eq!(IconLayout::new(48.0, 2.0, &theme).fit, 0.7);
         assert_eq!(IconLayout::new(64.0, 2.0, &theme).fit, 0.5);

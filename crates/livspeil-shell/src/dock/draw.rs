@@ -73,7 +73,8 @@ impl Render for DockView {
         let restyled = self
             .style
             .is_some_and(|s| s != theme.tokens.components.dock);
-        let icons_are_others = !self.apps.borrow().icons_are_for(IconSizes::of(&theme));
+        let sizes = IconSizes::of(&theme, cx.scale_factor());
+        let icons_are_others = !self.apps.borrow().icons_are_for(sizes);
         if restyled || icons_are_others {
             cx.animate(view.id(), "sizes", move |app, _| {
                 resize(view, app);

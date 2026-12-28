@@ -121,7 +121,7 @@ impl Shell {
 
     /// Offer the apps of `catalog`, and know windows' apps by their names.
     pub fn set_apps(self, app: &mut App, catalog: Catalog) {
-        let sizes = IconSizes::of(app.theme());
+        let sizes = IconSizes::of(app.theme(), app.scale_factor());
         self.apps(app).borrow_mut().set(catalog, sizes);
         self.show(app);
         self.dock.await_icons(app);
@@ -254,7 +254,7 @@ impl Shell {
 
     /// Look for apps installed or removed since they were read.
     fn look_again(self, app: &mut App) {
-        let sizes = IconSizes::of(app.theme());
+        let sizes = IconSizes::of(app.theme(), app.scale_factor());
         if self.apps(app).borrow_mut().refresh(sizes) {
             self.show(app);
         }

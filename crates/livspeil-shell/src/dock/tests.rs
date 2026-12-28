@@ -673,3 +673,57 @@ fn k54_a_press_on_the_closing_board_is_not_remembered() {
     f.hear();
     assert_eq!(f.desk.focus(), Some(w));
 }
+
+/// An icon is read at the screen's scale, a pixel of it a pixel of the screen,
+/// and read again when the scale changes; its logo lies in the middle, as many
+/// pixels on each side.
+#[test]
+fn k54_icons_are_read_at_the_screen_s_scale() {
+    let mut f = fx(&["ant"]);
+    let data = tempfile::tempdir().unwrap();
+    let apps = data.path().join("applications");
+    let logos = data.path().join("icons/hicolor/scalable/apps");
+    std::fs::create_dir_all(&apps).unwrap();
+    std::fs::create_dir_all(&logos).unwrap();
+    let entry = "[Desktop Entry]\nType=Application\nName=Ant\nExec=true\nIcon=ant\n";
+    std::fs::write(apps.join("ant.desktop"), entry).unwrap();
+    let square = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path fill="red" d="M0 0h8v8H0z"/></svg>"#;
+    std::fs::write(logos.join("ant.svg"), square).unwrap();
+    let installed = livspeil_apps::Installed::new(vec![apps], None);
+    f.shell.set_apps(&mut f.h.app, Catalog::read(installed));
+    for (scale, px) in [(1.0, 44), (4.0 / 3.0, 59), (1.5, 66), (2.0, 88)] {
+        f.h.app.set_scale_factor(scale);
+        let icon = read_picture(&mut f, "dock:Ant", px);
+        let icon = icon.unwrap_or_else(|| panic!("at {scale}: not read at {px} px"));
+        let red = |x: u32, y: u32| icon.rgba()[((y * px + x) * 4) as usize] > 128;
+        let across: Vec<u32> = (0..px).filter(|&x| red(x, px / 2)).collect();
+        let down: Vec<u32> = (0..px).filter(|&y| red(px / 2, y)).collect();
+        let margins = |v: &[u32]| (v[0], px - 1 - v[v.len() - 1]);
+        let (left, right) = margins(&across);
+        let (top, bottom) = margins(&down);
+        assert_eq!(
+            (left, top),
+            (right, bottom),
+            "at {scale}: as many on each side"
+        );
+    }
+}
+
+/// The picture drawn in the dock's button `name` once it is `px` wide: the
+/// icons are read on another thread, beside the frames.
+fn read_picture(f: &mut Fx, name: &str, px: u32) -> Option<livspeil_ui_core::ImageData> {
+    (0..400).find_map(|_| {
+        std::thread::sleep(Duration::from_millis(5));
+        f.h.app
+            .run_timers(std::time::Instant::now() + Duration::from_secs(1));
+        f.hear();
+        let at = f.at(name);
+        let scene = f.h.scene()?;
+        scene.commands.iter().find_map(|c| match c {
+            livspeil_ui_core::PaintCmd::Image(i) if at.contains(i.rect.center()) => {
+                Some(i.data.clone()).filter(|d| d.width() == px)
+            }
+            _ => None,
+        })
+    })
+}

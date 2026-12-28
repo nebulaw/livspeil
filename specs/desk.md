@@ -871,13 +871,17 @@ One piece of work each, on `main` when the checks pass.
   folders deep are skipped. Localised keys are not read yet. They are read
   again when the launcher opens and a folder changed; each app's icon is read
   on a thread (`livspeil-shell/src/icons`) and laid on its tile's canvas
-  there, once (`IconLayout`: at the theme's `fit` of the side, `fit_small` for
-  icons of `small` px or less, over a soft shadow), so that every app is
+  there, once (`IconLayout`: at the screen's scale, so that a pixel of the
+  icon is a pixel of the screen; at the theme's `fit` of the side,
+  `fit_small` for icons of `small` px or less, rounded so that as many pixels
+  are left on each side of it; over a soft shadow), so that every app is
   drawn as its tile with its picture on it (`app_tile`, D124), in the dock,
   on the board and in the launcher's rows. An app whose picture is not
   found has Livspeil's picture of its kind (`PicturedApp::find`: its icon's
   freedesktop name, else its categories), for the scheme's tile; a change
-  of the icon sizes, the tile or the scheme reads them again.
+  of the icon sizes, the tile, the scheme or the screen's scale reads them
+  again (a change of scale renders every view again, as one of the theme
+  does).
   Matching (`launcher/rank.rs`): an exact name, then a name starting with
   the query, a word of the name starting with it, the generic name or a
   keyword (or a word of them) starting with it, the query's letters in
