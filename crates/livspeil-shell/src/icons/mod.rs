@@ -17,26 +17,40 @@ use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 
 use livspeil_ui_core::ImageData;
+use livspeil_ui_icons::{PictureStyle, PicturedApp};
 
 use livspeil_apps::AppEntry;
 
 /// The icons of `apps` by app id, from the data folders `dirs` (those that
-/// hold `applications` and `icons`, first first), as `layout` lays them out.
-/// An app whose icon is missing or broken is left out.
+/// hold `applications` and `icons`, first first), as `layout` lays them out:
+/// an app's own, or else Livspeil's picture of an app of its kind (D124).
+/// An app that has neither is left out.
 #[must_use]
 pub fn load(apps: &[AppEntry], dirs: &[PathBuf], layout: IconLayout) -> HashMap<String, ImageData> {
     let folders = find::Folders::read(dirs);
-    let px = layout.logo_px();
-    let icon = |app: &AppEntry| {
-        let logo = folders
-            .candidates(app.icon.as_deref()?, px)
-            .iter()
-            .find_map(|path| decode::decode(path, px))?;
-        place::on_tile(&logo, &layout)
-    };
+    let icon = |app: &AppEntry| own(app, &folders, &layout).or_else(|| livspeils(app, &layout));
     apps.iter()
         .filter_map(|app| Some((app.id.clone(), icon(app)?)))
         .collect()
+}
+
+/// The logo `app` installs, on its tile's canvas.
+fn own(app: &AppEntry, folders: &find::Folders, layout: &IconLayout) -> Option<ImageData> {
+    let px = layout.logo_px();
+    let logo = folders
+        .candidates(app.icon.as_deref()?, px)
+        .iter()
+        .find_map(|path| decode::decode(path, px))?;
+    place::on_tile(&logo, layout)
+}
+
+/// Livspeil's picture of an app of `app`'s kind, by its icon's name or its
+/// categories: drawn for the tile on its whole canvas, so laid as it is.
+fn livspeils(app: &AppEntry, layout: &IconLayout) -> Option<ImageData> {
+    let pictured = PicturedApp::find(app.icon.as_deref(), &app.categories)?;
+    let (_, png) = pictured.png(PictureStyle::default(), layout.appearance, layout.px);
+    let picture = decode::from_bytes(png, layout.px)?;
+    ImageData::new(layout.px, layout.px, picture.take())
 }
 
 /// The icons read so far, and the ones being read.
@@ -100,5 +114,55 @@ impl Icons {
     /// The icon of the app `id`.
     pub(crate) fn get(&self, id: &str) -> Option<&ImageData> {
         self.ready.get(id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use livspeil_ui_theme::{Scheme, Theme};
+
+    use super::*;
+
+    fn app(id: &str, icon: &str, categories: &str) -> AppEntry {
+        let text = format!(
+            "[Desktop Entry]\nType=Application\nName={id}\nExec={id}\nIcon={icon}\n\
+             Categories={categories}\n"
+        );
+        livspeil_apps::parse(&format!("{id}.desktop"), &text).unwrap()
+    }
+
+    fn layout(scheme: Scheme) -> IconLayout {
+        let theme = Theme {
+            scheme,
+            ..Theme::default()
+        };
+        IconLayout::new(24.0, 2.0, &theme)
+    }
+
+    #[test]
+    fn an_app_without_a_picture_of_its_own_has_livspeil_s_for_its_kind() {
+        let data = tempfile::tempdir().unwrap();
+        let hicolor = data.path().join("icons/hicolor/scalable/apps");
+        std::fs::create_dir_all(&hicolor).unwrap();
+        let drawing = r#"<svg xmlns="http://www.w3.org/2000/svg" width="8" height="8"><path fill="red" d="M0 0h8v8H0z"/></svg>"#;
+        std::fs::write(hicolor.join("own.svg"), drawing).unwrap();
+        let apps = [
+            app("named", "utilities-terminal", "System;"),
+            app("kind", "org.example.Term", "System;TerminalEmulator;"),
+            app("owned", "own", "System;TerminalEmulator;"),
+            app("unknown", "org.example.Thing", "Utility;"),
+        ];
+        let dirs = [data.path().to_owned()];
+        let dark = load(&apps, &dirs, layout(Scheme::Dark));
+        let light = load(&apps, &dirs, layout(Scheme::Light));
+        // By its icon's name, or else by its categories: the same picture,
+        // the one drawn for the scheme's tile, the icon's size.
+        let named = &dark["named.desktop"];
+        assert_eq!((named.width(), named.height()), (48, 48));
+        assert_eq!(named.rgba(), dark["kind.desktop"].rgba());
+        assert_ne!(named.rgba(), light["named.desktop"].rgba());
+        // An app's own logo is kept; one of no known kind has none.
+        assert_ne!(dark["owned.desktop"].rgba(), named.rgba());
+        assert!(!dark.contains_key("unknown.desktop"));
     }
 }

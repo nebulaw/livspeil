@@ -11,6 +11,9 @@
 //!   masks in the glyph atlas and tints them at draw time.
 //! - [`parse_svg`]: a strict parser of the SVG subset the set uses. It
 //!   rejects anything else instead of drawing it wrong.
+//! - [`PicturedApp`]: Livspeil's own pictures of apps (D124), PNG files
+//!   drawn for the app tile, for an app that installs none of its own,
+//!   found by its icon's freedesktop name or by its categories.
 //!
 //! The Boxicons are MIT, Copyright 2026 Boxicons
 //! (<https://boxicons.com>); see `assets/icons/boxicons-core/README.md`.
@@ -19,10 +22,12 @@
 #![forbid(unsafe_code)]
 
 mod path;
+mod pictures;
 mod raster;
 mod registry;
 mod svg;
 
+pub use pictures::{Appearance, PictureStyle, PicturedApp};
 pub use raster::{IconMask, IconRasterizer, MAX_ICON_PX};
 pub use registry::IconId;
 pub use svg::{SvgError, VIEW_BOX, parse_svg};

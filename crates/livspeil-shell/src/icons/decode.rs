@@ -18,11 +18,16 @@ const MAX_SIDE: u32 = 2048;
 /// The icon in the file at `path`, fitted into a square of `px` pixels;
 /// `None` when it cannot be read or shows nothing.
 pub(super) fn decode(path: &Path, px: u32) -> Option<Pixmap> {
-    let bytes = read(path)?;
+    from_bytes(&read(path)?, px)
+}
+
+/// The icon in `bytes` (a PNG or an SVG file), fitted into a square of `px`
+/// pixels; `None` when it cannot be read or shows nothing.
+pub(super) fn from_bytes(bytes: &[u8], px: u32) -> Option<Pixmap> {
     let icon = if bytes.starts_with(b"\x89PNG") {
-        fit(&png(&bytes)?, px)?
+        fit(&png(bytes)?, px)?
     } else {
-        svg(&bytes, px)?
+        svg(bytes, px)?
     };
     icon.pixels().iter().any(|p| p.alpha() > 0).then_some(icon)
 }

@@ -51,7 +51,7 @@ impl Clock {
 }
 // impl Debug
 
-/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), as `layout` lays them out.
+/// The icons of `apps` by app id, from the data folders `dirs` (those that hold `applications` and `icons`, first first), as `layout` lays them out: an app's own, or else Livspeil's picture of an app of its kind (D124).
 pub fn load_icons(
     apps: &[AppEntry],
     dirs: &[PathBuf],

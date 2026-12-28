@@ -537,7 +537,8 @@ fn open_app_menu(view: View<DockView>, app: &mut App, cell: &Cell, at: Rect) {
     }
 }
 
-/// The theme's sizes are others than those the dock is drawn with.
+/// The theme's sizes are others than those the dock is drawn with, or its
+/// tile or scheme others than those its icons are read for.
 fn resize(view: View<DockView>, app: &mut App) {
     let apps = std::rc::Rc::clone(&view.read(app).apps);
     apps.borrow_mut().refresh(IconSizes::of(app.theme()));

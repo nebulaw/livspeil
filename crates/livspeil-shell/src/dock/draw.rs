@@ -13,6 +13,7 @@ use livspeil_ui_theme::{Color, Elevation, Material, MotionClass, Theme};
 use livspeil_ui_widgets::{Role, Semantics, Tooltip, app_tile, flat_tile, on_color};
 
 use super::{DockView, Key, click, drag, open_app_menu, press_down, resize};
+use crate::apps::IconSizes;
 use crate::board::Tab;
 use crate::board::cells::Cell;
 
@@ -69,10 +70,11 @@ impl Render for DockView {
         };
         let view = cx.view();
         let theme = cx.theme().clone();
-        if self
+        let restyled = self
             .style
-            .is_some_and(|s| s != theme.tokens.components.dock)
-        {
+            .is_some_and(|s| s != theme.tokens.components.dock);
+        let icons_are_others = !self.apps.borrow().icons_are_for(IconSizes::of(&theme));
+        if restyled || icons_are_others {
             cx.animate(view.id(), "sizes", move |app, _| {
                 resize(view, app);
                 false

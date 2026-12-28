@@ -34,31 +34,41 @@ files = ["light-closed", "light-open", "dark-closed", "dark-open"]
 
 # ---------- Apps ----------
 
-# `names` are the freedesktop names an app with no logo of its own may be
-# drawn by; an app that ships its own logo keeps it (A84).
+# An app that installs no picture of its own is drawn by Livspeil's: the
+# app whose `names` hold its icon's freedesktop name, or else whose
+# `categories` hold a set of freedesktop categories it is in, all of them. An
+# app that ships its own logo keeps it (A84). `livspeil-ui-icons` embeds the
+# pictures and this table (`PicturedApp`); its catalogue test holds the two
+# together.
 [apps.browser]
 label = "Browser"
 names = ["internet-web-browser"]
+categories = [["WebBrowser"]]
 
 [apps.calculator]
 label = "Calculator"
 names = ["accessories-calculator"]
+categories = [["Calculator"]]
 
 [apps.files]
 label = "Files"
 names = ["system-file-manager"]
+categories = [["FileManager"]]
 
 [apps.music]
 label = "Music"
 names = []
+categories = [["Music"], ["Audio", "Player"]]
 
 [apps.settings]
 label = "Settings"
 names = ["preferences-system"]
+categories = [["Settings"]]
 
 [apps.terminal]
 label = "Terminal"
 names = ["utilities-terminal"]
+categories = [["TerminalEmulator"]]
 
 # ---------- The tile ----------
 

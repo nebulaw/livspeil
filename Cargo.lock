@@ -2523,6 +2523,7 @@ dependencies = [
  "livspeil-shell-messages",
  "livspeil-state-file",
  "livspeil-ui-core",
+ "livspeil-ui-icons",
  "livspeil-ui-layout",
  "livspeil-ui-theme",
  "livspeil-ui-widgets",

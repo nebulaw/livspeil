@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use livspeil_ui_icons::{Appearance, PictureStyle, PicturedApp};
 use livspeil_ui_theme::TileStyle;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
@@ -61,6 +62,7 @@ struct Mark {
 struct App {
     label: String,
     names: Vec<String>,
+    categories: Vec<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -169,6 +171,13 @@ fn the_catalogue_says_where_each_icon_comes_from_and_what_it_answers_to() {
             assert!(id(name), "{app}: freedesktop name {name}");
             assert!(names.insert(name.clone()), "{name} answers for two apps");
         }
+        let category = |c: &String| !c.is_empty() && c.bytes().all(|b| b.is_ascii_alphanumeric());
+        assert!(
+            a.categories
+                .iter()
+                .all(|set| !set.is_empty() && set.iter().all(category)),
+            "{app}: categories"
+        );
     }
     for (style, s) in &c.styles {
         assert!(
@@ -190,6 +199,43 @@ fn the_catalogue_says_where_each_icon_comes_from_and_what_it_answers_to() {
             "mark {mark}"
         );
         assert!(m.variants.iter().all(|v| id(v)), "{mark}: variants");
+    }
+}
+
+/// The pictures `livspeil-ui-icons` embeds are the catalogue's: its apps,
+/// what each answers to, and its sizes, byte for byte.
+#[test]
+fn the_embedded_pictures_are_the_catalogue_s() {
+    let c = catalogue();
+    let style = &c.styles["smoked-glass"];
+    let embedded: Vec<&str> = PicturedApp::all().map(PicturedApp::name).collect();
+    assert_eq!(embedded, style.apps, "the apps, in the catalogue's order");
+    for app in PicturedApp::all() {
+        let listed = &c.apps[app.name()];
+        assert_eq!(app.icon_names(), listed.names, "{}: names", app.name());
+        let categories: Vec<Vec<&str>> = app.categories().iter().map(|s| s.to_vec()).collect();
+        assert_eq!(categories, listed.categories, "{}: categories", app.name());
+        for (look, appearance) in APPEARANCES
+            .into_iter()
+            .zip([Appearance::Light, Appearance::Dark])
+        {
+            let sizes = app.sizes(PictureStyle::SmokedGlass, appearance);
+            let sides: Vec<u32> = sizes.iter().map(|(side, _)| *side).collect();
+            assert_eq!(sides, style.sizes, "{}: sizes", app.name());
+            for (i, (side, png)) in sizes.iter().enumerate() {
+                let name = if i == 0 {
+                    app.name().to_owned()
+                } else {
+                    format!("{}-{side}", app.name())
+                };
+                let file = root().join(format!("apps/smoked-glass/{look}/{name}.png"));
+                assert!(
+                    fs::read(&file).is_ok_and(|bytes| bytes == *png),
+                    "{}",
+                    file.display()
+                );
+            }
+        }
     }
 }
 

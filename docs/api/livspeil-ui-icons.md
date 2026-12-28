@@ -18,6 +18,48 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `zeno::Command`
 
 ```rust
+/// Whose tile a picture is drawn for: the light scheme's or the dark one's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Appearance {
+    /// The light scheme's tile.
+    Light,
+    /// The dark scheme's tile.
+    Dark,
+}
+
+/// A style of Livspeil's own pictures of apps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PictureStyle {
+    /// One glass object, milky on the dark tile and smoked on the light one.
+    SmokedGlass,
+}
+
+/// An app Livspeil has pictures of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PicturedApp(_);
+// (and private fields)
+impl PicturedApp {
+    /// Every app Livspeil has pictures of.
+    pub fn all() -> impl Iterator<Item = Self>;
+    /// The app whose pictures stand for one whose icon is called `icon`, or else that is in every category of one of its sets: by name first, then by category, each in the catalogue's order.
+    pub fn find<S: AsRef<str>>(icon: Option<&str>, categories: &[S]) -> Option<Self>;
+    /// What the catalogue calls it, such as `terminal`.
+    pub fn name(self) -> &'static str;
+    /// The freedesktop icon names it answers to.
+    pub fn icon_names(self) -> &'static [&'static str];
+    /// The sets of freedesktop categories it answers to: an app in every category of one set.
+    pub fn categories(self) -> &'static [&'static [&'static str]];
+    /// Its pictures in `style` for `appearance`'s tile: each side in pixels and its PNG file (8-bit RGBA), largest first.
+    pub fn sizes(self, style: PictureStyle, appearance: Appearance) -> &'static Sizes;
+    /// Its picture in `style` for `appearance`'s tile that is the smallest at least `px` pixels wide, or else the largest: its side and its PNG file.
+    pub fn png(
+        self,
+        style: PictureStyle,
+        appearance: Appearance,
+        px: u32,
+    ) -> (u32, &'static [u8]);
+}
+
 /// A square coverage mask of an icon.
 #[derive(Clone, PartialEq, Eq)]
 pub struct IconMask {

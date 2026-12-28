@@ -870,7 +870,10 @@ One piece of work each, on `main` when the checks pass.
   there, once (`IconLayout`: at the theme's `fit` of the side, `fit_small` for
   icons of `small` px or less, over a soft shadow), so that every app is
   drawn as its tile with its picture on it (`app_tile`, D124), in the dock,
-  on the board and in the launcher's rows.
+  on the board and in the launcher's rows. An app whose picture is not
+  found has Livspeil's picture of its kind (`PicturedApp::find`: its icon's
+  freedesktop name, else its categories), for the scheme's tile; a change
+  of the icon sizes, the tile or the scheme reads them again.
   Matching (`launcher/rank.rs`): an exact name, then a name starting with
   the query, a word of the name starting with it, the generic name or a
   keyword (or a word of them) starting with it, the query's letters in

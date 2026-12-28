@@ -395,7 +395,10 @@ fn with_apps(w: f32, h: f32, recent: &[&str], hooked: bool) -> Fx {
             "code",
             "Name=Visual Studio Code\nGenericName=Text Editor\nExec=code\n",
         ),
-        ("mpv", "Name=mpv Media Player\nExec=mpv\n"),
+        (
+            "mpv",
+            "Name=mpv Media Player\nExec=mpv\nCategories=AudioVideo;Audio;Video;Player;TV;\n",
+        ),
         ("vkcube", "Name=Vulkan Cube\nExec=vkcube --wsi wayland\n"),
     ];
     let apps: Vec<_> = entries
@@ -427,7 +430,9 @@ fn launcher(recent: &[&str], hooked: bool) -> Fx {
 }
 
 /// A logo for each of `apps`, installed as apps install theirs: a drawing,
-/// each in a color and shape of its own. Vulkan Cube and mpv have none.
+/// each in a color and shape of its own. Vulkan Cube and mpv have none: mpv
+/// is drawn by Livspeil's picture of its kind (a player of audio), Vulkan
+/// Cube, of no kind Livspeil draws, by a window.
 fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
     let data = tempfile::tempdir().unwrap();
     let folder = data.path().join("icons/hicolor/scalable/apps");
@@ -456,7 +461,7 @@ fn logos(apps: &[AppEntry]) -> HashMap<String, ImageData> {
         );
         std::fs::write(folder.join(format!("{name}.svg")), svg).unwrap();
     }
-    let layout = IconLayout::new(24.0, 2.0, &livspeil_ui_theme::TileStyle::default());
+    let layout = IconLayout::new(24.0, 2.0, &livspeil_ui_theme::Theme::default());
     load_icons(apps, &[data.path().to_owned()], layout)
 }
 

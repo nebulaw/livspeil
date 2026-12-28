@@ -19,6 +19,8 @@ livspeil-apps = { path = "../livspeil-apps" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-shell-messages = { path = "../livspeil-shell-messages" }
 livspeil-state-file = { path = "../livspeil-state-file" }
+# Livspeil's own pictures of apps (D124).
+livspeil-ui-icons = { path = "../livspeil-ui-icons" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-layout = { path = "../livspeil-ui-layout" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }

@@ -32,7 +32,7 @@ pub(crate) struct IconSizes {
 impl IconSizes {
     pub(crate) fn of(theme: &Theme) -> Self {
         let styles = &theme.tokens.components;
-        let layout = |side: f32| IconLayout::new(side, 2.0, &styles.tile);
+        let layout = |side: f32| IconLayout::new(side, 2.0, theme);
         IconSizes {
             row: layout(styles.picker.icon_size),
             large: layout(styles.dock.icon_size),
@@ -70,11 +70,17 @@ impl Apps {
             self.version += 1;
             self.names.forget();
         }
-        let read = (self.icons.layout(), self.large.layout());
-        if changed || read != (Some(sizes.row), Some(sizes.large)) {
+        if changed || !self.icons_are_for(sizes) {
             self.read_icons(sizes);
         }
         changed
+    }
+
+    /// Whether the icons are read for `sizes` (or given, and so for any):
+    /// another size, tile or scheme reads them again.
+    pub(crate) fn icons_are_for(&self, sizes: IconSizes) -> bool {
+        let read = (self.icons.layout(), self.large.layout());
+        !self.catalog.follows_the_disk() || read == (Some(sizes.row), Some(sizes.large))
     }
 
     fn read_icons(&mut self, sizes: IconSizes) {
@@ -163,10 +169,10 @@ mod tests {
         std::fs::create_dir(&folder).unwrap();
         let mut apps = Apps::default();
         let installed = Installed::new(vec![folder.clone()], None);
-        let tile = livspeil_ui_theme::TileStyle::default();
+        let theme = Theme::default();
         let sizes = |row: f32| IconSizes {
-            row: IconLayout::new(row, 2.0, &tile),
-            large: IconLayout::new(44.0, 2.0, &tile),
+            row: IconLayout::new(row, 2.0, &theme),
+            large: IconLayout::new(44.0, 2.0, &theme),
         };
         apps.set(Catalog::read(installed), sizes(20.0));
         assert_eq!(apps.name_of("org.example.late"), "Late");
@@ -180,5 +186,14 @@ mod tests {
             !apps.refresh(sizes(40.0)) && apps.icons.layout().map(|l| l.px) == Some(80),
             "another size"
         );
+        // Another scheme's tile has other pictures.
+        let light = Theme {
+            scheme: livspeil_ui_theme::Scheme::Light,
+            ..Theme::default()
+        };
+        assert!(apps.icons_are_for(sizes(40.0)));
+        assert!(!apps.icons_are_for(IconSizes::of(&light)));
+        apps.refresh(IconSizes::of(&light));
+        assert!(apps.icons_are_for(IconSizes::of(&light)));
     }
 }

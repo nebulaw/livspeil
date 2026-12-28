@@ -6,18 +6,22 @@
 //! as the theme's `[components.tile]` says. Done once, as icons are read.
 
 use livspeil_ui_core::ImageData;
-use livspeil_ui_theme::TileStyle;
+use livspeil_ui_icons::Appearance;
+use livspeil_ui_theme::{Scheme, Theme};
 use resvg::tiny_skia::Pixmap;
 
 /// A blur this small is none.
 const NO_BLUR: f32 = 0.05;
 
-/// How the icons of apps are read: the side of an icon in pixels, and how an
-/// app's own logo lies on its tile in it.
+/// How the icons of apps are read: the side of an icon in pixels, whose
+/// tile Livspeil's pictures are for, and how an app's own logo lies on its
+/// tile.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct IconLayout {
     /// The icon's side in pixels.
     pub px: u32,
+    /// The scheme whose tile they lie on.
+    pub appearance: Appearance,
     /// The side of the logo, a fraction of the icon's.
     pub fit: f32,
     /// How far below the logo its shadow lies, a fraction of the side.
@@ -31,17 +35,23 @@ pub struct IconLayout {
 
 impl IconLayout {
     /// For icons shown `side` logical pixels wide at `scale` pixels to the
-    /// logical one, on the tile `tile`.
+    /// logical one, on `theme`'s tile.
     #[must_use]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    pub fn new(side: f32, scale: f32, tile: &TileStyle) -> Self {
+    pub fn new(side: f32, scale: f32, theme: &Theme) -> Self {
+        let tile = &theme.tokens.components.tile;
         let fit = if side <= tile.small {
             tile.fit_small
         } else {
             tile.fit
         };
+        let appearance = match theme.scheme {
+            Scheme::Light => Appearance::Light,
+            Scheme::Dark => Appearance::Dark,
+        };
         IconLayout {
             px: (side * scale).round().max(1.0) as u32,
+            appearance,
             fit,
             shadow_y: tile.picture_shadow_y,
             shadow_blur: tile.picture_shadow_blur,
@@ -173,7 +183,7 @@ mod tests {
     use super::*;
 
     fn layout(px: u32) -> IconLayout {
-        IconLayout::new(px as f32 / 2.0, 2.0, &TileStyle::default())
+        IconLayout::new(px as f32 / 2.0, 2.0, &Theme::default())
     }
 
     fn red(side: u32) -> Pixmap {
@@ -189,11 +199,12 @@ mod tests {
 
     #[test]
     fn a_small_icon_s_logo_is_larger_of_it_as_the_review_has_it() {
-        let tile = TileStyle::default();
-        assert_eq!(IconLayout::new(48.0, 2.0, &tile).fit, tile.fit_small);
-        assert_eq!(IconLayout::new(64.0, 2.0, &tile).fit, tile.fit);
-        assert_eq!(IconLayout::new(44.0, 2.0, &tile).px, 88);
-        assert_eq!(IconLayout::new(44.0, 2.0, &tile).logo_px(), 74);
+        let theme = Theme::default();
+        let tile = &theme.tokens.components.tile;
+        assert_eq!(IconLayout::new(48.0, 2.0, &theme).fit, tile.fit_small);
+        assert_eq!(IconLayout::new(64.0, 2.0, &theme).fit, tile.fit);
+        assert_eq!(IconLayout::new(44.0, 2.0, &theme).px, 88);
+        assert_eq!(IconLayout::new(44.0, 2.0, &theme).logo_px(), 74);
     }
 
     #[test]
