@@ -128,6 +128,18 @@ fn notify_rerenders_only_observers() {
     assert_eq!(counts(&f), (2, 3, 2));
 }
 
+/// A render may read the screen's scale, as it reads the theme: another scale
+/// renders every view again, the same scale none.
+#[test]
+fn another_scale_renders_every_view_again() {
+    let mut f = fixture();
+    f.host.app.set_scale_factor(1.0);
+    assert_eq!(f.host.run_until_idle(10), 0, "the same scale");
+    f.host.app.set_scale_factor(4.0 / 3.0);
+    f.host.run_until_idle(10);
+    assert_eq!(counts(&f), (2, 2, 2));
+}
+
 #[test]
 fn observers_run_after_outermost_update() {
     let mut app = App::new();

@@ -656,8 +656,9 @@ impl App {
     /// Set the device pixels per logical pixel. Layout and layer frames
     /// snap to device pixels, so on a 2x screen edges land on half logical
     /// pixels and slow motion steps one device pixel at a time. Hosts call
-    /// it when the window opens and when its scale changes. Non-finite or
-    /// non-positive values count as 1.
+    /// it when the window opens and when its scale changes. A render may
+    /// read the scale, as it reads the theme, so another scale renders every
+    /// view again. Non-finite or non-positive values count as 1.
     pub fn set_scale_factor(&mut self, scale: f32) {
         let scale = if scale.is_finite() && scale > 0.0 {
             scale
@@ -667,7 +668,7 @@ impl App {
         if scale != self.scale_factor {
             self.scale_factor = scale;
             self.tree.layout.set_pixel_scale(scale);
-            self.paint_dirty = true;
+            self.invalidate_all();
         }
     }
 
