@@ -550,7 +550,7 @@ desktop for metadata; `wake` belongs on a local text console.
 mod+Space opens a search over your apps (their `.desktop` files in
 `~/.local/share/applications` and `/usr/share/applications`), floating near
 the top. Type to filter, Up and Down to choose, Enter to launch; or
-click an app to select it and double-click to launch it. Escape (or
+click an app. Escape (or
 mod+Space, or a click outside) closes it. With nothing typed the apps you
 opened last come first; they are kept in
 `~/.local/state/livspeil/launcher.toml`. Apps start only in nested Live

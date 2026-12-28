@@ -29,9 +29,10 @@ components.
   white bar that does not sit in the scheme.
   The launcher is the exception: its selected row is filled with the accent
   and its text uses `on_color`. Its rows do not react to the pointer passing
-  over them; a click selects one and a double click opens it.
+  over them.
   <!-- 2026-12-03: "that context menu has also whitish highlighting on hovering item that does not really sits in this dark mode" -->
   <!-- 2026-12-24: "accent color on the selected item in the launcher / no hover bg change or other events / double click opens, a single click selects" -->
+  <!-- 2026-12-28: the owner took back the double click; an app opens with one click wherever it is shown -->
 
 - **A menubar behaves as the Mac's. Its titles do not react to the pointer
   passing over them; one is lit while its menu is open. The menu is there with

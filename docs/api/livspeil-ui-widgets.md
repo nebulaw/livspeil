@@ -713,7 +713,7 @@ impl PaneView {
 }
 // impl Debug, Render
 
-/// A modal list narrowed by typing: a query field over what its source offers for it.
+/// A modal list narrowed by typing: a [`SearchList`] in a [`Dialog`].
 #[derive(Debug, Clone, Copy)]
 pub struct Picker { /* private fields */ }
 impl Picker {
@@ -726,7 +726,7 @@ impl Picker {
         source: impl Fn(&str) -> Vec<PickerItem> + 'static,
         on_pick: impl Fn(&PickerItem, &mut App) + 'static,
     ) -> Picker;
-    /// What the empty query field says, and what the list says when there is nothing in it.
+    /// [`SearchList::set_hints`].
     pub fn set_hints(
         self,
         app: &mut App,
@@ -737,9 +737,9 @@ impl Picker {
     pub fn float(self, app: &mut App);
     /// Call `f` each time it closes, whatever closed it; before the callback that gets the chosen item.
     pub fn on_close(self, app: &mut App, f: impl Fn(&mut App) + 'static);
-    /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and the theme's when it floats); more scroll.
+    /// [`SearchList::set_rows`].
     pub fn set_rows(self, app: &mut App, rows: usize);
-    /// A line of secondary text under the list (`""`: none).
+    /// [`SearchList::set_note`].
     pub fn set_note(self, app: &mut App, note: impl Into<SharedString>);
     /// Open with an empty query and the keyboard in it.
     pub fn open(self, app: &mut App);
@@ -748,40 +748,6 @@ impl Picker {
     /// Whether it is open.
     pub fn is_open(self, app: &App) -> bool;
 }
-
-/// What stands before a [`PickerItem`].
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PickerIcon {
-    /// An icon of the embedded set, by name, in the text's color.
-    Glyph(SharedString),
-    /// A picture in its own colors, such as an app's logo.
-    Image(ImageData),
-}
-
-/// One thing a [`Picker`] offers.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PickerItem {
-    /// What it is called.
-    pub label: SharedString,
-    /// What it is, shown under the label and searched too.
-    pub detail: SharedString,
-    /// What stands before it, if anything.
-    pub icon: Option<PickerIcon>,
-}
-impl PickerItem {
-    /// An item called `label`, described by `detail`.
-    pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
-    /// Show the icon `name` (a Boxicons name) before the label.
-    pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
-    /// Show the picture `data` before the label.
-    pub fn image(mut self, data: ImageData) -> Self;
-}
-
-/// The indices of the `items` that `query` finds, best first.
-pub fn search_items(items: &[PickerItem], query: &str) -> Vec<usize>;
-
-/// A source offering those of `items` that [`search`] finds.
-pub fn searching(items: Vec<PickerItem>) -> impl Fn(&str) -> Vec<PickerItem>;
 
 /// Gap between the anchor and the popover.
 pub const POPOVER_GAP: f32 = 6.0;
@@ -1015,6 +981,87 @@ pub fn visible_range(
     count: usize,
     overscan: usize,
 ) -> Range<usize>;
+
+/// What a list is part of, which decides its colours and the space around it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ListLook {
+    /// Of a dialog, which has space of its own at the sides and below.
+    Dialog,
+    /// Of a panel that it reaches the edges of, such as a launcher (`[components.launcher]`).
+    Panel,
+}
+
+/// What stands before a [`PickerItem`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PickerIcon {
+    /// An icon of the embedded set, by name, in the text's color.
+    Glyph(SharedString),
+    /// A picture in its own colors, such as an app's logo.
+    Image(ImageData),
+}
+
+/// One thing a [`Picker`] offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PickerItem {
+    /// What it is called.
+    pub label: SharedString,
+    /// What it is, shown under the label and searched too.
+    pub detail: SharedString,
+    /// What stands before it, if anything.
+    pub icon: Option<PickerIcon>,
+}
+impl PickerItem {
+    /// An item called `label`, described by `detail`.
+    pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
+    /// Show the icon `name` (a Boxicons name) before the label.
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
+    /// Show the picture `data` before the label.
+    pub fn image(mut self, data: ImageData) -> Self;
+}
+
+/// A query field over what its source offers for it.
+#[derive(Debug, Clone, Copy)]
+pub struct SearchList { /* private fields */ }
+impl SearchList {
+    /// A list of what `source` offers; `on_pick` gets the chosen item.
+    pub fn new(
+        app: &mut App,
+        env: &Env,
+        owner: EntityId,
+        name: &'static str,
+        source: impl Fn(&str) -> Vec<PickerItem> + 'static,
+        on_pick: impl Fn(&PickerItem, &mut App) + 'static,
+    ) -> SearchList;
+    /// The list, as wide as what it is put in.
+    pub fn element(self) -> Element;
+    /// Look as part of a `look`.
+    pub fn set_look(self, app: &mut App, look: ListLook);
+    /// What the empty query field says, and what the list says when there is nothing in it.
+    pub fn set_hints(
+        self,
+        app: &mut App,
+        placeholder: impl Into<SharedString>,
+        nothing: impl Into<SharedString>,
+    );
+    /// Show `rows` rows at once (at least one; unless set, 9 in a dialog and the theme's in a panel); more scroll.
+    pub fn set_rows(self, app: &mut App, rows: usize);
+    /// Be `height` high whatever it shows, or with `None` as high as that is.
+    pub fn set_height(self, app: &mut App, height: Option<f32>);
+    /// A line of secondary text under the list (`""`: none).
+    pub fn set_note(self, app: &mut App, note: impl Into<SharedString>);
+    /// Begin again with `query`, at the top of what the source offers for it now, and at its height at once: only changes while it is seen are tweened.
+    pub fn reset(self, app: &mut App, query: &str);
+    /// The name of the query field, to give it the keyboard.
+    pub fn query_name(self, app: &App) -> String;
+    /// Its height as it stands this frame.
+    pub fn height(self, app: &App) -> f32;
+}
+
+/// The indices of the `items` that `query` finds, best first.
+pub fn search_items(items: &[PickerItem], query: &str) -> Vec<usize>;
+
+/// A source offering those of `items` that [`search`] finds.
+pub fn searching(items: Vec<PickerItem>) -> impl Fn(&str) -> Vec<PickerItem>;
 
 /// Inset of the pill and segments inside the track.
 pub const SEGMENT_INSET: f32 = 2.0;

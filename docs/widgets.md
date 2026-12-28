@@ -293,10 +293,12 @@ returns focus and calls `on_pick` with the item. `set_hints` sets what the
 empty field and the empty list say, and `on_close` is called each time it
 closes, whatever closed it (before `on_pick`). The query field is named
 `<name>-query`, rows `<name>:<label>`. Releasing its dialog releases the
-whole picker. In a floating picker a click only highlights a row and a
-double click chooses it, and rows have no hover look. `float(app)` floats it near the top of the
+whole picker. A picker is a `SearchList` in a dialog: the query field over
+what the source offers, a part without a box of its own that goes anywhere
+(`element`, `height`; `set_height` gives it one, whatever it shows;
+`ListLook` says what it is part of). `float(app)` floats it near the top of the
 window, as Live's launcher does: no title, corner radii of its own, a
-dimmed scrim, a Frost panel, and the panel fades and scales in. A search
+dimmed scrim, a Frost panel, and the panel fades and scales in; its rows have no hover look. A search
 mark (`basic/bx-search`) stands before the query, at the panel's padding. A
 row's icon is optional: `PickerItem::icon(name)` for a glyph of the set,
 `PickerItem::image(data)` for a picture in its own colors. The

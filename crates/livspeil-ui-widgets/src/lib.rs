@@ -75,6 +75,7 @@ mod panes;
 mod picker;
 mod popover;
 mod scroll;
+mod search_list;
 mod segmented;
 mod select;
 pub mod semantics;
@@ -110,11 +111,14 @@ pub use node_canvas::{
 };
 pub use number_field::{NumberField, Scrub, scrub_precision};
 pub use panes::{Pane, PaneView};
-pub use picker::{Picker, PickerIcon, PickerItem, search as search_items, searching};
+pub use picker::Picker;
 pub use popover::{POPOVER_GAP, POPOVER_MARGIN, Placement, Popover, place_popover};
 pub use scroll::{
     OVERSCAN, SCROLL_SCOPE, ScrollAxis, ScrollContent, ScrollInfo, ScrollPhysics, ScrollView,
     Scroller, VirtualList, rubber_band, scroll_actions, visible_range,
+};
+pub use search_list::{
+    ListLook, PickerIcon, PickerItem, SearchList, search as search_items, searching,
 };
 pub use segmented::{SEGMENT_INSET, SegmentedControl};
 pub use select::Select;

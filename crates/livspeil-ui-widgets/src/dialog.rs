@@ -230,11 +230,6 @@ impl Dialog {
         self.on_close = Some(Rc::new(f));
     }
 
-    /// Whether it floats ([`Dialog::floating`]).
-    pub(crate) fn is_floating(&self) -> bool {
-        self.floating
-    }
-
     /// Explanatory text under the title (wraps).
     #[must_use]
     pub fn message(mut self, m: impl Into<SharedString>) -> Self {

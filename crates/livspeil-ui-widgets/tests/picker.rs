@@ -7,7 +7,6 @@ mod common;
 
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 use common::{click, find, golden_dir, host_sized, scene};
 use livspeil_testkit::assert_golden;
@@ -174,12 +173,11 @@ fn the_list_follows_the_highlight_and_takes_clicks() {
 }
 
 #[test]
-fn in_a_launcher_a_click_selects_and_a_double_click_chooses() {
+fn in_a_launcher_the_pointer_changes_nothing_and_a_click_chooses() {
     let mut f = fixture();
     f.float_at(0.1);
     f.open();
     let at = |f: &Fx, name: &str| f.h.app.visual_bounds(find(&f.h, name)).unwrap().center();
-    // The pointer over a row changes nothing.
     let three = at(&f, "pick:item3");
     f.h.pointer_move(1.0, 1.0);
     f.h.run_until_idle(300);
@@ -187,28 +185,11 @@ fn in_a_launcher_a_click_selects_and_a_double_click_chooses() {
     f.h.pointer_move(three.x, three.y);
     f.h.run_until_idle(300);
     assert_eq!(scene(&f.h), before, "no hover look");
-    // A click selects; the keyboard stays in the query, and Enter chooses.
     f.h.click(three.x, three.y);
-    f.h.advance(Duration::from_millis(600));
-    assert!(f.open_now() && f.picked.borrow().is_empty());
-    assert_eq!(f.focused().as_deref(), Some("pick-query"));
-    // A slow second click, and a quick one on another row, are not a double.
-    f.h.click(three.x, three.y);
-    let two = at(&f, "pick:item2");
-    f.h.click(two.x, two.y);
-    f.h.advance(Duration::from_millis(600));
-    assert!(f.open_now() && f.picked.borrow().is_empty());
-    f.key("down");
-    f.key("enter");
-    assert_eq!(*f.picked.borrow(), [3], "from the clicked row");
-    // A double click chooses.
-    f.open();
-    f.h.click(two.x, two.y);
-    f.h.advance(Duration::from_millis(120));
-    f.h.click(two.x, two.y);
     f.h.run_until_idle(300);
-    assert_eq!(*f.picked.borrow(), [3, 2]);
+    assert_eq!(*f.picked.borrow(), [3]);
     assert!(!f.open_now());
+    assert_eq!(f.focused().as_deref(), Some("below"));
 }
 
 #[test]
