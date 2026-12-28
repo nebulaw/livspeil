@@ -108,7 +108,8 @@ fn nearest_hole(v: &DockView, app: &App, at: Point) -> Option<usize> {
         let c = r.center();
         (c.x - at.x).hypot(c.y - at.y)
     };
-    let holes = plan.icons.iter().take(counts.kept).enumerate();
+    let kept = plan.icons.iter().skip(counts.tools).take(counts.kept);
+    let holes = kept.enumerate();
     let nearest = holes.min_by(|(_, a), (_, b)| far(a).total_cmp(&far(b)));
     nearest.map(|(i, _)| i)
 }

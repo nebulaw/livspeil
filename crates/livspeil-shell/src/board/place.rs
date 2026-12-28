@@ -22,14 +22,14 @@ const LEAST: f32 = 4.0;
 /// How many of each there are in the row, from left to right.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Counts {
+    pub(crate) tools: usize,
     pub(crate) kept: usize,
     pub(crate) open: usize,
-    pub(crate) tools: usize,
 }
 
 impl Counts {
     fn all(self) -> usize {
-        self.kept + self.open + self.tools
+        self.tools + self.kept + self.open
     }
 }
 
@@ -62,7 +62,7 @@ pub(crate) fn plan(
     expanded: bool,
 ) -> Plan {
     let n = counts.all();
-    let parts = [counts.kept, counts.open, counts.tools];
+    let parts = [counts.tools, counts.kept, counts.open];
     let breaks = parts.iter().filter(|n| **n > 0).count().saturating_sub(1);
     let length = |icon: f32, gap: f32| n as f32 * (icon + gap) + breaks as f32 * icon * LINE;
 
@@ -133,11 +133,12 @@ pub(crate) fn plan(
         }
     } else {
         icons.extend((0..n).map(|i| {
-            // The tools stay at the end of the lowest row.
-            let (row, column) = if i >= n - counts.tools {
-                (deep - 1, columns - (n - i))
-            } else {
-                (i / columns, i % columns)
+            // The tools stay at the start of the lowest row, where the closed
+            // dock has them, and the last apps go on after them.
+            let (row, column) = match i.checked_sub(counts.tools) {
+                None => (deep - 1, i),
+                Some(app) if app / columns == deep - 1 => (deep - 1, app % columns + counts.tools),
+                Some(app) => (app / columns, app % columns),
             };
             let (x, y) = (column as f32 * pitch, row as f32 * pitch);
             Rect::new(left + gap / 2.0 + x, first + y, icon, icon)
@@ -165,7 +166,7 @@ mod tests {
 
     fn counts(kept: usize, open: usize) -> Counts {
         let tools = 2;
-        Counts { kept, open, tools }
+        Counts { tools, kept, open }
     }
 
     fn at(counts: Counts, expanded: bool) -> Plan {
@@ -213,13 +214,15 @@ mod tests {
     }
 
     #[test]
-    fn what_does_not_fit_wraps_on_the_columns_and_the_tools_stay_last() {
-        // Eight apps and two tools.
-        let p = at(counts(7, 1), true);
+    fn what_does_not_fit_wraps_on_the_columns_and_the_tools_stay_first() {
+        // Two tools and ten apps, eight in the first row.
+        let p = at(counts(9, 1), true);
         assert!(p.lines.is_empty());
-        let ys: Vec<f32> = p.icons.iter().map(|i| i.y).collect();
-        assert!(ys[..8].iter().all(|y| *y == ys[0]) && ys[8] > ys[0]);
-        assert_eq!(p.icons[7].x, p.icons[9].x, "below the last column");
+        let (tools, apps) = p.icons.split_at(2);
+        assert!(apps[..8].iter().all(|a| a.y == apps[0].y));
+        assert!(tools.iter().chain(&apps[8..]).all(|i| i.y > apps[0].y));
+        assert_eq!(tools[0].x, apps[0].x, "below the first column");
+        assert!(tools[0].x < tools[1].x && tools[1].x < apps[8].x);
         // The tools have a row of their own rather than sit on an app.
         for kept in 0..60 {
             let p = at(counts(kept, 1), true);

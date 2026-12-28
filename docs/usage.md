@@ -560,8 +560,8 @@ would open on the desktop Live runs in.
 
 ### The dock
 
-At the bottom are the apps you keep, the others that are open, the search and
-the icon that expands the dock. A click on an app starts it, or shows its window
+At the bottom are, from the left, the icon that expands the dock, the search, the
+apps you keep and the others that are open. A click on an app starts it, or shows its window
 used last; clicked again, its next one. A line under the icon says that it is
 open, a longer one that it is in use, a faint one that its windows are
 minimised. Right-click for its windows, a new one, "Keep in dock" and "Quit".

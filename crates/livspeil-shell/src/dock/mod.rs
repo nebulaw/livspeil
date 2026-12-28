@@ -250,12 +250,13 @@ impl DockView {
             .clone()
             .filter(|c| c.kept)
             .map(|c| Some(c.key.clone()));
-        let mut row: Vec<Option<Key>> = kept.collect();
+        let mut kept: Vec<Option<Key>> = kept.collect();
         if let Some(at) = self.drag.as_ref().and_then(|d| d.hole) {
-            row.insert(at.min(row.len()), None);
+            kept.insert(at.min(kept.len()), None);
         }
+        let mut row = vec![Some(Key::Expand), Some(Key::Find)];
+        row.append(&mut kept);
         row.extend(cells.filter(|c| !c.kept).map(|c| Some(c.key.clone())));
-        row.extend([Some(Key::Find), Some(Key::Expand)]);
         row
     }
 
@@ -266,9 +267,9 @@ impl DockView {
         let cells = self.cells.iter().filter(there);
         let kept = cells.clone().filter(|c| c.kept).count();
         Counts {
+            tools: 2,
             kept: kept + usize::from(hole),
             open: cells.count() - kept,
-            tools: 2,
         }
     }
 

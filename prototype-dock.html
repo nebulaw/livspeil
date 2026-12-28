@@ -358,7 +358,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 /* ---------- settings ---------- */
 
 const S = {
-  size: 44, shapes: "made", mark: "line", again: "next", tools: "right", fill: "top", ground: "black", slow: false,
+  size: 44, shapes: "made", mark: "line", again: "next", tools: "left", fill: "top", ground: "black", slow: false,
   calm: matchMedia("(prefers-reduced-motion: reduce)").matches, solid: false,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem("board-first") || "{}")); } catch { /* nothing kept */ }

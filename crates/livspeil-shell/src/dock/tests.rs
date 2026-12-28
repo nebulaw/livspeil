@@ -312,7 +312,8 @@ fn k41_it_has_the_kept_apps_and_the_others_that_are_open() {
     assert!(f.is_there("dock:Odd"));
     let title = f.desk.surface(nameless).unwrap().title().to_owned();
     assert!(f.is_there(&format!("dock:{title}")));
-    assert!(f.at("dock-expand").x > f.at("dock-find").x);
+    let left = |name: &str| f.at(name).x;
+    assert!(left("dock-expand") < left("dock-find") && left("dock-find") < left("dock:Ant"));
     assert_eq!(f.kept(), ["cat", "ant", "gone"], "it may be back");
 }
 

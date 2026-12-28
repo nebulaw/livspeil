@@ -297,8 +297,8 @@ Built 2026-12-28 (F14.2, D123), after the owner's prototype
 (`prototype-dock.html`). `livspeil-shell/src/board` is the board, `dock` the row
 it stands on, `launcher` its other setup.
 
-- **The row** has the apps that are kept, then the others that are open in the
-  order of their windows, then the search and the icon that expands it, with a
+- **The row** has the icon that expands it and the search, then the apps that
+  are kept, then the others that are open in the order of their windows, with a
   light line between the three. It never wraps: its icons get smaller before it
   is wider than the screen. An app is its desktop file; one without is what its
   windows say, and a window that says nothing is by itself.
@@ -316,7 +316,8 @@ it stands on, `launcher` its other setup.
   over the windows, which do not make room for it. It is 8 by 6 icons, less on
   a small screen, whatever is in the row; more apps scroll. A row that is
   longer than the board wraps on the same columns, with the two icons at the
-  end of the lowest row; one that fits stays where it is. All apps are icons,
+  start of the lowest row, where the closed dock has them, and the last apps
+  after them; one that fits stays where it is. All apps are icons,
   whose name is seen under the pointer; typing goes on in the search, the
   arrows and Enter choose. A press on an app here does what it does in the row;
   in the search it starts the app, as in the launcher.

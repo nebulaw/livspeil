@@ -362,7 +362,7 @@ and htop (`Terminal=true`).
 | K34 | The core opens and closes the launcher; the person closes it, and the core says something else before it heard | It follows the core, and does not open again until the core opens it anew, also when all of that is read at once or the shell fell behind |
 | K39 | Escape while the core takes no more requests; the core closes and opens it unseen by a shell that fell behind | It stays closed and asks again; it is open |
 | K40 | An app fails twice, then one starts | One notice; none |
-| K41 | The dock with kept apps, one of them not installed; apps open, one without a desktop file, one that says nothing | Kept first, then each open app once; what is not installed is not shown and stays kept |
+| K41 | The dock with kept apps, one of them not installed; apps open, one without a desktop file, one that says nothing | The two icons, the kept ones, then each open app once; what is not installed is not shown and stays kept |
 | K42 | Press an app: closed, again at once, with windows, in use, with minimized ones | It starts, once; its window used last; the next one; minimized ones last; the keyboard stays with the desktop |
 | K43 | A press on the last line of the screen, under an icon and beside the dock | The app; the desktop |
 | K44 | Expand; again; Escape; a press beside; choose an app; open more than fit | The icon stays under the pointer; all of them close it and give the keyboard back; the board is as large and the row wraps under it; the room does not change |
