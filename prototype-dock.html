@@ -12,8 +12,9 @@ with up to two parts:
   - the tab: there when the board is expanded; it shows all apps, or the search.
 
 The dock's tab is 10 by 10 and does not depend on what is pinned (owner,
-2026-12-28). Pinned apps are on the same ten columns: up to ten things are one
-row, more wrap into rows of ten, and one light line parts them from the tab.
+2026-12-28). Closed, the dock never wraps: it is one row, and its icons get
+smaller when it would be wider than the screen. Expanded, what does not fit the
+ten columns wraps into rows on them, and one light line parts them from the tab.
 
   The dock     at the bottom, with the row; the Livspeil icon expands and
                collapses it, the search icon opens the search in the same tab.
@@ -203,6 +204,7 @@ this file, and the Livspeil icon is a placeholder: there is no logo yet.
   /* An item takes a press from the edge of the screen to the row's inner side. */
   .it { position: absolute; pointer-events: auto; outline: 0; touch-action: none; }
   .ico { position: absolute; }
+  .rule { position: absolute; background: rgba(255, 255, 255, 0.16); }
   .tool, .lv { display: grid; place-items: center; width: 90.6%; height: 90.6%; margin: 4.7%; }
   .tool { border-radius: 23%; background: var(--surface-3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); transition: background var(--micro); }
   .tool svg { width: 50%; height: 50%; fill: var(--text); }
@@ -600,9 +602,9 @@ function drawWindows() {
 
 /* One component. A board is a plate with up to two parts: a row of apps, and a
    tab that is there when the board is expanded and shows all apps or the
-   search. What a board is follows from its setup, and there are two. The dock's
-   tab is always 10 by 10, whatever is pinned: the pinned apps are on the same
-   ten columns and wrap into rows below it. */
+   search. What a board is follows from its setup, and there are two. Closed, the
+   dock is one row, however long. Expanded, its tab is always 10 by 10, and what
+   is longer than that wraps into rows on the same ten columns below it. */
 const DOCK = { place: "bottom", row: true, opens: "apps", cols: 10, rows: 10 };
 const LAUNCHER = { place: "float", row: false, opens: "search", cols: 11, rows: 8, lines: 8 };
 
@@ -679,31 +681,38 @@ class Board {
     const open = [...APPS.values()].filter((a) => (winsOf(a.id).length || a.starting) && !here.includes(a.id) && a.id !== away)
       .sort((a, b) => (winsOf(a.id)[0]?.id ?? 1e9) - (winsOf(b.id)[0]?.id ?? 1e9)).map((a) => ({ key: a.id, kind: "app", id: a.id }));
     const tools = setup.place === "bottom" ? [{ key: "search", kind: "tool" }, { key: "expand", kind: "tool" }] : [];
-    return [...apps, ...open, ...tools];
+    return { apps, open, tools };
   }
 
   /* Where everything is, for what is open now or for a try (`hole`). */
-  plan(hole = drag && drag.over ? drag.at : null) {
-    const st = stageBox(), { setup } = this, s = S.size, gap = s * 0.16, pad = pads(s), cell = s + gap, edge = pad - gap / 2;
-    const cols = clamp(Math.floor((st.w - 2 * MARGIN - 2 * edge) / cell), 1, setup.cols), list = setup.row ? this.row(hole) : [];
-    const tools = list.filter((d) => d.kind === "tool").length, apps = list.length - tools;
-    /* One row is as wide as what is in it. More is wrapped at the board's
-       width; the tools stay at the end of the lowest row. */
-    const deep = Math.ceil(list.length / cols), one = deep <= 1, across = one ? list.length : cols;
-    const rowW = across * cell + 2 * edge, rowH = setup.row ? deep * cell - gap + 2 * pad : 0;
-    const w = Math.max(setup.row ? rowW : 0, this.tab ? cols * cell + 2 * edge : 0);
+  plan(hole = drag && drag.over ? drag.at : null, tab = this.tab) {
+    const st = stageBox(), { setup } = this, { apps, open, tools } = setup.row ? this.row(hole) : { apps: [], open: [], tools: [] };
+    const left = S.tools === "left", line = (key) => ({ key, kind: "line" }), n = apps.length + open.length + tools.length;
+    const parts = [apps, open].filter((p) => p.length), ends = left ? [[...tools].reverse(), ...parts] : [...parts, tools];
+    const flat = ends.filter((p) => p.length).flatMap((p, i) => i ? [line(`line-${i}`), ...p] : p), lines = flat.length - n;
+    /* Closed, the icons get smaller before the row runs out of screen, as on a Mac. */
+    const fits = (st.w - 32) / (n * 1.16 + lines * 0.34 + 0.16), s = tab ? S.size : Math.max(16, Math.min(S.size, fits));
+    const gap = s * 0.16, pad = pads(s), cell = s + gap, edge = pad - gap / 2, long = n * cell + lines * s * 0.34;
+    const cols = clamp(Math.floor((st.w - 2 * MARGIN - 2 * edge) / cell), 1, setup.cols), one = !tab || long <= cols * cell;
+    const list = one ? flat : [...apps, ...open, ...tools], deep = one ? 1 : Math.ceil(n / cols);
+    const rowW = (one ? long : cols * cell) + 2 * edge, rowH = setup.row ? deep * cell - gap + 2 * pad : 0;
+    const w = Math.max(setup.row ? rowW : 0, tab ? cols * cell + 2 * edge : 0);
     const most = Math.max(1, Math.floor((st.h - 28 - 3 * MARGIN - rowH - 2 * edge) / cell)), rows = Math.min(setup.rows, most);
-    const tabH = !this.tab ? 0 : setup.lines ? FIELD + Math.min(setup.lines, Math.floor((st.h * 0.62 - FIELD) / LINE)) * LINE + 14 : rows * cell + 2 * edge;
+    const tabH = !tab ? 0 : setup.lines ? FIELD + Math.min(setup.lines, Math.floor((st.h * 0.62 - FIELD) / LINE)) * LINE + 14 : rows * cell + 2 * edge;
     const h = rowH + tabH, rect = { x: (st.w - w) / 2, y: setup.place === "bottom" ? st.h - h - MARGIN : Math.min(st.h * 0.2, st.h - h - MARGIN), w, h };
-    const x0 = (st.w - rowW) / 2 + pad, y0 = rect.y + h - rowH + pad, spots = new Map(), left = S.tools === "left";
+    const x0 = (st.w - rowW) / 2 + pad, y0 = rect.y + h - rowH + pad, spots = new Map();
+    let at = x0 - gap / 2;
     list.forEach((d, i) => {
-      const tool = i >= apps, last = deep - 1;
-      let r = Math.floor(i / cols), c = i % cols;
-      if (tool) { r = last; c = left ? list.length - 1 - i : across - (list.length - i); }
-      else if (left && r === last) c += tools;
-      if (left && !tool && one) c = i + tools;
-      if (c >= cols) { c -= cols; r += 1; }
-      spots.set(d.key, { x: x0 + c * cell, y: y0 + r * cell, w: s, h: s });
+      if (one) {
+        const l = d.kind === "line" ? s * 0.34 : cell;
+        spots.set(d.key, d.kind === "line" ? { x: at, y: y0, w: l, h: s } : { x: at + gap / 2, y: y0, w: s, h: s });
+        at += l;
+        return;
+      }
+      /* The tools stay at the end of the lowest row. */
+      const last = deep - 1, tool = d.kind === "tool", row = tool ? last : Math.floor(i / cols);
+      const c = tool ? (left ? n - 1 - i : cols - (n - i)) : (i % cols) + (left && row === last ? tools.length : 0);
+      spots.set(d.key, { x: x0 + c * cell, y: y0 + row * cell, w: s, h: s });
     });
     return { list, spots, rect, rowW, rowH, tabH, s, gap, pad, cell, cols, edge, deep };
   }
@@ -786,14 +795,15 @@ class Board {
       if (!it) {
         const e = el("button", `it is-${d.kind}`);
         e.tabIndex = -1; e.dataset.key = d.key;
-        e.append(el("span", "ico", `<span class="art"></span>`), el("span", "mark"));
+        if (d.kind === "line") e.append(el("span", "rule"));
+        else e.append(el("span", "ico", `<span class="art"></span>`), el("span", "mark"));
         this.e.append(e);
         it = { ...eases(), e, o: ease(first ? 1 : 0, true) };
         this.items.set(d.key, it); go(it, cur.spots.get(d.key), 0);
       }
       Object.assign(it, d);
       go(it, cur.spots.get(d.key), takes); it.o.to(1, 160);
-      this.dress(it);
+      if (d.kind !== "line") this.dress(it);
     }
     for (const [k, it] of this.items) if (!cur.spots.has(k)) it.o.to(0, 120);
     const float = setup.place === "float";
@@ -850,6 +860,7 @@ class Board {
       /* A press counts from the edge of the screen. */
       setBox(it.e, r.x - gap / 2, r.y - gap / 2, r.w + gap, r.h + gap + (low ? pad - gap / 2 + edge : 0));
       it.e.style.opacity = o; it.e.style.pointerEvents = o > 0.5 && this.cur.spots.has(key) ? "" : "none";
+      if (it.kind === "line") { setBox(it.e.firstChild, (r.w + gap) / 2, gap / 2, 1, r.h); it.e.style.pointerEvents = "none"; if (o === 0 && !it.o.busy && !this.cur.spots.has(key)) { it.e.remove(); this.items.delete(key); } continue; }
       setBox(it.e.firstChild, gap / 2, gap / 2, r.w, r.h);
       const dot = S.mark === "dot", long = dot ? 4 : it.e.classList.contains("front") ? 16 : 6, thin = dot ? 4 : 3;
       setBox(it.e.children[1], (r.w + gap - long) / 2, gap / 2 + r.h + gap / 2 - thin / 2, long, thin);
@@ -873,7 +884,7 @@ class Board {
 
 const dock = new Board("Dock", DOCK), launcher = new Board("Launcher", LAUNCHER), boards = [dock, launcher];
 /* Only the row keeps windows off its strip; the tab lies over them. */
-const dockRoom = () => MARGIN + Math.round(dock.plan(null).rowH);
+const dockRoom = () => MARGIN + Math.round(dock.plan(null, null).rowH);
 /* Where a window goes when it is minimised. */
 const spotOf = (w) => { const b = dock.boxOf(w.app) || dock.boxOf("expand"); return { ...b, size: b.w }; };
 const BELL = `<svg viewBox="0 0 24 24"><path d="m19 12.590v-2.590c0-3.220-2.180-5.930-5.140-6.740-.29-.74-1.010-1.260-1.860-1.260s-1.560.52-1.860 1.260c-2.960.82-5.140 3.530-5.140 6.740v2.590l-1.710 1.710c-.19.19-.29.44-.29.71v2c0 .55.45 1 1 1h16c.55 0 1-.45 1-1v-2c0-.27-.11-.52-.29-.71z"/><path d="m5.640 3.300-1.410-1.410C2.140 3.970 1 6.730 1 9.670h2c0-2.400.94-4.660 2.640-6.360z"/><path d="m18.360 3.300c1.700 1.700 2.640 3.960 2.640 6.360h2c0-2.940-1.140-5.700-3.220-7.780z"/><path d="m12 22c1.310 0 2.410-.83 2.820-2h-5.640c.41 1.170 1.510 2 2.820 2z"/></svg>`;
