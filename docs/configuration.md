@@ -354,8 +354,8 @@ is `row_radius` plus the space around the rows.
 | `components.tile.highlight`            | 0 to 0.1      | 0.018    | Height of the light along the tile's top edge.                                       |
 | `components.tile.shadow_y`             | 0 to 0.1      | 0.015    | How far below the tile its shadow lies.                                              |
 | `components.tile.shadow_blur`          | 0 to 0.2      | 0.047    | Blur of the tile's shadow.                                                           |
-| `components.tile.fit`                  | 0.25 to 1     | 0.8      | Side of an app's own picture on the tile.                                            |
-| `components.tile.fit_small`            | 0.25 to 1     | 0.84     | Side of an app's own picture on a tile of `small` pixels or less.                    |
+| `components.tile.fit`                  | 0.25 to 1     | 0.6      | Side of an app's own picture on the tile.                                            |
+| `components.tile.fit_small`            | 0.25 to 1     | 0.6      | Side of an app's own picture on a tile of `small` pixels or less.                    |
 | `components.tile.small`                | 0 to 512      | 48       | The side in pixels at or below which a picture is `fit_small`.                       |
 | `components.tile.picture_shadow_y`     | 0 to 0.1      | 0.016    | How far below an app's own picture its shadow lies.                                  |
 | `components.tile.picture_shadow_blur`  | 0 to 0.1      | 0.013    | Blur of the shadow of an app's own picture.                                          |

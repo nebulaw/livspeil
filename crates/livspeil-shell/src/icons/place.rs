@@ -198,13 +198,14 @@ mod tests {
     }
 
     #[test]
-    fn a_small_icon_s_logo_is_larger_of_it_as_the_review_has_it() {
+    fn a_logo_takes_the_tile_s_fit_of_the_icon_and_its_small_fit_when_small() {
+        // By default 60 % at every size: a 26 px logo on the dock's 40 px tile.
         let theme = Theme::default();
-        let tile = &theme.tokens.components.tile;
-        assert_eq!(IconLayout::new(48.0, 2.0, &theme).fit, tile.fit_small);
-        assert_eq!(IconLayout::new(64.0, 2.0, &theme).fit, tile.fit);
         assert_eq!(IconLayout::new(44.0, 2.0, &theme).px, 88);
-        assert_eq!(IconLayout::new(44.0, 2.0, &theme).logo_px(), 74);
+        assert_eq!(IconLayout::new(44.0, 2.0, &theme).logo_px(), 53);
+        let theme = Theme::parse("[components.tile]\nfit = 0.5\nfit_small = 0.7\n").unwrap();
+        assert_eq!(IconLayout::new(48.0, 2.0, &theme).fit, 0.7);
+        assert_eq!(IconLayout::new(64.0, 2.0, &theme).fit, 0.5);
     }
 
     #[test]

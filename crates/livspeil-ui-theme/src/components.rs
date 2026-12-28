@@ -327,9 +327,9 @@ component_styles! {
         /// Blur of the tile's shadow.
         shadow_blur: f32 = 0.047, 0.0 to 0.2;
         /// Side of an app's own picture on the tile.
-        fit: f32 = 0.8, 0.25 to 1.0;
+        fit: f32 = 0.6, 0.25 to 1.0;
         /// Side of an app's own picture on a tile of `small` pixels or less.
-        fit_small: f32 = 0.84, 0.25 to 1.0;
+        fit_small: f32 = 0.6, 0.25 to 1.0;
         /// The side in pixels at or below which a picture is `fit_small`.
         small: f32 = 48.0, 0.0 to 512.0;
         /// How far below an app's own picture its shadow lies.

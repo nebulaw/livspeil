@@ -77,8 +77,10 @@ components.
   highlight, edge and shadow are the theme's `[components.tile]` and `tile.*`
   colours; the kit's `app_tile` draws it). Livspeil's
   styles are drawn for it, on the icon's whole canvas, with their own shadows;
-  an app's own logo is laid on it at 80 % of the side (84 % at 48 px and
-  below) with a small drop shadow. No picture carries a tile of its own, so
+  an app's own logo is laid on it at 60 % of the icon's side, two thirds of
+  the tile, so the tile shows around it, with a small drop shadow (owner,
+  December 29: at the review's 80 %, logos that fill their own canvas
+  covered the tile). No picture carries a tile of its own, so
   none is drawn twice. Each size is drawn for its size, never shrunk.
   Why: every app looks sharp and of a piece, whoever drew its picture.
   <!-- 2026-12-28: "that is the style exactly what I want for icons, so they look sharp and the application icons will be placed on those tiles"; "those tiles will be our code right and those tiles won't be just a image part right? ... applications are those tiles basically and their icon images put on that tile" -->
