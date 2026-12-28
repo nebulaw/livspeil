@@ -4,12 +4,14 @@
 //! Livspeil's own icons are what `assets/icons/catalogue.toml` says (D124):
 //! every file under `brand/` and `apps/` is listed and every listed file is
 //! there, each drawing reads on its own and draws something, and each app's
-//! picture is the size its name says and lies on the tile the shell draws.
+//! picture is the size its name says and lies on the theme's tile, which
+//! the shell draws.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use livspeil_ui_theme::TileStyle;
 use resvg::tiny_skia::{Pixmap, Transform};
 use resvg::usvg;
 use serde::Deserialize;
@@ -26,67 +28,23 @@ struct Catalogue {
     marks: BTreeMap<String, Mark>,
     apps: BTreeMap<String, App>,
     styles: BTreeMap<String, Style>,
-    tile: Tile,
 }
 
-/// The raised tile every app icon stands on (D124).
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)] // the shell's to read; here it has to be whole, and gives the tile's shape
-struct Tile {
-    from: String,
-    inset: f32,
-    radius: f32,
-    superellipse: f32,
-    radius_round: f32,
-    face_stop: f32,
-    highlight: f32,
-    shadow_y: f32,
-    shadow_blur: f32,
-    fit: f32,
-    fit_small: f32,
-    art_shadow: ArtShadow,
-    light: TileColours,
-    dark: TileColours,
-}
-
-impl Tile {
-    /// Whether the centre of pixel (`x`, `y`) of a `side` px icon lies outside
-    /// the tile grown by `grow` px: the superellipse of `assets/icons`'
-    /// `[tile]`, `|u|^n + |v|^n <= 1` in each corner's square.
-    fn outside(&self, side: u32, x: u32, y: u32, grow: f32) -> bool {
-        let side = side as f32;
-        let (lo, hi) = (side * self.inset - grow, side * (1.0 - self.inset) + grow);
-        let r = self.radius * side * (1.0 - 2.0 * self.inset) + grow;
-        let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-        if px < lo || px > hi || py < lo || py > hi {
-            return true;
-        }
-        let n = 2f32.powf(self.superellipse);
-        let corner = |c: f32| ((lo + r - c).max(c - (hi - r)).max(0.0)) / r;
-        corner(px).powf(n) + corner(py).powf(n) > 1.0
+/// Whether the centre of pixel (`x`, `y`) of a `side` px icon lies outside
+/// the theme's tile (D124) grown by `grow` px: `|u|^n + |v|^n <= 1` in each
+/// corner's square, with `n = 2^squareness`.
+fn outside_the_tile(side: u32, x: u32, y: u32, grow: f32) -> bool {
+    let tile = TileStyle::default();
+    let side = side as f32;
+    let (lo, hi) = (side * tile.inset - grow, side * (1.0 - tile.inset) + grow);
+    let r = tile.radius * side * (1.0 - 2.0 * tile.inset) + grow;
+    let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
+    if px < lo || px > hi || py < lo || py > hi {
+        return true;
     }
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct ArtShadow {
-    y: f32,
-    blur: f32,
-    color: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-#[allow(dead_code)]
-struct TileColours {
-    top: String,
-    face: String,
-    bottom: String,
-    edge: String,
-    highlight: String,
-    shadow: String,
+    let n = 2f32.powf(tile.squareness);
+    let corner = |c: f32| ((lo + r - c).max(c - (hi - r)).max(0.0)) / r;
+    corner(px).powf(n) + corner(py).powf(n) > 1.0
 }
 
 #[derive(Deserialize)]
@@ -226,18 +184,6 @@ fn the_catalogue_says_where_each_icon_comes_from_and_what_it_answers_to() {
             assert!(c.apps.contains_key(app), "{style}: {app} is not in [apps]");
         }
     }
-    let t = &c.tile;
-    for (what, v) in [
-        ("inset", t.inset),
-        ("radius", t.radius),
-        ("fit", t.fit),
-        ("fit_small", t.fit_small),
-    ] {
-        assert!(
-            v > 0.0 && v < 1.0,
-            "tile: {what} is a fraction of the side, not {v}"
-        );
-    }
     for (mark, m) in &c.marks {
         assert!(
             id(mark) && !m.from.is_empty() && !m.files.is_empty(),
@@ -311,7 +257,7 @@ fn every_app_picture_is_its_size_in_8_bit_rgba_and_lies_on_the_tile() {
         for (i, p) in pixels.chunks(4).enumerate() {
             let (x, y) = (i as u32 % size, i as u32 / size);
             assert!(
-                p[3] == 0 || !c.tile.outside(size, x, y, 1.0),
+                p[3] == 0 || !outside_the_tile(size, x, y, 1.0),
                 "{file}: pixel ({x}, {y}) lies beyond the tile"
             );
         }

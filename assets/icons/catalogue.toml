@@ -62,42 +62,14 @@ names = ["utilities-terminal"]
 
 # ---------- The tile ----------
 
-# An app is this raised tile with its picture on it, the owner's style for
-# icons (December 28), so that they all look sharp and of a piece. The tile is
-# drawn by the shell, in code, under every app icon, apps' own logos included;
-# no picture carries it. Lengths are fractions of the icon's side. `fit` and
-# `art_shadow` place artwork made elsewhere (an app's own logo): Livspeil's
-# styles are drawn for this tile instead, on the icon's whole canvas, with
-# their own shadows, and are laid on it as they are.
-[tile]
-from = "review/raised-icon.html"
-inset = 0.046875            # on each edge
-radius = 0.31               # corners are a superellipse of exponent 2^1.45 ...
-superellipse = 1.45
-radius_round = 0.2328       # ... or circular with this radius where that is not drawn
-face_stop = 0.6             # the gradient: top, face here, bottom
-highlight = 0.018           # an inner line along the top, at least 2 px
-shadow_y = 0.015            # the drop shadow, at least 1 px down ...
-shadow_blur = 0.047         # ... and 3 px blurred
-fit = 0.80                  # the artwork's width
-fit_small = 0.84            # at 48 px and below
-art_shadow = { y = 0.016, blur = 0.013, color = "#11142329" }
-
-[tile.light]
-top = "#fafafa"
-face = "oklch(0.95 0 0)"
-bottom = "oklch(0.89 0 0)"
-edge = "rgb(0 0 0 / 16%)"
-highlight = "rgb(255 255 255 / 60%)"
-shadow = "rgb(0 0 0 / 12%)"
-
-[tile.dark]
-top = "oklch(0.23 0 0)"
-face = "oklch(0.19 0 0)"
-bottom = "oklch(0.15 0 0)"
-edge = "rgb(255 255 255 / 14%)"
-highlight = "rgb(255 255 255 / 8%)"
-shadow = "rgb(0 0 0 / 50%)"
+# An app is a raised tile with its picture on it, the owner's style for icons
+# (December 28, review/raised-icon.html), so that they all look sharp and of a
+# piece. The tile is drawn by the shell, in code, under every app icon, apps'
+# own logos included; no picture carries it. Its look is the theme's
+# (`[components.tile]` and the `tile.*` colours, docs/configuration.md), and
+# so is how an app's own logo is placed on it. Livspeil's styles are drawn
+# for the theme's default tile, on the icon's whole canvas, with their own
+# shadows, and are laid on it as they are.
 
 # ---------- Styles ----------
 

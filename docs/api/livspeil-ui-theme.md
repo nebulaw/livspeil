@@ -20,6 +20,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `components::LauncherStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
+- `components::TileStyle`
 - `components::ToastStyle`
 
 ```rust
@@ -107,6 +108,8 @@ pub struct Components {
     pub launcher: LauncherStyle,
     /// The dock.
     pub dock: DockStyle,
+    /// The tile under an app's picture.
+    pub tile: TileStyle,
     /// Toasts.
     pub toast: ToastStyle,
 }
@@ -553,7 +556,7 @@ impl Style {
 pub const THEME_FILE: &str = "theme.toml";
 
 /// Role names as used in `theme.toml`.
-pub const COLOR_ROLE_NAMES: [&str; 17] = _;
+pub const COLOR_ROLE_NAMES: [&str; 22] = _;
 
 /// Semantic color roles.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -586,6 +589,16 @@ pub struct ColorRoles {
     pub edge_unfocused: Color,
     /// What dims the screen behind a dialog.
     pub scrim: Color,
+    /// The color at the top of an app's tile (D124).
+    pub tile_top: Color,
+    /// The color of a tile's face, between the top and the bottom.
+    pub tile_face: Color,
+    /// The color at the bottom of a tile.
+    pub tile_bottom: Color,
+    /// The hairline just inside a tile's edge.
+    pub tile_edge: Color,
+    /// The shadow under a tile: black at this color's opacity, as every shadow.
+    pub tile_shadow: Color,
 }
 impl ColorRoles {
     /// The role called `name` (see [`COLOR_ROLE_NAMES`]).

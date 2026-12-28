@@ -123,10 +123,21 @@ pub struct ColorRoles {
     pub edge_unfocused: Color,
     /// What dims the screen behind a dialog.
     pub scrim: Color,
+    /// The color at the top of an app's tile (D124).
+    pub tile_top: Color,
+    /// The color of a tile's face, between the top and the bottom.
+    pub tile_face: Color,
+    /// The color at the bottom of a tile.
+    pub tile_bottom: Color,
+    /// The hairline just inside a tile's edge.
+    pub tile_edge: Color,
+    /// The shadow under a tile: black at this color's opacity, as every
+    /// shadow.
+    pub tile_shadow: Color,
 }
 
 /// Role names as used in `theme.toml`.
-pub const COLOR_ROLE_NAMES: [&str; 17] = [
+pub const COLOR_ROLE_NAMES: [&str; 22] = [
     "surface.0",
     "surface.1",
     "surface.2",
@@ -144,6 +155,11 @@ pub const COLOR_ROLE_NAMES: [&str; 17] = [
     "edge.focused",
     "edge.unfocused",
     "scrim",
+    "tile.top",
+    "tile.face",
+    "tile.bottom",
+    "tile.edge",
+    "tile.shadow",
 ];
 
 impl ColorRoles {
@@ -167,6 +183,11 @@ impl ColorRoles {
             "edge.focused" => &mut self.edge_focused,
             "edge.unfocused" => &mut self.edge_unfocused,
             "scrim" => &mut self.scrim,
+            "tile.top" => &mut self.tile_top,
+            "tile.face" => &mut self.tile_face,
+            "tile.bottom" => &mut self.tile_bottom,
+            "tile.edge" => &mut self.tile_edge,
+            "tile.shadow" => &mut self.tile_shadow,
             _ => return None,
         })
     }
@@ -193,6 +214,12 @@ impl ColorRoles {
             edge_focused: Color::WHITE.with_alpha(0.14),
             edge_unfocused: Color::WHITE.with_alpha(0.06),
             scrim: Color::BLACK.with_alpha(0.45),
+            // A tile is lit from above: lighter at the top than its face.
+            tile_top: Color::oklch(0.23, 0.0, 0.0, 1.0),
+            tile_face: Color::oklch(0.19, 0.0, 0.0, 1.0),
+            tile_bottom: Color::oklch(0.15, 0.0, 0.0, 1.0),
+            tile_edge: Color::WHITE.with_alpha(0.14),
+            tile_shadow: Color::BLACK.with_alpha(0.50),
         }
     }
 
@@ -222,6 +249,11 @@ impl ColorRoles {
             edge_focused: Color::BLACK.with_alpha(0.16),
             edge_unfocused: Color::BLACK.with_alpha(0.08),
             scrim: Color::BLACK.with_alpha(0.25),
+            tile_top: Color::srgb8(0xFA, 0xFA, 0xFA, 0xFF),
+            tile_face: Color::oklch(0.95, 0.0, 0.0, 1.0),
+            tile_bottom: Color::oklch(0.89, 0.0, 0.0, 1.0),
+            tile_edge: Color::BLACK.with_alpha(0.16),
+            tile_shadow: Color::BLACK.with_alpha(0.12),
         }
     }
 }
@@ -608,5 +640,27 @@ mod tests {
         theme.density = Density::Pro;
         assert_eq!(theme.metrics().row_height, 24.0);
         assert_eq!(theme.metrics().body, 12.0);
+    }
+
+    /// The tile is the owner's review (`livspeil-icons`, raised-icon.html:
+    /// `#fafafa`, `oklch(0.95 0 0)` and `oklch(0.89 0 0)` from the top
+    /// down in light, 0.23, 0.19 and 0.15 in dark); neutral, as every
+    /// default but the signals (D84).
+    #[test]
+    fn the_tile_is_the_reviewed_one_and_neutral() {
+        let srgb8 = |c: Color| c.to_srgb().map(|v| (v * 255.0).round() as u8);
+        for (roles, faces) in [
+            (ColorRoles::light(), [250, 238, 219]),
+            (ColorRoles::dark(), [29, 20, 11]),
+        ] {
+            let tile = [roles.tile_top, roles.tile_face, roles.tile_bottom];
+            for (c, want) in tile.into_iter().zip(faces) {
+                let [r, g, b, a] = srgb8(c);
+                assert_eq!((r, g, b, a), (want, want, want, 255), "{c:?}");
+            }
+            for c in [roles.tile_edge, roles.tile_shadow] {
+                assert!(c.to_oklch()[1] < 1e-4, "{c:?}");
+            }
+        }
     }
 }

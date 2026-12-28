@@ -309,6 +309,37 @@ component_styles! {
         rows: usize = 6, 1.0 to 24.0;
     }
 
+    /// The tile an app's picture lies on (D124). Sizes are fractions of the
+    /// icon's side, except the radius, which is of the tile's.
+    TileStyle, RawTile, "components.tile" {
+        /// Space between the icon's edge and its tile, where the tile's shadow falls.
+        inset: f32 = 0.046875, 0.0 to 0.25;
+        /// Corner radius of the tile.
+        radius: f32 = 0.31, 0.0 to 0.5;
+        /// How square its corners are: 1 is round, more is squarer.
+        squareness: f32 = 1.45, 1.0 to 3.0;
+        /// How far down the tile its face's color is, between the top's and the bottom's.
+        face_stop: f32 = 0.6, 0.0 to 1.0;
+        /// Height of the light along the tile's top edge.
+        highlight: f32 = 0.018, 0.0 to 0.1;
+        /// How far below the tile its shadow lies.
+        shadow_y: f32 = 0.015, 0.0 to 0.1;
+        /// Blur of the tile's shadow.
+        shadow_blur: f32 = 0.047, 0.0 to 0.2;
+        /// Side of an app's own picture on the tile.
+        fit: f32 = 0.8, 0.25 to 1.0;
+        /// Side of an app's own picture on a tile of `small` pixels or less.
+        fit_small: f32 = 0.84, 0.25 to 1.0;
+        /// The side in pixels at or below which a picture is `fit_small`.
+        small: f32 = 48.0, 0.0 to 512.0;
+        /// How far below an app's own picture its shadow lies.
+        picture_shadow_y: f32 = 0.016, 0.0 to 0.1;
+        /// Blur of the shadow of an app's own picture.
+        picture_shadow_blur: f32 = 0.013, 0.0 to 0.1;
+        /// Opacity of the (black) shadow of an app's own picture.
+        picture_shadow_alpha: f32 = 0.16, 0.0 to 1.0;
+    }
+
     /// Toasts: the notifications stacked at the bottom right.
     ToastStyle, RawToast, "components.toast" {
         /// Width of a toast, less in a narrow window.
@@ -357,6 +388,8 @@ pub struct Components {
     pub launcher: LauncherStyle,
     /// The dock.
     pub dock: DockStyle,
+    /// The tile under an app's picture.
+    pub tile: TileStyle,
     /// Toasts.
     pub toast: ToastStyle,
 }
@@ -369,6 +402,7 @@ pub(crate) struct RawComponents {
     picker: Option<RawPicker>,
     launcher: Option<RawLauncher>,
     dock: Option<RawDock>,
+    tile: Option<RawTile>,
     toast: Option<RawToast>,
 }
 
@@ -386,6 +420,9 @@ impl RawComponents {
         if let Some(raw) = self.dock {
             raw.apply(&mut styles.dock, err)?;
         }
+        if let Some(raw) = self.tile {
+            raw.apply(&mut styles.tile, err)?;
+        }
         if let Some(raw) = self.toast {
             raw.apply(&mut styles.toast, err)?;
         }
@@ -402,6 +439,7 @@ impl Components {
             PickerStyle::settings(),
             LauncherStyle::settings(),
             DockStyle::settings(),
+            TileStyle::settings(),
             ToastStyle::settings(),
         ]
         .concat()

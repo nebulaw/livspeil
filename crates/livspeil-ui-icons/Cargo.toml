@@ -18,6 +18,7 @@ zeno = "0.3"
 
 [dev-dependencies]
 # The catalogue of Livspeil's own icons, and its drawings and pictures.
+livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 png = "0.18"
 resvg = { version = "0.51.0", default-features = false }
 serde = { version = "1", features = ["derive"] }
