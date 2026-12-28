@@ -394,6 +394,63 @@ fn a_registered_bar_that_is_not_shown_ignores_mnemonics() {
     assert!(env.menus().is_none_or(|p| !p.read(&h.app).is_open()));
 }
 
+/// A mark in place of the first title, as macOS's Apple menu: the icon is
+/// drawn and the title is not, the title still names the menu, and the
+/// next title is the bold one.
+#[test]
+fn a_mark_is_drawn_in_place_of_the_first_title() {
+    let mut out = None;
+    let (mut h, env) = host_sized(Size::new(400.0, 300.0), |app, env| {
+        let bar = MenuBar::new(env)
+            .mark("lv-manta", 20.0)
+            .menu("Livspeil", Menu::new().item(MenuItem::new("Log out")))
+            .menu("Files", Menu::new().item(MenuItem::new("Quit Files")));
+        let bar = app.new_view(bar);
+        env.set_menubar(bar);
+        out = Some(bar);
+        Box::new(move |_| div().child(Element::view(&bar)))
+    });
+    h.run_until_idle(100);
+    let scene = h.scene().expect("a frame").clone();
+    let marks: Vec<Rect> = scene
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            PaintCmd::Icon(IconRun { name, rect, .. }) if name.as_ref() == "lv-manta" => {
+                Some(*rect)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(marks.len(), 1);
+    assert_eq!((marks[0].width, marks[0].height), (20.0, 20.0));
+    let words: Vec<(String, f32)> = scene
+        .commands
+        .iter()
+        .filter_map(|c| match c {
+            PaintCmd::Text(t) => Some((t.text.to_string(), t.font.weight)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        words,
+        [("Files".to_owned(), 600.0)],
+        "no word for the mark, the app's is bold"
+    );
+    assert!(
+        h.app.find("menubar:Livspeil").is_some(),
+        "named by its title"
+    );
+    env.focus_root(&mut h.app);
+    h.key("alt-l");
+    h.run_until_idle(100);
+    assert_eq!(
+        out.unwrap().read(&h.app).open_menu(),
+        Some(0),
+        "and its letter opens it"
+    );
+}
+
 #[test]
 fn popups_fade_in_without_scaling() {
     let mut f = fixture();

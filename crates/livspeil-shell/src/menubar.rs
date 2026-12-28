@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The menubar (F14.1): the app with the keyboard and its menus, the
-//! workspaces, the date and the time. It goes out over a fullscreen window
+//! The menubar (F14.1): Livspeil's manta and its menu, the app with the
+//! keyboard and its menus, the workspaces, the date and the time. It goes out over a fullscreen window
 //! and comes back when the pointer reaches the top edge, or while one of its
 //! menus is open.
 
@@ -50,6 +50,12 @@ const LABEL_GAP: f32 = 10.0;
 const END: f32 = 8.0;
 /// The size of the small words.
 const SMALL: f32 = 11.0;
+/// Livspeil's mark at the start of the bar (D124: the manta, Glide), and
+/// its side.
+const MARK: &str = "lv-manta";
+const MARK_SIDE: f32 = 20.0;
+/// What the mark's menu is called: for screen readers and its letter key.
+const LIVSPEIL: &str = "Livspeil";
 
 /// What the bar needs of the desktop.
 #[derive(Clone, Debug, PartialEq)]
@@ -57,8 +63,9 @@ pub(crate) struct Facts {
     look: Look,
     /// The window whose menus these are.
     window: Option<SurfaceId>,
-    /// The title and the menu at the start: the app with the keyboard.
-    app: (String, Vec<Entry>),
+    /// The title and the menu after the mark: the app with the keyboard, if
+    /// a window has it.
+    app: Option<(String, Vec<Entry>)>,
     /// The app's own menus.
     its: Vec<Titled>,
     /// The menu of the window.
@@ -96,14 +103,11 @@ impl Look {
 impl Facts {
     pub(crate) fn of(state: &State, apps: &mut Apps, known: &Known) -> Facts {
         let window = state.focused();
-        let app = match window {
-            Some(window) => {
-                let name = apps.name_of(&window.app);
-                let entries = app_entries(state, window, &name);
-                (name, entries)
-            }
-            None => ("Livspeil".to_owned(), session_entries()),
-        };
+        let app = window.map(|window| {
+            let name = apps.name_of(&window.app);
+            let entries = app_entries(state, window, &name);
+            (name, entries)
+        });
         let look = Look {
             workspaces: state.workspaces.clone(),
             shown: state.shown,
@@ -162,7 +166,7 @@ fn titled(window: &Window, name: &str) -> String {
     title
 }
 
-/// The menu with no window: the session's.
+/// Livspeil's menu, under the mark: the session's.
 fn session_entries() -> Vec<Entry> {
     vec![Entry::Do(Action {
         label: "Log out".to_owned(),
@@ -200,7 +204,8 @@ impl Menubar {
     ) -> View<Menubar> {
         let menus = MenuBar::new(env)
             .name("menubar-menus")
-            .plain(f32::from(HEIGHT), END);
+            .plain(f32::from(HEIGHT), END)
+            .mark(MARK, MARK_SIDE);
         let menus = app.new_view(menus);
         let bar = app.new_view(Menubar {
             env: env.clone(),
@@ -283,9 +288,9 @@ pub(crate) fn show(bar: View<Menubar>, app: &mut App, facts: Facts) {
     go_out_or_in(bar, app);
 }
 
-/// The menus with their titles: the app's name, its own menus and the
-/// window's. Those of its own that would reach the workspaces are in one menu
-/// under a "…".
+/// The menus with their titles: Livspeil's under the mark, the app's name,
+/// its own menus and the window's. Those of its own that would reach the
+/// workspaces are in one menu under a "…".
 fn bar_menus(bar: View<Menubar>, app: &App, facts: &Facts) -> Vec<(SharedString, Menu)> {
     let (core, menus, start) = {
         let b = bar.read(app);
@@ -296,8 +301,12 @@ fn bar_menus(bar: View<Menubar>, app: &App, facts: &Facts) -> Vec<(SharedString,
             let _ = ask(app, core, wanted);
         })
     };
-    let mut titled: Vec<(SharedString, Menu)> =
-        vec![(facts.app.0.clone().into(), own(&facts.app.1))];
+    let mut titled: Vec<(SharedString, Menu)> = vec![(LIVSPEIL.into(), own(&session_entries()))];
+    if let Some((name, entries)) = &facts.app {
+        titled.push((name.clone().into(), own(entries)));
+    }
+    // Where the app's own menus begin.
+    let first = titled.len();
     let its = facts.its.iter();
     titled.extend(its.map(|m| (m.title.clone().into(), m.menu(app, core))));
     if let Some(entries) = &facts.of_window {
@@ -309,18 +318,20 @@ fn bar_menus(bar: View<Menubar>, app: &App, facts: &Facts) -> Vec<(SharedString,
     let titles = titled.iter().map(|(title, _)| title).chain([&more]);
     let mut widths = menus.read(app).title_widths(app, titles);
     let dots = widths.pop().unwrap_or(0.0);
-    let fit = fitting(&widths, facts.its.len(), dots, room);
-    if fit < facts.its.len() {
+    let count = facts.its.len();
+    let fit = fitting(&widths, first..first + count, dots, room);
+    if fit < count {
         let folded = Titled::folded(app, core, &facts.its[fit..]);
-        titled.splice(1 + fit..=facts.its.len(), [(more, folded)]);
+        titled.splice(first + fit..first + count, [(more, folded)]);
     }
     titled
 }
 
-/// How many of the `count` titles after the first one there is `room` for,
-/// beside a title that is `more` wide unless it is all of them.
-fn fitting(widths: &[f32], count: usize, more: f32, room: f32) -> usize {
-    let its = &widths[1..=count];
+/// How many of the titles at `its` there is `room` for, beside a title that
+/// is `more` wide unless it is all of them.
+fn fitting(widths: &[f32], its: std::ops::Range<usize>, more: f32, room: f32) -> usize {
+    let count = its.len();
+    let its = &widths[its];
     let others = widths.iter().sum::<f32>() - its.iter().sum::<f32>();
     if widths.iter().sum::<f32>() <= room {
         return count;

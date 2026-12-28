@@ -446,8 +446,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   in Eden 0.1.17 candidate 2, and gets more rounds later; next: status and
   controls (F14.3). Livspeil's own icons have their foundation (D124,
   December 28: the tile's values, Smoked Glass's first six apps, the manta
-  and the Pad, A126); the shell draws the tile in the dock and the launcher
-  next, and the manta opens Livspeil's menu in the menubar.
+  and the Pad, A126); the shell draws the tile in the dock, the board and the
+  launcher, and the manta opens Livspeil's menu at the left of the menubar
+  (both December 28, with their seat check next).
 
 ### Track L: Livspeil
 
@@ -463,7 +464,7 @@ are written when it starts, the same way as the Foundation's.
   the launcher, modes (A27); the menubar and the dock are F14. The
   launcher's look is redone (2026-12-24): the Picker floats as the
   launcher — search mark, large query, each app's own logo, animated result list, a Frost
-  panel that follows the tier, neutral grey scale (D84), its twin `prototype-launcher.html` — pending the owner's seat check.
+  panel that follows the tier, neutral grey scale (D84), its twin `prototype-launcher.html` (kept outside git) — pending the owner's seat check.
   Open: localised names, desktop actions,
   and apps installed while Live runs; workspace wrap, and the
   desk spec's L5 and L6; a snapshot for closing windows.

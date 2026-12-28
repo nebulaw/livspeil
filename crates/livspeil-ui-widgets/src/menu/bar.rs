@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use livspeil_ui_core::{
     App, Element, ElementId, EventCx, MouseButton, PointerKind, Render, SharedString, View,
-    ViewContext, actions as core, div, text,
+    ViewContext, actions as core, div, icon, text,
 };
 use livspeil_ui_layout::{Point, Rect};
 use livspeil_ui_text::{LayoutOptions, TextLayout};
@@ -25,9 +25,9 @@ use crate::style::{self, metrics};
 /// The space between two titles of a bar, which is the first one's.
 const GAP: f32 = 2.0;
 
-/// The first title is the app's name.
-fn title_weight(i: usize) -> f32 {
-    if i == 0 { 600.0 } else { 400.0 }
+/// The first title in words is the app's name.
+fn title_weight(i: usize, mark: bool) -> f32 {
+    if i == usize::from(mark) { 600.0 } else { 400.0 }
 }
 
 fn title_padding(m: &style::Metrics) -> f32 {
@@ -53,6 +53,8 @@ fn title_padding(m: &style::Metrics) -> f32 {
 pub struct MenuBar {
     env: Env,
     pub(super) menus: Vec<(SharedString, Rc<Menu>)>,
+    /// The icon and its side drawn in place of the first menu's title.
+    mark: Option<(SharedString, f32)>,
     pub(super) open: Option<usize>,
     highlighted: Option<usize>,
     name: Option<SharedString>,
@@ -79,6 +81,7 @@ impl MenuBar {
         MenuBar {
             env: env.clone(),
             menus: Vec::new(),
+            mark: None,
             open: None,
             highlighted: None,
             name: None,
@@ -91,6 +94,15 @@ impl MenuBar {
     #[must_use]
     pub fn menu(mut self, title: impl Into<SharedString>, menu: Menu) -> Self {
         self.menus.push((title.into(), Rc::new(menu)));
+        self
+    }
+
+    /// Draw the first menu's title as the icon `name`, `side` wide, as macOS
+    /// does with its Apple menu. The title still names the menu: for screen
+    /// readers, its letter key and its element.
+    #[must_use]
+    pub fn mark(mut self, name: impl Into<SharedString>, side: f32) -> Self {
+        self.mark = Some((name.into(), side));
         self
     }
 
@@ -221,11 +233,19 @@ impl MenuBar {
         let m = metrics(app.theme());
         let mut fonts = self.env.fonts();
         let mut width = |(i, title): (usize, &SharedString)| {
-            let style = style::ui_text_style(m.font, title_weight(i));
-            let text = TextLayout::new(&mut fonts, title, &style, LayoutOptions::default());
+            let shown = match self.mark.as_ref().filter(|_| i == 0) {
+                Some((_, side)) => side.ceil(),
+                None => {
+                    let weight = title_weight(i, self.mark.is_some());
+                    let style = style::ui_text_style(m.font, weight);
+                    TextLayout::new(&mut fonts, title, &style, LayoutOptions::default())
+                        .width()
+                        .ceil()
+                }
+            };
             let space = self.plain.map_or(0.0, |(_, space)| space);
             let before = if i == 0 { space } else { 0.0 };
-            before + text.width().ceil() + 2.0 * title_padding(&m) + GAP
+            before + shown + 2.0 * title_padding(&m) + GAP
         };
         titles.into_iter().enumerate().map(&mut width).collect()
     }
@@ -373,12 +393,15 @@ impl Render for MenuBar {
                     style::row_highlight(&theme).with_alpha(0.0)
                 })
                 .hit_test(false)
-                .child(
-                    text(title.clone())
-                        .font_size(m.font)
-                        .font_weight(title_weight(i))
+                .child(match self.mark.as_ref().filter(|_| i == 0) {
+                    Some((name, side)) => icon(name.clone())
+                        .size(*side, *side)
                         .text_color(c.text_primary),
-                );
+                    None => text(title.clone())
+                        .font_size(m.font)
+                        .font_weight(title_weight(i, self.mark.is_some()))
+                        .text_color(c.text_primary),
+                });
             // All of the bar's height is the title's, up to the next one.
             let el = div()
                 .key(format!("title-{i}"))

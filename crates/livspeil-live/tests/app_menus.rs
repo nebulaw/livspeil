@@ -144,7 +144,8 @@ impl Fx {
 #[test]
 fn j97_the_menubar_has_the_menus_of_the_app() {
     let mut f = fx(1280.0);
-    let all = "Blank File Edit View Format Tools Help Window";
+    // Livspeil's, under the manta, first.
+    let all = "Livspeil Blank File Edit View Format Tools Help Window";
     assert_eq!(f.titles().join(" "), all);
     // One is filled only as it is opened.
     f.press("menubar:File");
@@ -181,7 +182,11 @@ fn j98_the_menus_go_with_the_keyboard() {
     let all = f.titles();
     f.launch(Other("Letters"));
     f.draw();
-    assert_eq!(f.titles(), ["Letters", "Window"], "not the other's");
+    assert_eq!(
+        f.titles(),
+        ["Livspeil", "Letters", "Window"],
+        "not the other's"
+    );
     let its = |command| match command {
         Some(Command::Show(Some((window, MenuPlace::Address { path, .. })))) => (window, path),
         command => panic!("{command:?}"),
@@ -198,7 +203,7 @@ fn j98_the_menus_go_with_the_keyboard() {
     f.launch(Other("Mail"));
     f.draw();
     assert!(!f.has("menuitem:Copy"));
-    assert_eq!(f.titles(), ["Mail", "Window"]);
+    assert_eq!(f.titles(), ["Livspeil", "Mail", "Window"]);
     // Something told late of a window that lost the keyboard is not shown.
     f.server.tell(WindowMenus {
         window: letters,
@@ -211,7 +216,7 @@ fn j98_the_menus_go_with_the_keyboard() {
     });
     f.m.shell.hear_app_menus(&mut f.h.app);
     f.draw();
-    assert_eq!(f.titles(), ["Mail", "Window"]);
+    assert_eq!(f.titles(), ["Livspeil", "Mail", "Window"]);
 }
 
 /// The app hears what is opened, closed and chosen, in that order; and one
@@ -266,7 +271,8 @@ fn j100_menus_that_do_not_fit_are_folded() {
         assert_eq!(titles.last(), Some(&"Window"));
         let last = f.seen("menubar:Window");
         assert!(last.right() <= f.seen("dots").x, "{width}: {titles:?}");
-        assert_eq!(titles.len() < 8, titles.contains(&"…"));
+        // All of them are nine, Livspeil's first.
+        assert_eq!(titles.len() < 9, titles.contains(&"…"));
     }
     let mut f = fx(700.0);
     assert!(f.has("menubar:File"));

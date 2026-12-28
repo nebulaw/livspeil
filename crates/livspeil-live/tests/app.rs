@@ -3626,8 +3626,9 @@ fn j93_only_a_new_minute_draws() {
     assert!(f.text().contains("14:06"), "{}", f.text());
 }
 
-/// As on a Mac: the corner of the screen is the app's menu, a title is pressed
-/// and dragged to what it should do, and nothing lights up on the way past.
+/// As on a Mac: the corner of the screen is Livspeil's menu, under its mark, a
+/// title is pressed and dragged to what it should do, and nothing lights up
+/// on the way past.
 #[test]
 fn j94_the_menubar_is_used_at_the_edge_and_by_dragging() {
     let mut f = fx();
@@ -3641,11 +3642,7 @@ fn j94_the_menubar_is_used_at_the_edge_and_by_dragging() {
     f.settle();
     assert!(!lit(&f));
     press(&mut f, Point::new(0.0, 0.0));
-    assert!(
-        f.h.app.find("menuitem:Quit Blank").is_some(),
-        "{}",
-        f.text()
-    );
+    assert!(f.h.app.find("menuitem:Log out").is_some(), "{}", f.text());
     f.h.key("escape");
     f.settle();
     // Along the top edge to the Window menu, down to Fill, and let go.

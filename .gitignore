@@ -31,3 +31,6 @@ rustc-ice-*.txt
 
 # Personal Claude Code settings
 .claude/settings.local.json
+
+# The owner's prototypes: sketches to shape a design, kept outside git
+/prototype-*.html

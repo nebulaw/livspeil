@@ -300,7 +300,7 @@ keyboard between its name and the Window menu. Who does what:
 ## 5c. The dock and the board
 
 Built 2026-12-28 (F14.2, D123), after the owner's prototype
-(`prototype-dock.html`). `livspeil-shell/src/board` is the board, `dock` the row
+(`prototype-dock.html`, kept outside git). `livspeil-shell/src/board` is the board, `dock` the row
 it stands on, `launcher` its other setup.
 
 - **The row** has the icon that expands it and the search, then the apps that
@@ -668,13 +668,17 @@ another's frame and every window looks alike.
   workspace holding one has a bell in the place of its dot in the menubar.
 - **The menubar** (F14.1, `livspeil-shell`, built 2026-12-26) is 28 px high,
   on the messages of section 5a only.
-  - On the left the app with the keyboard, by its name (from its desktop
+  - First, at the very left, Livspeil's mark, the manta (Glide, D124), 20 px,
+    where macOS has its Apple: Livspeil's menu, the session's, with Log out
+    (which in a window closes that); a press in the corner of the screen is
+    on it. It is drawn in place of the menu's title (`MenuBar::mark`), which
+    still names it, "Livspeil", for screen readers and its letter key.
+  - Then the app with the keyboard, by its name (from its desktop
     entry, by its id before its window class, else the last part of its id),
     with a menu that lists its windows
     and quits it: each is asked to close. Then the Window menu, one list with
     the arrange button's (`window_entries`), with fullscreen and close; force
-    close is left to its key. With no window it says Livspeil and offers Log
-    out, which in a window closes that. A press on the bar closes the apps'
+    close is left to its key. With no window there is none, only the mark. A press on the bar closes the apps'
     menus and leaves the keyboard where it is. Titles light up only with their
     menu, and take a click or a drag to an item (`MenuBar`, `DESIGN.md`). The apps' own menus come next (A115).
   - In the middle the workspace dots, centred on their own, never moved by the
