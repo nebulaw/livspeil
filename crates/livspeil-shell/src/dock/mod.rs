@@ -77,6 +77,8 @@ pub(crate) struct DockView {
     /// out.
     covered: bool,
     slide: Slide,
+    /// How far Livspeil's mark has turned: all of it while the board is open.
+    turned: Animated<f32>,
     /// It goes out, or is.
     out: bool,
     /// It is all the way out, and nothing of it is drawn.
@@ -137,6 +139,7 @@ impl Dock {
             reserved: None,
             covered: false,
             slide: Slide::default(),
+            turned: Animated::new(0.0),
             out: false,
             gone: false,
             watches_menus: false,
@@ -296,14 +299,14 @@ fn motion(app: &App) -> MotionSpec {
 
 /// Everything goes to its place, or is there `at_once`.
 fn settle(view: View<DockView>, app: &mut App, at_once: bool) {
-    let (plan, closed, row, dragged) = {
+    let (expanded, plan, closed, row, dragged) = {
         let v = view.read(app);
         let expanded = v.is_expanded(app);
         let plan = v.plan_for(app, v.counts(), expanded);
         // Windows keep clear of the closed dock, also while it is expanded.
         let closed = v.plan_for(app, v.counts(), false);
         let dragged = v.drag.as_ref().map(|d| Key::App(d.id.clone()));
-        (plan, closed, v.row(), dragged)
+        (expanded, plan, closed, v.row(), dragged)
     };
     let still = MotionSpec::Instant;
     let goes = if at_once { still } else { motion(app) };
@@ -340,6 +343,7 @@ fn settle(view: View<DockView>, app: &mut App, at_once: bool) {
             }
         }
         v.plate.go(plan.plate, goes);
+        v.turned.animate_to(if expanded { 1.0 } else { 0.0 }, goes);
         if plan.board.height > 0.0 {
             v.board_height = plan.board.height;
         }
@@ -376,7 +380,7 @@ fn settle(view: View<DockView>, app: &mut App, at_once: bool) {
 fn go_on(view: View<DockView>, app: &mut App) {
     app.animate(view.id(), "dock", move |app, dt| {
         view.update(app, |v, cx| {
-            let mut moves = v.plate.step(dt);
+            let mut moves = v.plate.step(dt) | v.turned.step(dt);
             let there: Vec<Option<Key>> = v.row();
             let dragged = v.drag.as_ref().map(|d| Key::App(d.id.clone()));
             v.placed.retain(|key, placed| {

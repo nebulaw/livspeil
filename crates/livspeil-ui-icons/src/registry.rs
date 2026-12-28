@@ -21,8 +21,6 @@ icons![
     // and the filled icon on.
     "boxicons-core": [
         "basic/bx-border-outer",
-        "basic/bx-chevron-down",
-        "basic/bx-chevron-up",
         "basic/bx-cursor-click",
         "basic/bx-eye-slash",
         "basic/bx-image",
@@ -103,9 +101,9 @@ icons![
         "filled/bx-window",
         "filled/bx-windows",
     ],
-    // Live's pointer on the seat: the edge drawn dark, the arrow light
-    // inside it.
-    "livspeil": ["lv-pointer", "lv-pointer-edge"],
+    // Livspeil's mark; and Live's pointer on the seat, the edge drawn dark,
+    // the arrow light inside it.
+    "livspeil": ["lv-clover", "lv-pointer", "lv-pointer-edge"],
 ];
 
 /// An icon of the embedded set.

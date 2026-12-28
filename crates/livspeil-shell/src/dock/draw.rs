@@ -8,7 +8,7 @@ use std::time::Duration;
 use livspeil_ui_core::{
     App, Element, Layer, MouseButton, PointerKind, Render, View, ViewContext, div, icon, text,
 };
-use livspeil_ui_layout::{Point, Rect};
+use livspeil_ui_layout::{Point, Rect, Transform2D};
 use livspeil_ui_theme::{Elevation, Material, MotionClass, Theme};
 use livspeil_ui_widgets::{Role, Semantics, Tooltip, on_color};
 
@@ -21,6 +21,9 @@ use crate::icon::{app_icon, tile};
 /// in use.
 const MARK: f32 = 3.0;
 const MARK_WIDTH: (f32, f32) = (6.0, 16.0);
+/// How far Livspeil's mark turns when the board opens: its leaves point up,
+/// down and to the sides then.
+const TURN: f32 = std::f32::consts::FRAC_PI_4;
 /// Side of the badge of an app that wants attention.
 const BADGE: f32 = 18.0;
 /// How long an app that starts takes to fade out and in again, and how much of
@@ -200,18 +203,17 @@ impl DockView {
         } else {
             (accent, on_color(accent))
         };
-        let glyph = match (find, on) {
-            (true, _) => "basic/bx-search",
-            (false, false) => "basic/bx-chevron-up",
-            (false, true) => "basic/bx-chevron-down",
+        let glyph = |name: &str, of_it: f32| {
+            let side = at.width * of_it;
+            icon(name).size(side, side).text_color(mark)
         };
-        // The arrow is small in its square.
-        let side = at.width * if find { 0.5 } else { 0.68 };
-        let glyph = icon(glyph).size(side, side).text_color(mark);
-        let mut shown = tile(glyph, at.width, fill);
-        if !find {
-            shown = shown.rounded(at.width);
-        }
+        let shown = if find {
+            tile(glyph("basic/bx-search", 0.5), at.width, fill)
+        } else {
+            let turn = Transform2D::rotate(self.turned.value() * TURN);
+            let clover = glyph("lv-clover", 0.55).transform(turn);
+            tile(clover, at.width, fill).rounded(at.width)
+        };
         let (pressed, down) = (key.clone(), key.clone());
         let place = place
             .key(name)

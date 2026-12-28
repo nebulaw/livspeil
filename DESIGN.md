@@ -64,6 +64,8 @@ components.
   it does, take one from the Boxicons set that says what it is about.**
   Colour alone never carries the meaning. Controls whose shape is a dot (a
   radio button, a port of the node canvas) are not status and stay.
+  Livspeil's own mark, the clover on the dock, is its and in no set (owner,
+  2026-12-28).
   The workspace dots of the menubar say where you are, not a status, and
   stay too (owner, 2026-12-24).
   Why: a dot says that there is something and not what; the owner wants

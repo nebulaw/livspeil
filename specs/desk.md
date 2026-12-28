@@ -305,7 +305,9 @@ it stands on, `launcher` its other setup.
 
 - **The row** has the icon that expands it and the search, then the apps that
   are kept, then the others that are open in the order of their windows, with a
-  light line between the three. It never wraps: its icons get smaller before it
+  light line between the three. That icon is Livspeil's mark, a clover of four
+  leaves (`lv-clover`) on a disc of the accent: it turns by an eighth while the
+  board is open, with the rest of the dock's motion. It never wraps: its icons get smaller before it
   is wider than the screen. An app is its desktop file; one without is what its
   windows say, and a window that says nothing is by itself.
 - **A press** on an app starts it, or shows its window used last (one that is
