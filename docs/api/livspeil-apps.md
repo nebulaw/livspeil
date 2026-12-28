@@ -48,6 +48,8 @@ pub struct AppEntry {
     pub generic_name: String,
     /// `Keywords`.
     pub keywords: Vec<String>,
+    /// `Categories`: the freedesktop menu categories it is in, such as `TerminalEmulator`.
+    pub categories: Vec<String>,
     /// `Icon`: the name of its icon in the icon folders, or a path.
     pub icon: Option<String>,
     /// `Exec` as a program and its arguments, field codes removed.

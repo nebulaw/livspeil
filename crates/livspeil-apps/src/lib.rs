@@ -53,6 +53,9 @@ pub struct AppEntry {
     pub generic_name: String,
     /// `Keywords`.
     pub keywords: Vec<String>,
+    /// `Categories`: the freedesktop menu categories it is in, such as
+    /// `TerminalEmulator`.
+    pub categories: Vec<String>,
     /// `Icon`: the name of its icon in the icon folders, or a path.
     pub icon: Option<String>,
     /// `Exec` as a program and its arguments, field codes removed.
@@ -179,6 +182,7 @@ pub fn parse(id: &str, text: &str) -> Result<AppEntry, Skip> {
             .trim()
             .to_owned(),
         keywords: names("Keywords").unwrap_or_default(),
+        categories: names("Categories").unwrap_or_default(),
         icon: text("Icon"),
         exec,
         terminal: boolean("Terminal"),
@@ -617,6 +621,7 @@ mod tests {
     fn a_plain_entry() {
         let text = "# A comment\n\n[Desktop Entry]\nType=Application\nName=Foot\n\
                     Name[de]=Fuß\nGenericName=Terminal\nKeywords=shell;prompt;command;\n\
+                    Categories=System;TerminalEmulator;\n\
                     Exec=foot\nTerminal=false\n\n[Desktop Action server]\nName=Server\n\
                     Exec=foot --server\n";
         let app = parse("foot.desktop", text).unwrap();
@@ -624,6 +629,7 @@ mod tests {
         assert_eq!(app.name, "Foot");
         assert_eq!(app.generic_name, "Terminal");
         assert_eq!(app.keywords, ["shell", "prompt", "command"]);
+        assert_eq!(app.categories, ["System", "TerminalEmulator"]);
         assert_eq!(app.exec, ["foot"]);
         assert!(!app.terminal);
         assert_eq!(app.try_exec, None);

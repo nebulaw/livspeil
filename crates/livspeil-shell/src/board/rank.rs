@@ -96,6 +96,7 @@ mod tests {
             name: name.to_owned(),
             generic_name: generic.to_owned(),
             keywords: keywords.iter().map(|k| (*k).to_owned()).collect(),
+            categories: Vec::new(),
             icon: None,
             exec: vec![name.to_lowercase()],
             terminal: false,
