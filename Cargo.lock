@@ -2264,7 +2264,7 @@ checksum = "4744e383959f0db86ede514b809b1c53251889093803c05267acc7d4e7030d70"
 
 [[package]]
 name = "livspeil-app-menus"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "async-channel",
  "async-io",
@@ -2276,14 +2276,14 @@ dependencies = [
 
 [[package]]
 name = "livspeil-apps"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "livspeil-cli"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-cmd",
  "livspeil-graph",
@@ -2302,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-cmd"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "criterion",
  "livspeil-graph",
@@ -2317,7 +2317,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-desk"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-inspect",
  "proptest",
@@ -2327,7 +2327,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-dream"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-cmd",
  "livspeil-graph",
@@ -2348,7 +2348,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-floor"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "drm",
  "livspeil-gpu-interop",
@@ -2369,7 +2369,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-gpu-interop"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "ash",
  "gbm",
@@ -2379,7 +2379,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-graph"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "criterion",
  "livspeil-node-api",
@@ -2392,11 +2392,11 @@ dependencies = [
 
 [[package]]
 name = "livspeil-inspect"
-version = "0.1.16"
+version = "0.1.17"
 
 [[package]]
 name = "livspeil-live"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "ctrlc",
  "gbm",
@@ -2439,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-log"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "rustix 1.1.6",
  "tracing",
@@ -2447,7 +2447,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-node-api"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "serde",
  "serde_json",
@@ -2455,7 +2455,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-nodes-core"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-node-api",
  "livspeil-params",
@@ -2465,7 +2465,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-params"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "criterion",
  "libm",
@@ -2477,7 +2477,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-release"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "serde",
  "tempfile",
@@ -2486,7 +2486,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-room"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "kdl",
  "livspeil-graph",
@@ -2501,7 +2501,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-script"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-cmd",
  "livspeil-graph",
@@ -2514,7 +2514,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-shell"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "jiff",
  "livspeil-app-menus",
@@ -2534,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-shell-messages"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-desk",
  "postcard",
@@ -2543,18 +2543,18 @@ dependencies = [
 
 [[package]]
 name = "livspeil-state-file"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "tempfile",
 ]
 
 [[package]]
 name = "livspeil-testkit"
-version = "0.1.16"
+version = "0.1.17"
 
 [[package]]
 name = "livspeil-ui-a11y"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "accesskit",
  "livspeil-testkit",
@@ -2566,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-compositor"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-ui-layout",
  "livspeil-ui-theme",
@@ -2574,7 +2574,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-core"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-testkit",
  "livspeil-ui-layout",
@@ -2586,7 +2586,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-gallery"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-ui-a11y",
  "livspeil-ui-core",
@@ -2602,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-host-winit"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "accesskit_winit",
  "arboard",
@@ -2621,14 +2621,14 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-icons"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "zeno",
 ]
 
 [[package]]
 name = "livspeil-ui-layout"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-testkit",
  "rustc-hash 2.1.3",
@@ -2637,7 +2637,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-paint"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "criterion",
  "livspeil-ui-core",
@@ -2651,7 +2651,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-render"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "bytemuck",
  "criterion",
@@ -2662,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-shot"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-ui-core",
  "livspeil-ui-gallery",
@@ -2677,7 +2677,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-text"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "etagere",
  "livspeil-testkit",
@@ -2692,7 +2692,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-theme"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-testkit",
  "proptest",
@@ -2702,7 +2702,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-ui-widgets"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "criterion",
  "livspeil-testkit",
@@ -2716,7 +2716,7 @@ dependencies = [
 
 [[package]]
 name = "livspeil-wasm-host"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-graph",
  "livspeil-node-api",
@@ -5853,7 +5853,7 @@ checksum = "e450f9b2ed1dff33c94c12589a87338689467b9c4f5d8a5710bd09a847d2c8a7"
 
 [[package]]
 name = "xtask"
-version = "0.1.16"
+version = "0.1.17"
 dependencies = [
  "livspeil-release",
  "prettyplease",
