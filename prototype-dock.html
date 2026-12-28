@@ -32,7 +32,8 @@ shape for all icons ("Icon shapes" shows both). A press on an icon reaches down
 to the edge of the screen. Colour, type and motion are Livspeil's (DESIGN.md).
 
 The bell and the magnifier are from Boxicons (MIT). The app icons are drawn for
-this file, and the Livspeil icon is a placeholder: there is no logo yet.
+this file. The Livspeil icon has choices in the panel ("The Livspeil icon"),
+drawn here, as it is Livspeil's own mark and in no icon set.
 -->
 <html lang="en">
 <head>
@@ -209,10 +210,23 @@ this file, and the Livspeil icon is a placeholder: there is no logo yet.
   .tool { border-radius: 23%; background: var(--surface-3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); transition: background var(--micro); }
   .tool svg { width: 50%; height: 50%; fill: var(--text); }
   .lit .tool { background: var(--accent); } .lit .tool svg { fill: var(--on-accent); }
-  .lv { border-radius: 50%; background: radial-gradient(circle at 32% 26%, #fff, oklch(0.93 0 0) 45%, oklch(0.78 0 0)); }
-  .lv svg { width: 46%; height: 46%; fill: none; stroke: var(--on-accent); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--standard) var(--curve); }
-  .lit .lv svg { transform: rotate(180deg); }
-  body.calm .lv svg { transition: none; }
+  .lv { color: var(--on-accent); border-radius: 50%; background: radial-gradient(circle at 32% 26%, #fff, oklch(0.93 0 0) 45%, oklch(0.78 0 0)); }
+  .lv.on-tile { border-radius: 23%; }
+  .lv.on-dark { border-radius: 23%; background: var(--surface-3); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); color: var(--text); }
+  .lv.on-none { background: none; color: var(--accent); }
+  .lv svg { width: 60%; height: 60%; fill: currentColor; overflow: visible; }
+  .lv.on-none svg { width: 88%; height: 88%; }
+  .lv [class] { transform-origin: 12px 12px; transition: transform var(--standard) var(--curve); }
+  .lv .line { fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
+  /* What each does when the dock is expanded. */
+  .lit .lv .arrow, .lit .lv .sun { transform: rotate(180deg); }
+  .lv .half-a { transform: translate(-0.4px, 2px); } .lv .half-b { transform: translate(0.4px, -2px); }
+  .lit .lv .half-a, .lit .lv .half-b { transform: none; }
+  .lit .lv .leaves { transform: rotate(45deg); }
+  .lv .moon { transform-origin: 13.9px 10.1px; } .lit .lv .moon { transform: scale(1.75); }
+  .lit .lv .ell-a { transform: translate(-1.3px, 1.3px); } .lit .lv .ell-b { transform: translate(1.3px, -1.3px); }
+  .lv .door { transform-origin: 12px 20.5px; } .lit .lv .door { transform: scale(0.62); }
+  body.calm .lv [class] { transition: none; }
 
   .art { display: block; width: 100%; height: 100%; transition: transform var(--micro) var(--curve), filter var(--micro); }
   .art > svg { display: block; width: 100%; height: 100%; }
@@ -285,6 +299,10 @@ this file, and the Livspeil icon is a placeholder: there is no logo yet.
   .set { margin-bottom: 12px; }
   .set > label, .set > .lab { display: flex; justify-content: space-between; color: var(--text-2); margin-bottom: 5px; }
   .set output { color: var(--text); font-variant-numeric: tabular-nums; }
+  .logos { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+  .logos button { display: grid; justify-items: center; gap: 4px; padding: 8px 2px 6px; border-radius: 8px; color: var(--text-2); }
+  .logos button > span:first-child { width: 44px; height: 44px; margin: 0; }
+  .logos button[aria-checked="true"] { background: var(--surface-3); color: var(--text); }
   .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--surface-0); }
   .seg button { flex: 1 1 auto; min-height: 26px; padding: 0 4px; white-space: nowrap; border-radius: 6px; color: var(--text-2); }
   .seg button[aria-checked="true"] { background: var(--surface-3); color: var(--text); }
@@ -358,7 +376,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 /* ---------- settings ---------- */
 
 const S = {
-  size: 44, shapes: "made", mark: "line", again: "next", tools: "left", fill: "top", ground: "black", slow: false,
+  size: 44, shapes: "made", mark: "line", again: "next", tools: "left", fill: "top", ground: "black", logo: "halves", on: "disc", slow: false,
   calm: matchMedia("(prefers-reduced-motion: reduce)").matches, solid: false,
 };
 try { Object.assign(S, JSON.parse(localStorage.getItem("board-first") || "{}")); } catch { /* nothing kept */ }
@@ -649,6 +667,20 @@ const GLYPH = {
   search: "m18,10c0-4.410-3.590-8-8-8S2,5.590,2,10s3.590,8,8,8c1.850,0,3.540-.63,4.900-1.690l5.100,5.100,1.410-1.410-5.100-5.100c1.050-1.360,1.690-3.050,1.690-4.900Zm-14,0c0-3.310,2.690-6,6-6s6,2.690,6,6-2.690,6-6,6-6-2.690-6-6Z",
 };
 
+/* Livspeil's own mark, to choose from: each is a part of the product's idea,
+   and moves when the dock is expanded, so that no arrow has to say it. */
+const LEAF = "M11.3 11.3H7A4.3 4.3 0 1 1 11.3 7z";
+const LOGOS = {
+  halves: ["Halves", `<path class="half-a" d="M11.6 3.4v17.2a8.6 8.6 0 0 1 0-17.2z"/><path class="half-b" d="M12.4 3.4v17.2a8.6 8.6 0 0 0 0-17.2z"/>`],
+  horizon: ["Horizon", `<g class="sun"><path d="M3 11.3a9 9 0 0 1 18 0z"/><rect x="4.2" y="13.3" width="15.6" height="2.1" rx="1.05"/><rect x="6.6" y="16.7" width="10.8" height="1.9" rx=".95"/><rect x="9.3" y="19.9" width="5.4" height="1.7" rx=".85"/></g>`],
+  clover: ["Clover", `<g class="leaves">${[0, 90, 180, 270].map((a) => `<path d="${LEAF}" transform="rotate(${a} 12 12)"/>`).join("")}</g>`],
+  eclipse: ["Eclipse", `<path fill-rule="evenodd" d="M12 3a9 9 0 1 1 0 18a9 9 0 0 1 0-18zM13.9 3.9a6.2 6.2 0 1 0 0 12.4a6.2 6.2 0 0 0 0-12.4z"/><circle class="moon" cx="13.9" cy="10.1" r="2.5"/>`],
+  ell: ["Two Ls", `<path class="ell-a" d="M4 3h4.2v12.8H15V20H4z"/><path class="ell-b" d="M20 21h-4.2V8.2H9V4h11z"/>`],
+  stage: ["Stage", `<path class="line" d="M4 20.3V12a8 8 0 0 1 16 0v8.3"/><path class="door" d="M8.2 20.5V12a3.8 3.8 0 0 1 7.6 0v8.5z"/>`],
+  arrow: ["Arrow", `<path class="line arrow" d="M6 14.5l6-6 6 6"/>`],
+};
+const logo = (id) => `<span class="lv on-${S.on}"><svg viewBox="0 0 24 24" aria-hidden="true">${(LOGOS[id] || LOGOS.halves)[1]}</svg></span>`;
+
 let drag = null;          /* { id, from, x, y, at, over, next, ghost } */
 let held = null;          /* a press not yet let go */
 let hovered = null;       /* key in the dock's row */
@@ -826,7 +858,7 @@ class Board {
     let words = this.nameOf(it), html;
     if (kind === "tool") {
       const on = key === "expand" ? Boolean(this.tab) : this.tab === "search";
-      html = key === "search" ? `<span class="tool"><svg viewBox="0 0 24 24"><path d="${GLYPH.search}"/></svg></span>` : `<span class="lv"><svg viewBox="0 0 24 24"><path d="M6 14.500l6-6 6 6"/></svg></span>`;
+      html = key === "search" ? `<span class="tool"><svg viewBox="0 0 24 24"><path d="${GLYPH.search}"/></svg></span>` : logo(S.logo);
       e.classList.toggle("lit", on);
       e.setAttribute("aria-expanded", String(on));
     } else html = icon(it.id);
@@ -1207,6 +1239,9 @@ const CONTROLS = [
     { say: "The dock expands to", get: () => DOCK.opens, put: (v) => { DOCK.opens = v; if (dock.isOpen) dock.open(); update(); }, opts: [["apps", "All apps"], ["search", "Search"]] },
     { say: "The launcher opens at", get: () => LAUNCHER.opens, put: (v) => { LAUNCHER.opens = v; launcher.open(); update(); }, opts: [["search", "Search"], ["apps", "All apps"]] },
     { say: "The launcher has the row", get: () => LAUNCHER.row, put: () => { LAUNCHER.row = !LAUNCHER.row; launcher.open(); update(); }, flip: true }],
+  ["The Livspeil icon",
+    { logos: true },
+    { of: "on", say: "It stands on", opts: [["disc", "Disc"], ["tile", "Tile"], ["dark", "Dark tile"], ["none", "Nothing"]] }],
   ["To decide",
     { say: "Pinned apps", range: [0, 40], get: () => kept.length, unit: "", put: pinned },
     { of: "fill", say: "All apps start", opts: [["top", "At the top"], ["dock", "By the dock"]] },
@@ -1263,7 +1298,19 @@ function buildPanel() {
     root.append(Object.assign(el("h2"), { textContent: head }));
     for (const c of list) {
       if (c.opts) root.append(seg(c.say, c.opts, c.get || (() => S[c.of]), c.put || ((v) => set(c.of, v))));
-      else if (c.range) {
+      else if (c.logos) {
+        const g = el("div", "logos");
+        g.setAttribute("role", "radiogroup"); g.setAttribute("aria-label", "The Livspeil icon");
+        for (const [id, [say]] of Object.entries(LOGOS)) {
+          const b = el("button");
+          b.setAttribute("role", "radio");
+          b.addEventListener("click", () => set("logo", id));
+          for (const [on, what] of [["pointerenter", true], ["pointerleave", false]]) b.addEventListener(on, () => b.classList.toggle("lit", what));
+          drawers.push(() => { const is = logo(id); if (b.dataset.is !== is) { b.innerHTML = `${is}<span>${say}</span>`; b.dataset.is = is; } b.setAttribute("aria-checked", String(S.logo === id)); });
+          g.append(b);
+        }
+        root.append(g);
+      } else if (c.range) {
         const box = el("div", "set"), id = `c-${c.of || "pins"}`;
         box.innerHTML = `<label for="${id}">${c.say}<output></output></label><input type="range" id="${id}" min="${c.range[0]}" max="${c.range[1]}">`;
         const i = box.querySelector("input"), o = box.querySelector("output");
