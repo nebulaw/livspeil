@@ -624,7 +624,7 @@ impl Element {
         self,
         f: impl Fn(&PointerEvent, &mut EventCx<'_>) + 'static,
     ) -> Self;
-    /// Click (and `ui.activate` when focused).
+    /// Click with the left button (and `ui.activate` when focused).
     pub fn on_click(
         mut self,
         f: impl Fn(&ClickEvent, &mut EventCx<'_>) + 'static,

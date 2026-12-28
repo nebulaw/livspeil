@@ -1677,7 +1677,7 @@ impl App {
                 let hit = self.hit_path(pos);
                 self.set_hovered(hit);
             }
-            PointerKind::Up(_) => {
+            PointerKind::Up(button) => {
                 let path = self
                     .input
                     .capture
@@ -1695,7 +1695,7 @@ impl App {
                     self.fire_drag(d, DragPhase::End, pos, delta);
                 } else if std::mem::take(&mut self.input.cancelled) {
                     // The press belonged to a cancelled drag.
-                } else {
+                } else if button == MouseButton::Left {
                     let now = self.hit_path(pos);
                     let target = path.iter().rev().find(|id| {
                         now.contains(id)

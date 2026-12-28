@@ -923,7 +923,7 @@ impl Element {
         self.on_pointer(PointerFilter::Scroll, Phase::Bubble, f)
     }
 
-    /// Click (and `ui.activate` when focused).
+    /// Click with the left button (and `ui.activate` when focused).
     #[must_use]
     pub fn on_click(mut self, f: impl Fn(&ClickEvent, &mut EventCx<'_>) + 'static) -> Self {
         self.handlers_mut().click = Some(Rc::new(f));

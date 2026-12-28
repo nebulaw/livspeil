@@ -241,6 +241,11 @@ fn click_requires_release_on_target_and_no_drag() {
     h.pointer_down(50.0, 50.0);
     h.pointer_up(150.0, 50.0); // released elsewhere: no click
     h.click(150.0, 50.0);
+    // The other buttons are for menus and what a view makes of them.
+    for button in [MouseButton::Right, MouseButton::Middle] {
+        pointer(&mut h, PointerKind::Down(button), Point::new(50.0, 50.0));
+        pointer(&mut h, PointerKind::Up(button), Point::new(50.0, 50.0));
+    }
     assert_eq!(clicks.borrow().as_slice(), ["a", "b"]);
 }
 
