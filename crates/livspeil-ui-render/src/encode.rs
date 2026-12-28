@@ -263,7 +263,7 @@ pub fn corner_params(rect: Rect, radii: Radii, style: CornerStyle) -> ([f32; 4],
         .to_array()
         .map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
     let k = match style {
-        CornerStyle::Circular => 1.0,
+        CornerStyle::Circular | CornerStyle::Superellipse { .. } => 1.0,
         CornerStyle::Continuous => CONTINUOUS_EXTENT,
     };
     let mut ext = r.map(|v| v * k);
@@ -283,10 +283,23 @@ pub fn corner_params(rect: Rect, radii: Radii, style: CornerStyle) -> ([f32; 4],
     ext = ext.map(|v| v * f);
     let mut exps = [2.0; 4];
     for i in 0..4 {
-        if ext[i] > 0.0 && style == CornerStyle::Continuous {
-            let rc = r[i].min(ext[i]);
-            let t = 1.0 - CIRCLE_DIAGONAL_INSET * rc / ext[i];
-            exps[i] = (-1.0 / t.log2()).clamp(2.0, 16.0);
+        if ext[i] <= 0.0 {
+            continue;
+        }
+        match style {
+            CornerStyle::Circular => {}
+            CornerStyle::Continuous => {
+                let rc = r[i].min(ext[i]);
+                let t = 1.0 - CIRCLE_DIAGONAL_INSET * rc / ext[i];
+                exps[i] = (-1.0 / t.log2()).clamp(2.0, 16.0);
+            }
+            CornerStyle::Superellipse { exponent } => {
+                exps[i] = if exponent.is_finite() {
+                    exponent.clamp(2.0, 16.0)
+                } else {
+                    2.0
+                };
+            }
         }
     }
     (ext, exps)
@@ -1073,6 +1086,24 @@ mod tests {
         );
         assert_eq!(ext, [10.0; 4]);
         assert_eq!(exps, [2.0; 4]);
+    }
+
+    #[test]
+    fn superellipse_corners_keep_their_box_and_exponent() {
+        let n = 2f32.powf(1.45);
+        let style = CornerStyle::Superellipse { exponent: n };
+        let (ext, exps) = corner_params(Rect::new(0.0, 0.0, 100.0, 100.0), Radii::all(31.0), style);
+        assert_eq!((ext, exps), ([31.0; 4], [n; 4]));
+        // Too big to fit: the box shrinks as CSS has it, the shape stays.
+        let (ext, exps) = corner_params(Rect::new(0.0, 0.0, 40.0, 40.0), Radii::all(31.0), style);
+        assert!(ext.iter().all(|e| (e - 20.0).abs() < 1e-4), "{ext:?}");
+        assert_eq!(exps, [n; 4]);
+        // Out of range or not a number: kept to what the shader draws.
+        let at = |exponent: f32| {
+            let style = CornerStyle::Superellipse { exponent };
+            corner_params(Rect::new(0.0, 0.0, 100.0, 100.0), Radii::all(10.0), style).1[0]
+        };
+        assert_eq!((at(1.0), at(40.0), at(f32::NAN)), (2.0, 16.0, 2.0));
     }
 
     #[test]

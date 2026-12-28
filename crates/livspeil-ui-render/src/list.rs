@@ -40,7 +40,7 @@ impl Radii {
 }
 
 /// How corners are drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CornerStyle {
     /// Circular arcs (CSS `border-radius`).
     Circular,
@@ -51,6 +51,14 @@ pub enum CornerStyle {
     /// "squircle" corners of macOS and iOS.
     #[default]
     Continuous,
+    /// A superellipse `|x|^n + |y|^n = R^n` whose box `R` is the radius, as
+    /// CSS `corner-shape: superellipse(k)` with `n = 2^k`; `n` is kept in
+    /// 2..=16 (2 is circular). When the radii must shrink to fit, the box
+    /// shrinks and `n` stays.
+    Superellipse {
+        /// The exponent `n`.
+        exponent: f32,
+    },
 }
 
 /// One gradient stop. Gradients are interpolated in OKLab with

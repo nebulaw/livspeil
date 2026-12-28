@@ -4,7 +4,7 @@
 //! `Scene` (core paint commands) to `DisplayList` (render primitives).
 
 use livspeil_ui_core::{
-    Border, Fill, IconRun, ImageRun, PaintCmd, Quad, Scene, SurfaceRun, TextRun, Wire,
+    Border, CornerShape, Fill, IconRun, ImageRun, PaintCmd, Quad, Scene, SurfaceRun, TextRun, Wire,
 };
 use livspeil_ui_icons::{IconId, MAX_ICON_PX};
 use livspeil_ui_layout::{Corners, Point, Rect as LRect, Transform2D};
@@ -81,28 +81,29 @@ fn border_width(w: f32) -> BorderWidth {
 fn fill(f: Fill, r: LRect) -> RFill {
     match f {
         Fill::Solid(c) => RFill::Solid(color(c)),
-        Fill::LinearGradient {
-            start,
-            end,
-            from,
-            to,
-        } => {
+        Fill::LinearGradient { start, end, stops } => {
             let unit = |x: f32, o: f32, len: f32| if len > 0.0 { (x - o) / len } else { 0.0 };
             RFill::Linear {
                 start: [unit(start.x, r.x, r.width), unit(start.y, r.y, r.height)],
                 end: [unit(end.x, r.x, r.width), unit(end.y, r.y, r.height)],
-                stops: vec![
-                    GradientStop {
-                        offset: 0.0,
-                        color: color(from),
-                    },
-                    GradientStop {
-                        offset: 1.0,
-                        color: color(to),
-                    },
-                ],
+                stops: stops
+                    .as_slice()
+                    .iter()
+                    .map(|&(offset, c)| GradientStop {
+                        offset,
+                        color: color(c),
+                    })
+                    .collect(),
             }
         }
+    }
+}
+
+/// The renderer's corners for the core's.
+fn corner_style(c: CornerShape) -> CornerStyle {
+    match c {
+        CornerShape::Continuous => CornerStyle::Continuous,
+        CornerShape::Superellipse { exponent } => CornerStyle::Superellipse { exponent },
     }
 }
 
@@ -313,7 +314,7 @@ fn image(i: &ImageRun, st: &State, layer: i32, list: &mut DisplayList) {
 
 fn quad(q: &Quad, st: &State, layer: i32, list: &mut DisplayList) {
     let r = rect(q.rect);
-    let shadows = shadows(q.shadow.map(|(_, s)| s));
+    let shadows = shadows(q.shadow.map(|s| s.layers));
     let border = q
         .border
         .map(|Border { width, color: c }| livspeil_ui_render::Border {
@@ -352,7 +353,7 @@ fn quad(q: &Quad, st: &State, layer: i32, list: &mut DisplayList) {
         RQuad {
             rect: r,
             radii: radii(q.radii),
-            corners: CornerStyle::Continuous,
+            corners: corner_style(q.corners),
             fill,
             border,
             shadows,
@@ -677,5 +678,45 @@ mod tests {
             Radii::all(8.0),
         );
         assert_eq!(radii, Radii::default());
+    }
+
+    #[test]
+    fn the_core_holds_no_more_gradient_stops_than_the_renderer() {
+        assert_eq!(
+            livspeil_ui_core::GradientStops::MAX,
+            livspeil_ui_render::MAX_GRADIENT_STOPS
+        );
+    }
+
+    #[test]
+    fn corner_shapes_and_gradient_stops_pass_to_the_renderer_unchanged() {
+        let shape = CornerShape::Superellipse { exponent: 2.75 };
+        assert_eq!(
+            corner_style(shape),
+            CornerStyle::Superellipse { exponent: 2.75 }
+        );
+        assert_eq!(
+            corner_style(CornerShape::Continuous),
+            CornerStyle::Continuous
+        );
+        let grey = |l: f32| livspeil_ui_theme::Color::oklch(l, 0.0, 0.0, 1.0);
+        let stops = livspeil_ui_core::GradientStops::new(&[
+            (0.0, grey(0.9)),
+            (0.6, grey(0.8)),
+            (1.0, grey(0.7)),
+        ])
+        .unwrap();
+        let r = LRect::new(10.0, 20.0, 40.0, 80.0);
+        let f = Fill::LinearGradient {
+            start: livspeil_ui_layout::Vec2::new(10.0, 20.0),
+            end: livspeil_ui_layout::Vec2::new(10.0, 100.0),
+            stops,
+        };
+        let RFill::Linear { start, end, stops } = fill(f, r) else {
+            panic!("not linear")
+        };
+        assert_eq!((start, end), ([0.0, 0.0], [0.0, 1.0]));
+        let offsets: Vec<f32> = stops.iter().map(|s| s.offset).collect();
+        assert_eq!(offsets, [0.0, 0.6, 1.0]);
     }
 }

@@ -339,11 +339,14 @@ fn frost_sidebar(scale: f32) -> Result<Shot, ShotError> {
             element: ElementId::ROOT,
             rect: full,
             radii: Corners::default(),
+            corners: livspeil_ui_core::CornerShape::Continuous,
             fill: Some(Fill::LinearGradient {
                 start: Vec2::new(0.0, 0.0),
                 end: Vec2::new(480.0, 300.0),
-                from: ThemeColor::oklch(0.45, 0.14, 280.0, 1.0),
-                to: ThemeColor::oklch(0.35, 0.12, 200.0, 1.0),
+                stops: livspeil_ui_core::GradientStops::two(
+                    ThemeColor::oklch(0.45, 0.14, 280.0, 1.0),
+                    ThemeColor::oklch(0.35, 0.12, 200.0, 1.0),
+                ),
             }),
             border: None,
             shadow: None,

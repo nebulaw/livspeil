@@ -551,12 +551,17 @@ pub enum BorderWidth {
 }
 
 /// How corners are drawn.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum CornerStyle {
     /// Circular arcs (CSS `border-radius`).
     Circular,
     /// Continuous corners: a superellipse whose curvature blends into the straight edges (no curvature jump where the arc meets the edge).
     Continuous,
+    /// A superellipse `|x|^n + |y|^n = R^n` whose box `R` is the radius, as CSS `corner-shape: superellipse(k)` with `n = 2^k`; `n` is kept in 2..=16 (2 is circular).
+    Superellipse {
+        /// The exponent `n`.
+        exponent: f32,
+    },
 }
 
 /// A stroked cubic Bezier with round caps: one primitive per curve, however long it is.

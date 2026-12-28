@@ -9,7 +9,9 @@
 
 use std::path::PathBuf;
 
-use livspeil_ui_core::{Border, ElementId, Fill, FontFeature, FontSpec, PaintCmd, Quad, TextRun};
+use livspeil_ui_core::{
+    Border, CornerShape, ElementId, Fill, FontFeature, FontSpec, PaintCmd, Quad, TextRun,
+};
 use livspeil_ui_layout::{Corners, Rect, Size};
 use livspeil_ui_theme::Theme;
 
@@ -74,6 +76,7 @@ pub fn hud_commands(lines: &[String], viewport: Size, theme: &Theme) -> Vec<Pain
         element: ElementId::ROOT,
         rect: Rect::new(x, y, WIDTH, height),
         radii: Corners::all(8.0),
+        corners: CornerShape::Continuous,
         fill: Some(Fill::Solid(colors.surface[0].with_alpha(0.88))),
         border: Some(Border {
             width: 1.0,
@@ -112,6 +115,7 @@ pub fn banner_commands(message: &str, viewport: Size, theme: &Theme) -> Vec<Pain
             element: ElementId::ROOT,
             rect: Rect::new(0.0, 0.0, viewport.width, height),
             radii: Corners::all(0.0),
+            corners: CornerShape::Continuous,
             fill: Some(Fill::Solid(colors.danger)),
             border: None,
             shadow: None,

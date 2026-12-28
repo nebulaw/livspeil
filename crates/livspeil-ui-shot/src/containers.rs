@@ -72,11 +72,14 @@ fn backdrop(scene: &mut CoreScene, size: Size) {
             element: livspeil_ui_core::ElementId::ROOT,
             rect: Rect::new(0.0, 0.0, size.width, size.height),
             radii: Corners::default(),
+            corners: livspeil_ui_core::CornerShape::Continuous,
             fill: Some(Fill::LinearGradient {
                 start: Vec2::new(0.0, 0.0),
                 end: Vec2::new(size.width, size.height),
-                from: ThemeColor::oklch(0.42, 0.13, 280.0, 1.0),
-                to: ThemeColor::oklch(0.33, 0.10, 210.0, 1.0),
+                stops: livspeil_ui_core::GradientStops::two(
+                    ThemeColor::oklch(0.42, 0.13, 280.0, 1.0),
+                    ThemeColor::oklch(0.33, 0.10, 210.0, 1.0),
+                ),
             }),
             border: None,
             shadow: None,

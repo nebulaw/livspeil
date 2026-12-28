@@ -20,6 +20,7 @@ fn scene() -> Scene {
             element: ElementId::ROOT,
             rect: Rect::new(x, y, 180.0, 44.0),
             radii: Corners::all(6.0),
+            corners: livspeil_ui_core::CornerShape::Continuous,
             fill: Some(Fill::Solid(Color::oklch(0.2, 0.01, 265.0, 1.0))),
             border: Some(Border {
                 width: 1.0,

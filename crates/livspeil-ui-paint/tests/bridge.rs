@@ -121,9 +121,13 @@ fn material_quad(theme: &Theme, m: Material) -> PaintCmd {
         element: ElementId::ROOT,
         rect: Rect::new(10.0, 10.0, 100.0, 50.0),
         radii: Corners::all(10.0),
+        corners: livspeil_ui_core::CornerShape::Continuous,
         fill: None,
         border: None,
-        shadow: recipe.elevation.map(|e| (e, theme.shadow(e))),
+        shadow: recipe.elevation.map(|e| livspeil_ui_core::QuadShadow {
+            elevation: Some(e),
+            layers: theme.shadow(e),
+        }),
         material: Some((m, recipe)),
     })
 }

@@ -529,6 +529,12 @@ impl Element {
     pub fn bg(mut self, c: Color) -> Self;
     /// A left-to-right gradient fill (it replaces the background): `from` up to the fraction `start` of the width, then to `to` at the fraction `end`, which holds to the right edge.
     pub fn gradient_x(mut self, from: Color, to: Color, start: f32, end: f32) -> Self;
+    /// A linear gradient fill (it replaces the background) from `start` to `end`, points in fractions of the element's box (outside 0..=1 too: a gradient that runs on beyond the box).
+    pub fn gradient(mut self, start: Vec2, end: Vec2, stops: GradientStops) -> Self;
+    /// How the corners are shaped (continuous unless set).
+    pub fn corner_shape(mut self, shape: CornerShape) -> Self;
+    /// A drop shadow of its own, in place of its elevation's.
+    pub fn shadow(mut self, shadow: Shadow) -> Self;
     /// Inner border.
     pub fn border(mut self, width: f32, c: Color) -> Self;
     /// Uniform corner radius.
@@ -1283,6 +1289,18 @@ pub struct Border {
     pub color: Color,
 }
 
+/// How a quad's corners are shaped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CornerShape {
+    /// Continuous corners: a superellipse whose curvature blends into the edges, with the 45-degree inset of a circle of the radius (the "squircle" of macOS and iOS).
+    Continuous,
+    /// A superellipse `|x|^n + |y|^n = R^n` whose box `R` is the radius, as CSS `corner-shape: superellipse(k)` with `n = 2^k`; `n` is kept in 2..=16 (2 is circular).
+    Superellipse {
+        /// The exponent `n`.
+        exponent: f32,
+    },
+}
+
 /// A fill.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Fill {
@@ -1290,15 +1308,27 @@ pub enum Fill {
     Solid(Color),
     /// Linear gradient between two points (interpolated in OKLab).
     LinearGradient {
-        /// Start point.
+        /// Where offset 0 lies.
         start: Vec2,
-        /// End point.
+        /// Where offset 1 lies.
         end: Vec2,
-        /// Color at start.
-        from: Color,
-        /// Color at end.
-        to: Color,
+        /// Its colors.
+        stops: GradientStops,
     },
+}
+
+/// A gradient's colors: one to [`GradientStops::MAX`] stops, each an offset from 0 at the start to 1 at the end, in order.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStops { /* private fields */ }
+impl GradientStops {
+    /// The most stops a gradient holds (the renderer's limit).
+    pub const MAX: usize = 4;
+    /// `from` at the start to `to` at the end.
+    pub fn two(from: Color, to: Color) -> Self;
+    /// `stops`, each `(offset, color)`; `None` when there are none or more than [`GradientStops::MAX`], or when an offset is outside 0..=1 or before the one ahead of it.
+    pub fn new(stops: &[(f32, Color)]) -> Option<Self>;
+    /// The stops, in order.
+    pub fn as_slice(&self) -> &[(f32, Color)];
 }
 
 /// An icon: the renderer rasterizes the named shape for its size on screen (`livspeil-ui-paint` with `livspeil-ui-icons`) and tints it.
@@ -1376,7 +1406,7 @@ pub trait Painter {
     fn paint(&mut self, scene: &Scene);
 }
 
-/// A rounded rectangle (continuous corners).
+/// A rounded rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     /// The element that painted it.
@@ -1385,14 +1415,25 @@ pub struct Quad {
     pub rect: Rect,
     /// Corner radii.
     pub radii: Corners,
+    /// How the corners are shaped.
+    pub corners: CornerShape,
     /// Fill (`None`: no fill, for example a focus ring).
     pub fill: Option<Fill>,
     /// Inner border.
     pub border: Option<Border>,
     /// Drop shadow (two layers).
-    pub shadow: Option<(Elevation, Shadow)>,
+    pub shadow: Option<QuadShadow>,
     /// Backdrop material recipe; the fill is the material's tint.
     pub material: Option<(Material, MaterialRecipe)>,
+}
+
+/// A quad's drop shadow: an elevation's from the theme, or the element's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadShadow {
+    /// The elevation it is, if it is the theme's.
+    pub elevation: Option<Elevation>,
+    /// Its layers.
+    pub layers: Shadow,
 }
 
 /// A painter that keeps the last scene (tests, screenshots).

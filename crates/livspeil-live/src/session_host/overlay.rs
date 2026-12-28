@@ -48,6 +48,7 @@ pub(super) fn tint_commands(tint: &[Rect]) -> impl Iterator<Item = PaintCmd> + '
             element: ElementId::ROOT,
             rect: *rect,
             radii: Corners::all(0.0),
+            corners: livspeil_ui_core::CornerShape::Continuous,
             fill: Some(Fill::Solid(Color::WHITE.with_alpha(0.12))),
             border: Some(Border {
                 width: 1.0,

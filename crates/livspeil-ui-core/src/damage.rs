@@ -353,7 +353,7 @@ fn items(scene: &Scene) -> Vec<Item> {
             }
             PaintCmd::Quad(q) => {
                 let mut r = q.rect;
-                if let Some((_, shadow)) = q.shadow {
+                if let Some(shadow) = q.shadow.map(|s| s.layers) {
                     for layer in std::iter::once(shadow.key).chain(shadow.contact) {
                         let s = Rect::new(
                             q.rect.x + layer.x,
@@ -524,7 +524,7 @@ fn simplify(rects: Vec<Rect>, viewport: Size) -> Vec<Rect> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::paint::{Fill, Quad, SurfaceRun};
+    use crate::paint::{CornerShape, Fill, Quad, SurfaceRun};
     use livspeil_ui_layout::Corners;
     use livspeil_ui_theme::Color;
 
@@ -535,6 +535,7 @@ mod tests {
             element: ElementId(id),
             rect,
             radii: Corners::default(),
+            corners: CornerShape::Continuous,
             fill: Some(Fill::Solid(Color::srgb(c, c, c, 1.0))),
             border: None,
             shadow: None,

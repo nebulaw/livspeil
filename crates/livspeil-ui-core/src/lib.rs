@@ -91,8 +91,8 @@ pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;
 pub use livspeil_ui_theme::Easing;
 pub use paint::{
-    Border, Fill, IconRun, ImageRun, PaintCmd, PaintStats, Painter, Quad, RecordingPainter, Scene,
-    SurfaceId, SurfaceRun, TextRun,
+    Border, CornerShape, Fill, GradientStops, IconRun, ImageRun, PaintCmd, PaintStats, Painter,
+    Quad, QuadShadow, RecordingPainter, Scene, SurfaceId, SurfaceRun, TextRun,
 };
 pub use platform::{CursorShape, TextInputState};
 pub use semantics::{

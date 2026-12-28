@@ -26,15 +26,86 @@ pub enum Fill {
     Solid(Color),
     /// Linear gradient between two points (interpolated in OKLab).
     LinearGradient {
-        /// Start point.
+        /// Where offset 0 lies.
         start: Vec2,
-        /// End point.
+        /// Where offset 1 lies.
         end: Vec2,
-        /// Color at start.
-        from: Color,
-        /// Color at end.
-        to: Color,
+        /// Its colors.
+        stops: GradientStops,
     },
+}
+
+/// A gradient's colors: one to [`GradientStops::MAX`] stops, each an offset
+/// from 0 at the start to 1 at the end, in order. Before the first stop
+/// the gradient is its color, after the last one too.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GradientStops {
+    stops: [(f32, Color); GradientStops::MAX],
+    len: usize,
+}
+
+impl GradientStops {
+    /// The most stops a gradient holds (the renderer's limit).
+    pub const MAX: usize = 4;
+
+    /// `from` at the start to `to` at the end.
+    #[must_use]
+    pub fn two(from: Color, to: Color) -> Self {
+        GradientStops {
+            stops: [(0.0, from), (1.0, to), (1.0, to), (1.0, to)],
+            len: 2,
+        }
+    }
+
+    /// `stops`, each `(offset, color)`; `None` when there are none or more
+    /// than [`GradientStops::MAX`], or when an offset is outside 0..=1 or
+    /// before the one ahead of it.
+    #[must_use]
+    pub fn new(stops: &[(f32, Color)]) -> Option<Self> {
+        let in_order = stops.windows(2).all(|w| w[0].0 <= w[1].0);
+        let in_range = stops.iter().all(|(o, _)| (0.0..=1.0).contains(o));
+        if stops.is_empty() || stops.len() > Self::MAX || !in_order || !in_range {
+            return None;
+        }
+        let mut out = [stops[stops.len() - 1]; Self::MAX];
+        out[..stops.len()].copy_from_slice(stops);
+        Some(GradientStops {
+            stops: out,
+            len: stops.len(),
+        })
+    }
+
+    /// The stops, in order.
+    #[must_use]
+    pub fn as_slice(&self) -> &[(f32, Color)] {
+        &self.stops[..self.len]
+    }
+}
+
+/// How a quad's corners are shaped.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum CornerShape {
+    /// Continuous corners: a superellipse whose curvature blends into the
+    /// edges, with the 45-degree inset of a circle of the radius (the
+    /// "squircle" of macOS and iOS).
+    #[default]
+    Continuous,
+    /// A superellipse `|x|^n + |y|^n = R^n` whose box `R` is the radius, as
+    /// CSS `corner-shape: superellipse(k)` with `n = 2^k`; `n` is kept in
+    /// 2..=16 (2 is circular).
+    Superellipse {
+        /// The exponent `n`.
+        exponent: f32,
+    },
+}
+
+/// A quad's drop shadow: an elevation's from the theme, or the element's own.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct QuadShadow {
+    /// The elevation it is, if it is the theme's.
+    pub elevation: Option<Elevation>,
+    /// Its layers.
+    pub layers: Shadow,
 }
 
 /// An inner border (hairline when width is 1 physical pixel).
@@ -46,7 +117,7 @@ pub struct Border {
     pub color: Color,
 }
 
-/// A rounded rectangle (continuous corners).
+/// A rounded rectangle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Quad {
     /// The element that painted it.
@@ -55,12 +126,14 @@ pub struct Quad {
     pub rect: Rect,
     /// Corner radii.
     pub radii: Corners,
+    /// How the corners are shaped.
+    pub corners: CornerShape,
     /// Fill (`None`: no fill, for example a focus ring).
     pub fill: Option<Fill>,
     /// Inner border.
     pub border: Option<Border>,
     /// Drop shadow (two layers).
-    pub shadow: Option<(Elevation, Shadow)>,
+    pub shadow: Option<QuadShadow>,
     /// Backdrop material recipe; the fill is the material's tint.
     pub material: Option<(Material, MaterialRecipe)>,
 }
@@ -237,20 +310,29 @@ impl Scene {
                     if !q.radii.is_zero() {
                         let _ = write!(out, " r={}", num(q.radii.top_left));
                     }
+                    if let CornerShape::Superellipse { exponent } = q.corners {
+                        let _ = write!(out, " corners=superellipse({})", num(exponent));
+                    }
                     match q.fill {
                         Some(Fill::Solid(c)) => {
                             let _ = write!(out, " fill={}", color(c));
                         }
-                        Some(Fill::LinearGradient { from, to, .. }) => {
-                            let _ = write!(out, " gradient={}..{}", color(from), color(to));
+                        Some(Fill::LinearGradient { stops, .. }) => {
+                            let colors: Vec<String> =
+                                stops.as_slice().iter().map(|(_, c)| color(*c)).collect();
+                            let _ = write!(out, " gradient={}", colors.join(".."));
                         }
                         None => {}
                     }
                     if let Some(b) = q.border {
                         let _ = write!(out, " border={} {}", num(b.width), color(b.color));
                     }
-                    if let Some((e, _)) = q.shadow {
-                        let _ = write!(out, " shadow={e:?}");
+                    match q.shadow.map(|s| s.elevation) {
+                        Some(Some(e)) => {
+                            let _ = write!(out, " shadow={e:?}");
+                        }
+                        Some(None) => out.push_str(" shadow=own"),
+                        None => {}
                     }
                     if let Some((m, r)) = q.material {
                         let _ = write!(out, " material={m:?} blur={}", num(r.blur));
@@ -396,19 +478,27 @@ fn paint_node(
     let border_color = node.anims.border.value();
     let material = v.material.map(|m| (m, input.theme.material(m)));
     let shadow = v
-        .elevation
-        .or(material.and_then(|(_, r)| r.elevation))
-        .map(|e| (e, input.theme.shadow(e)));
+        .shadow
+        .map(|layers| QuadShadow {
+            elevation: None,
+            layers,
+        })
+        .or_else(|| {
+            let e = v.elevation.or(material.and_then(|(_, r)| r.elevation))?;
+            Some(QuadShadow {
+                elevation: Some(e),
+                layers: input.theme.shadow(e),
+            })
+        });
     let fill = match material {
         Some((_, r)) if r.tint.alpha > 0.0 => Some(Fill::Solid(r.tint)),
         _ if v.gradient.is_some() => v.gradient.map(|g| {
             let r = node.bounds;
-            let at = |f: f32| Vec2::new(r.x + r.width * f, r.y);
+            let at = |u: Vec2| Vec2::new(r.x + r.width * u.x, r.y + r.height * u.y);
             Fill::LinearGradient {
                 start: at(g.start),
                 end: at(g.end),
-                from: g.from,
-                to: g.to,
+                stops: g.stops,
             }
         }),
         _ if bg.alpha > 0.0 => Some(Fill::Solid(bg)),
@@ -434,6 +524,7 @@ fn paint_node(
             element: id,
             rect: node.bounds,
             radii: v.radii,
+            corners: v.corners,
             fill,
             border,
             shadow,
@@ -517,6 +608,7 @@ fn paint_node(
             element: id,
             rect: node.bounds.inflate(2.0),
             radii: v.radii.grow(2.0),
+            corners: v.corners,
             fill: None,
             border: Some(Border {
                 width: 2.0,

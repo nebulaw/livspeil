@@ -107,6 +107,12 @@ fn mixed_list() -> DisplayList {
         if i % 2 == 1 {
             q.corners = CornerStyle::Circular;
         }
+        if i % 4 == 2 {
+            // The app tile's corner: CSS superellipse(1.45).
+            q.corners = CornerStyle::Superellipse {
+                exponent: 2f32.powf(1.45),
+            };
+        }
         if i % 3 == 0 {
             q.transform = Affine::rotate_about(0.2 * t, 60.0, 60.0);
         }

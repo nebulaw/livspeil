@@ -13,13 +13,14 @@ use livspeil_ui_layout::style::{
     Position, length,
 };
 use livspeil_ui_layout::{Corners, Rect, Style, Transform2D, Vec2, taffy};
-use livspeil_ui_theme::{Color, Easing, Elevation, Material, MotionClass};
+use livspeil_ui_theme::{Color, Easing, Elevation, Material, MotionClass, Shadow};
 
 use crate::app::{App, EventCx};
 use crate::entity::{AnyView, Render, View};
 use crate::image::ImageData;
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
 use crate::layer::Layer;
+use crate::paint::{CornerShape, GradientStops};
 use crate::text_measure::{Face, FontFeature, FontSpec};
 
 /// Cheaply clonable string.
@@ -127,23 +128,25 @@ pub enum Transition {
     Tween(Duration, Easing),
 }
 
-/// See [`Element::gradient_x`].
+/// A linear gradient across an element ([`Element::gradient_x`],
+/// [`Element::gradient_y`]): its ends in fractions of the element's box.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct HorizontalGradient {
-    pub(crate) from: Color,
-    pub(crate) to: Color,
-    pub(crate) start: f32,
-    pub(crate) end: f32,
+pub(crate) struct Gradient {
+    pub(crate) start: Vec2,
+    pub(crate) end: Vec2,
+    pub(crate) stops: GradientStops,
 }
 
 /// Base visual style.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Visual {
     pub(crate) background: Option<Color>,
-    pub(crate) gradient: Option<HorizontalGradient>,
+    pub(crate) gradient: Option<Gradient>,
     pub(crate) border: Option<(f32, Color)>,
     pub(crate) radii: Corners,
+    pub(crate) corners: CornerShape,
     pub(crate) elevation: Option<Elevation>,
+    pub(crate) shadow: Option<Shadow>,
     pub(crate) material: Option<Material>,
     pub(crate) opacity: f32,
     pub(crate) translate: Vec2,
@@ -166,7 +169,9 @@ impl Default for Visual {
             gradient: None,
             border: None,
             radii: Corners::default(),
+            corners: CornerShape::Continuous,
             elevation: None,
+            shadow: None,
             material: None,
             opacity: 1.0,
             translate: Vec2::ZERO,
@@ -590,12 +595,34 @@ impl Element {
     /// fraction `end`, which holds to the right edge. Not animated.
     #[must_use]
     pub fn gradient_x(mut self, from: Color, to: Color, start: f32, end: f32) -> Self {
-        self.visual.gradient = Some(HorizontalGradient {
-            from,
-            to,
-            start,
-            end,
+        self.visual.gradient = Some(Gradient {
+            start: Vec2::new(start, 0.0),
+            end: Vec2::new(end, 0.0),
+            stops: GradientStops::two(from, to),
         });
+        self
+    }
+
+    /// A linear gradient fill (it replaces the background) from `start` to
+    /// `end`, points in fractions of the element's box (outside 0..=1 too:
+    /// a gradient that runs on beyond the box).
+    #[must_use]
+    pub fn gradient(mut self, start: Vec2, end: Vec2, stops: GradientStops) -> Self {
+        self.visual.gradient = Some(Gradient { start, end, stops });
+        self
+    }
+
+    /// How the corners are shaped (continuous unless set).
+    #[must_use]
+    pub fn corner_shape(mut self, shape: CornerShape) -> Self {
+        self.visual.corners = shape;
+        self
+    }
+
+    /// A drop shadow of its own, in place of its elevation's.
+    #[must_use]
+    pub fn shadow(mut self, shadow: Shadow) -> Self {
+        self.visual.shadow = Some(shadow);
         self
     }
 
