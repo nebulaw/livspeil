@@ -135,6 +135,10 @@ impl Dialog {
     pub fn floating(mut self) -> Self;
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self);
+    /// Be nothing to look at: no panel, no dimming, nothing that fades.
+    pub fn set_bare(&mut self);
+    /// Whether its content is in the window: from when it opens until it is gone.
+    pub fn is_drawn(view: View<Dialog>, app: &App) -> bool;
     /// Call `f` each time it closes, whatever closed it: before a button's or a picker's own callback, with the keyboard back where it was.
     pub fn set_on_close(&mut self, f: impl Fn(&mut App) + 'static);
     /// Explanatory text under the title (wraps).
@@ -1178,14 +1182,17 @@ impl Slider {
 }
 // impl Render
 
-/// Decimals needed to show multiples of `step` (0 for 1, 2 for 0.25, at most 6).
-pub fn step_decimals(step: f64) -> usize;
-
 /// A click callback.
 pub type ClickFn = Rc<dyn Fn(&ClickEvent, &mut EventCx<'_>)>;
 
 /// Opacity of disabled widgets.
 pub const DISABLED_OPACITY: f32 = 0.4;
+
+/// Readable text on a filled color.
+pub fn on_color(c: Color) -> Color;
+
+/// Decimals needed to show multiples of `step` (0 for 1, 2 for 0.25, at most 6).
+pub fn step_decimals(step: f64) -> usize;
 
 /// Edge length of a close button.
 pub const CLOSE_SIZE: f32 = 16.0;
@@ -1398,6 +1405,8 @@ pub struct Toasts { /* private fields */ }
 impl Toasts {
     /// Create the stack and mount it in the overlay layer of `env`.
     pub fn new(env: &Env, app: &mut App) -> View<Toasts>;
+    /// Stand on what is `floor` high at the bottom of the window.
+    pub fn set_floor(view: View<Toasts>, app: &mut App, floor: f32);
     /// Show `toast`; returns its id, or that of the one that says the same already ([`Toast::about`]).
     pub fn show(view: View<Toasts>, app: &mut App, toast: Toast) -> ToastId;
     /// Dismiss toast `id` (it fades out).

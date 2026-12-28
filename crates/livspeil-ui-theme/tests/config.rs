@@ -313,7 +313,7 @@ fn theme_errors_have_locations() {
         ("shadow", "[elevation]\ne3 = [\"0 x 4\"]\n"),
         ("elevation-name", "[elevation]\ne9 = [\"0 1 2\"]\n"),
         ("tier", "tier = \"t3\"\n"),
-        ("component", "[components.dock]\nradius = 1\n"),
+        ("component", "[components.shelf]\nradius = 1\n"),
         ("component-key", "[components.picker]\nheight = 1\n"),
         ("component-range", "[components.picker]\nrow_height = 0\n"),
         ("component-nan", "[components.launcher]\nradius = nan\n"),

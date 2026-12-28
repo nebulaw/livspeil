@@ -235,6 +235,8 @@ pub struct Toasts {
     env: Env,
     items: Vec<Item>,
     next_id: ToastId,
+    /// Kept free below them.
+    floor: f32,
 }
 
 impl std::fmt::Debug for Toasts {
@@ -252,6 +254,7 @@ impl Toasts {
             env: env.clone(),
             items: Vec::new(),
             next_id: 1,
+            floor: 0.0,
         });
         let build: LayerBuilder = Rc::new(move |_, _| vec![Element::view(&view).key(STACK_KEY)]);
         env.show_overlay(
@@ -260,6 +263,16 @@ impl Toasts {
             OverlayKind::Layer(build, None),
         );
         view
+    }
+
+    /// Stand on what is `floor` high at the bottom of the window.
+    pub fn set_floor(view: View<Toasts>, app: &mut App, floor: f32) {
+        view.update(app, |t, cx| {
+            if t.floor != floor {
+                t.floor = floor;
+                cx.notify();
+            }
+        });
     }
 
     /// Show `toast`; returns its id, or that of the one that says the same
@@ -527,7 +540,7 @@ impl Render for Toasts {
         let mut lift = 0.0;
         for k in (0..self.items.len()).rev() {
             let h = sizes[k].height;
-            rects[k] = Rect::new(x, vp.height - look.margin - h - lift, width, h);
+            rects[k] = Rect::new(x, vp.height - self.floor - look.margin - h - lift, width, h);
             lift += h + look.gap;
         }
         // The look of this render (before the phases advance below).
@@ -691,7 +704,12 @@ impl Render for Toasts {
                 .name("toast")
                 // It is answered in passing: the keyboard stays with the work.
                 .keeps_focus()
-                .absolute(Rect::new(x, vp.height - look.margin - h, width, h))
+                .absolute(Rect::new(
+                    x,
+                    vp.height - self.floor - look.margin - h,
+                    width,
+                    h,
+                ))
                 .flex_row()
                 .items_center()
                 .gap(look.content_gap)

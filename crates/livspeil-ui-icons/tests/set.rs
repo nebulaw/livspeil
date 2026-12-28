@@ -19,7 +19,7 @@ fn registry_matches_the_vendored_directory() {
         })
         .collect();
     let names: Vec<&str> = IconId::all().map(IconId::name).collect();
-    assert_eq!(names.len(), 82);
+    assert_eq!(names.len(), 84);
     // Sorted (name lookup is a binary search).
     assert!(names.windows(2).all(|w| w[0] < w[1]));
     // Every one of Livspeil's own is embedded; of the Boxicons set, the
@@ -72,8 +72,9 @@ fn every_icon_rasterizes_at_every_size_and_scale() {
                 assert_eq!(mask.data.len(), (mask.side * mask.side) as usize);
                 let ink: u32 = mask.data.iter().map(|&a| u32::from(a)).sum();
                 let covered = ink as f32 / (255.0 * px * px);
+                // The least is an arrow, a thin line in its square.
                 assert!(
-                    (0.05..0.95).contains(&covered),
+                    (0.045..0.95).contains(&covered),
                     "{} at {px}px covers {covered}",
                     id.name()
                 );

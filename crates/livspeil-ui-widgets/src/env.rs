@@ -66,6 +66,9 @@ pub(crate) enum OverlayPhase {
     /// Rendered in its initial (hidden) look so it animates out; removed
     /// after [`LEAVE_TIME`] seconds (at once when motion is instant).
     Leaving(f32),
+    /// It was drawn for the last time: the next render is without it. Until
+    /// then it is still there for who draws the same elsewhere.
+    Gone,
 }
 
 /// How long an overlay layer stays mounted while it animates out.
@@ -337,7 +340,7 @@ impl Env {
             match s.entries.iter_mut().find(|e| e.key == key) {
                 Some(e) => {
                     e.kind = entry.kind;
-                    if matches!(e.phase, OverlayPhase::Leaving(_)) {
+                    if matches!(e.phase, OverlayPhase::Leaving(_) | OverlayPhase::Gone) {
                         e.phase = OverlayPhase::Shown;
                     }
                 }
@@ -352,7 +355,7 @@ impl Env {
     pub(crate) fn leave_overlay(&self, app: &mut App, key: OverlayKey) {
         self.inner.overlay.update(app, |s, cx| {
             if let Some(e) = s.entries.iter_mut().find(|e| e.key == key)
-                && !matches!(e.phase, OverlayPhase::Leaving(_))
+                && !matches!(e.phase, OverlayPhase::Leaving(_) | OverlayPhase::Gone)
             {
                 e.phase = OverlayPhase::Leaving(0.0);
                 cx.notify();
@@ -379,7 +382,7 @@ impl Env {
         let open = entries
             .iter()
             .rev()
-            .filter(|e| !matches!(e.phase, OverlayPhase::Leaving(_)));
+            .filter(|e| !matches!(e.phase, OverlayPhase::Leaving(_) | OverlayPhase::Gone));
         let dismiss: Vec<Dismiss> = open.filter_map(|e| e.kind.dismiss()).collect();
         for dismiss in dismiss {
             dismiss(app);
@@ -475,6 +478,9 @@ impl Render for WidgetRoot {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let env = self.env.clone();
         let model = env.overlay();
+        model.update(cx, |s, _| {
+            s.entries.retain(|e| e.phase != OverlayPhase::Gone);
+        });
         let entries = model.read(cx).entries.clone();
         let viewport = cx.viewport();
         let dt = cx.frame_delta();
@@ -485,7 +491,7 @@ impl Render for WidgetRoot {
             let look = match e.phase {
                 OverlayPhase::Appearing | OverlayPhase::Pending(_) => Look::Entering,
                 OverlayPhase::Shown => Look::Shown,
-                OverlayPhase::Leaving(_) => Look::Leaving,
+                OverlayPhase::Leaving(_) | OverlayPhase::Gone => Look::Leaving,
             };
             match (&e.kind, e.phase) {
                 (_, OverlayPhase::Pending(_)) => {}
@@ -506,14 +512,17 @@ impl Render for WidgetRoot {
                 .resolve(None, MotionClass::Standard, PropertyKind::Appearance),
             MotionSpec::Instant
         );
-        model.update(cx, |s, _| {
-            s.entries.retain(|e| match e.phase {
-                OverlayPhase::Leaving(t) => !(instant || t + dt >= LEAVE_TIME),
-                _ => true,
-            });
+        model.update(cx, |s, cx| {
             for e in &mut s.entries {
                 e.phase = match (e.phase, &e.kind) {
+                    (OverlayPhase::Leaving(t), _) if instant || t + dt >= LEAVE_TIME => {
+                        // What waits for it to be gone is drawn with the frame
+                        // that is without it, neither before nor after.
+                        cx.notify();
+                        OverlayPhase::Gone
+                    }
                     (OverlayPhase::Leaving(t), _) => OverlayPhase::Leaving(t + dt),
+                    (OverlayPhase::Gone, _) => OverlayPhase::Gone,
                     (OverlayPhase::Pending(t), OverlayKind::Tooltip(tip)) => {
                         let t = t + dt;
                         if t >= tip.delay {

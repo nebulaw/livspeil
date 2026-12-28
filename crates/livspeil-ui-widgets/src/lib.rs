@@ -124,8 +124,8 @@ pub use segmented::{SEGMENT_INSET, SegmentedControl};
 pub use select::Select;
 pub use semantics::{NumericValue, Role, SemanticAction, Semantics, Toggled};
 pub use slider::{SLIDER_THUMB, Slider};
-pub use style::step_decimals;
 pub use style::{ClickFn, DISABLED_OPACITY};
+pub use style::{on_color, step_decimals};
 pub use tabs::{
     CLOSE_SIZE, FADE_WIDTH, TAB_INSET, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TABS_SCOPE, TabItem, Tabs,
 };

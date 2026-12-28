@@ -291,6 +291,24 @@ component_styles! {
         dim: f32 = 0.0, 0.0 to 1.0;
     }
 
+    /// The dock, and the board it expands to.
+    DockStyle, RawDock, "components.dock" {
+        /// Side of an app's icon, less when the row would be wider than the screen.
+        icon_size: f32 = 44.0, 16.0 to 128.0;
+        /// Space between two icons.
+        gap: f32 = 7.0, 0.0 to 64.0;
+        /// Space between the icons and the dock's edges, where the mark of an open app is.
+        pad: f32 = 7.0, 4.0 to 64.0;
+        /// Corner radius of the dock.
+        radius: f32 = 17.0, 0.0 to 100.0;
+        /// Space between the dock and the edge of the screen.
+        margin: f32 = 6.0, 0.0 to 100.0;
+        /// Icons in a row of the board; the dock's are in rows of as many while it is expanded.
+        columns: usize = 8, 3.0 to 24.0;
+        /// Rows of the board; more apps scroll.
+        rows: usize = 6, 1.0 to 24.0;
+    }
+
     /// Toasts: the notifications stacked at the bottom right.
     ToastStyle, RawToast, "components.toast" {
         /// Width of a toast, less in a narrow window.
@@ -337,6 +355,8 @@ pub struct Components {
     pub picker: PickerStyle,
     /// The launcher's panel.
     pub launcher: LauncherStyle,
+    /// The dock.
+    pub dock: DockStyle,
     /// Toasts.
     pub toast: ToastStyle,
 }
@@ -348,6 +368,7 @@ pub(crate) struct RawComponents {
     button: Option<RawButton>,
     picker: Option<RawPicker>,
     launcher: Option<RawLauncher>,
+    dock: Option<RawDock>,
     toast: Option<RawToast>,
 }
 
@@ -361,6 +382,9 @@ impl RawComponents {
         }
         if let Some(raw) = self.launcher {
             raw.apply(&mut styles.launcher, err)?;
+        }
+        if let Some(raw) = self.dock {
+            raw.apply(&mut styles.dock, err)?;
         }
         if let Some(raw) = self.toast {
             raw.apply(&mut styles.toast, err)?;
@@ -377,6 +401,7 @@ impl Components {
             ButtonStyle::settings(),
             PickerStyle::settings(),
             LauncherStyle::settings(),
+            DockStyle::settings(),
             ToastStyle::settings(),
         ]
         .concat()

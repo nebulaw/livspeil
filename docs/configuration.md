@@ -302,6 +302,7 @@ that is open. `[components.button]` is every button: how much a press shrinks
 it, and whether all of it or only its icon and words. `[components.picker]` is
 the rows of every picker (the launcher's, and Dream's lists in a dialog);
 `[components.launcher]` is the panel of the launcher (mod+Space);
+`[components.dock]` is the dock at the bottom and the board it expands to;
 `[components.toast]` is the notifications. `components.launcher.dim` is how
 dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
@@ -332,6 +333,13 @@ is `row_radius` plus the space around the rows.
 | `components.launcher.rows`             | 1 to 50       | 8       | Rows shown at once; more scroll.                                                |
 | `components.launcher.open_scale`       | 0.5 to 1      | 0.94    | The scale it opens from and closes to; 1 only fades.                            |
 | `components.launcher.dim`              | 0 to 1        | 0       | How dark the screen behind gets: 0 not at all, 1 black.                         |
+| `components.dock.icon_size`            | 16 to 128     | 44      | Side of an app's icon, less when the row would be wider than the screen.        |
+| `components.dock.gap`                  | 0 to 64       | 7       | Space between two icons.                                                        |
+| `components.dock.pad`                  | 4 to 64       | 7       | Space between the icons and the dock's edges, where the mark of an open app is. |
+| `components.dock.radius`               | 0 to 100      | 17      | Corner radius of the dock.                                                      |
+| `components.dock.margin`               | 0 to 100      | 6       | Space between the dock and the edge of the screen.                              |
+| `components.dock.columns`              | 3 to 24       | 8       | Icons in a row of the board; the dock's are in rows of as many while it is expanded. |
+| `components.dock.rows`                 | 1 to 24       | 6       | Rows of the board; more apps scroll.                                            |
 | `components.toast.width`               | 200 to 1000   | 340     | Width of a toast, less in a narrow window.                                      |
 | `components.toast.radius`              | 0 to 100      | 12      | Corner radius of a toast.                                                       |
 | `components.toast.pad_x`               | 0 to 100      | 12      | Space between a toast's sides and what it holds.                                |

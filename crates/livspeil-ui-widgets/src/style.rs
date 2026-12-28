@@ -96,7 +96,8 @@ pub(crate) fn indicator_border(theme: &Theme) -> Color {
 }
 
 /// Readable text on a filled color.
-pub(crate) fn on_color(c: Color) -> Color {
+#[must_use]
+pub fn on_color(c: Color) -> Color {
     if c.l > 0.72 {
         Color::oklch(0.16, 0.0, 0.0, 0.92)
     } else {

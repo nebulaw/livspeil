@@ -88,6 +88,12 @@ impl MenuPopup {
         !self.levels.is_empty()
     }
 
+    /// Whether the open menu is one of a menu bar's.
+    #[must_use]
+    pub fn is_of_bar(&self) -> bool {
+        self.is_open() && self.bar.is_some()
+    }
+
     /// Number of open levels (menu plus submenus).
     #[must_use]
     pub fn depth(&self) -> usize {

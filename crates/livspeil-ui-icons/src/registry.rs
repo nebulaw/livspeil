@@ -21,6 +21,8 @@ icons![
     // and the filled icon on.
     "boxicons-core": [
         "basic/bx-border-outer",
+        "basic/bx-chevron-down",
+        "basic/bx-chevron-up",
         "basic/bx-cursor-click",
         "basic/bx-eye-slash",
         "basic/bx-image",

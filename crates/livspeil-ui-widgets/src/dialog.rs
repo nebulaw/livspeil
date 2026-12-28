@@ -153,6 +153,7 @@ pub struct Dialog {
     width: Option<f32>,
     dismiss_on_scrim: bool,
     floating: bool,
+    bare: bool,
     open: bool,
     restore: Option<ElementId>,
     on_close: Option<PressFn>,
@@ -182,6 +183,7 @@ impl Dialog {
             width: None,
             dismiss_on_scrim: false,
             floating: false,
+            bare: false,
             open: false,
             restore: None,
             on_close: None,
@@ -222,6 +224,23 @@ impl Dialog {
     /// [`Dialog::floating`] for a dialog already made.
     pub fn set_floating(&mut self) {
         self.floating = true;
+    }
+
+    /// Be nothing to look at: no panel, no dimming, nothing that fades. The
+    /// content has all of the window to draw itself in, wherever it wants, and
+    /// what it does not cover takes the press that closes it. It is still
+    /// drawn for a fifth of a second after it closed ([`Dialog::is_drawn`]), to
+    /// go as it likes.
+    pub fn set_bare(&mut self) {
+        self.bare = true;
+    }
+
+    /// Whether its content is in the window: from when it opens until it is
+    /// gone.
+    #[must_use]
+    pub fn is_drawn(view: View<Dialog>, app: &App) -> bool {
+        let env = &view.read(app).env;
+        env.has_overlay(app, OverlayKey::Popup(view.id()))
     }
 
     /// Call `f` each time it closes, whatever closed it: before a button's or
@@ -469,9 +488,44 @@ fn scrim(theme: &Theme, floating: bool) -> Color {
     }
 }
 
+/// A [`Dialog::set_bare`]: its content over a scrim that is not seen.
+fn bare_layer(view: View<Dialog>, app: &App, leaving: bool) -> Element {
+    let d = view.read(app);
+    let vp = app.viewport();
+    let all = Rect::new(0.0, 0.0, vp.width, vp.height);
+    let content = d.content.as_ref().map(|(_, content)| content(app));
+    let panel = div()
+        .key("panel")
+        .name("dialog")
+        .absolute(all)
+        .key_context("Dialog")
+        .tab_index(-1)
+        .hit_test(false)
+        .children(content);
+    let mut wrap = div()
+        .key(layer_key(view))
+        .name("dialog-layer")
+        .absolute(all)
+        .hit_test(false);
+    if !leaving {
+        let scrim = div().key("scrim").name("dialog-scrim").absolute(all);
+        wrap = wrap
+            .child(scrim.tab_index(-1).on_pointer_down(move |_, cx| {
+                Dialog::pressed_beside(view, cx);
+                cx.stop_propagation();
+            }))
+            .focus_scope()
+            .on_action(core::CANCEL, move |cx| Dialog::cancel(view, cx));
+    }
+    wrap.child(d.semantics().apply(panel))
+}
+
 #[allow(clippy::too_many_lines)]
 fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
     let d = view.read(app);
+    if d.bare {
+        return vec![bare_layer(view, app, look == Look::Leaving)];
+    }
     let theme = app.theme();
     let m = metrics(theme);
     let c = theme.colors();
