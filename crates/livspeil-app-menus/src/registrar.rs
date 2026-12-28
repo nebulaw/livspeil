@@ -69,6 +69,14 @@ impl Registrar {
         }
     }
 
+    /// Everybody who registered something, each once.
+    pub(crate) fn owners(&self) -> Vec<String> {
+        let mut owners: Vec<String> = self.entries.iter().map(|e| e.owner.clone()).collect();
+        owners.sort();
+        owners.dedup();
+        owners
+    }
+
     /// `owner` left the bus.
     pub(crate) fn left(&mut self, owner: &str) {
         self.entries.retain(|e| e.owner != owner);

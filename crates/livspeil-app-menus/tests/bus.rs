@@ -5,7 +5,9 @@
 //! says. Skipped where there is no `dbus-daemon`.
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::fs::MetadataExt;
+use std::os::unix::net::UnixStream;
 use std::process::{Child, Command as Program, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
@@ -321,5 +323,90 @@ fn the_service_ends_with_the_shell() {
         woken.recv_timeout(SOON),
         Err(RecvTimeoutError::Disconnected),
         "its thread is still there"
+    );
+}
+
+/// Send the service a message with a flag that nobody knows, as any program
+/// may. zbus 5 reads no more of a connection after that (RUSTSEC-2026-0724).
+fn cut_off(daemon: &Daemon) {
+    let before = owner(daemon);
+    let path = daemon.address.strip_prefix("unix:path=").unwrap();
+    let mut bus = UnixStream::connect(path.split(',').next().unwrap()).unwrap();
+    let user = std::fs::metadata("/proc/self").unwrap().uid().to_string();
+    let user: String = user.bytes().map(|b| format!("{b:02x}")).collect();
+    write!(bus, "\0AUTH EXTERNAL {user}\r\n").unwrap();
+    let mut said = String::new();
+    BufReader::new(&bus).read_line(&mut said).unwrap();
+    assert!(said.starts_with("OK"), "{said}");
+    bus.write_all(b"BEGIN\r\n").unwrap();
+    let call = |to: &str, path: &str, name: &str| {
+        let call = zbus::Message::method_call(path, name).unwrap();
+        let call = call.destination(to).unwrap().interface(to).unwrap();
+        call.build(&()).unwrap().data().to_vec()
+    };
+    let hello = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "Hello");
+    bus.write_all(&hello).unwrap();
+    let mut odd = call(REGISTRAR, "/com/canonical/AppMenu/Registrar", "Odd");
+    odd[2] |= 0x40;
+    bus.write_all(&odd).unwrap();
+    let since = Instant::now();
+    loop {
+        let now = owner(daemon);
+        if now.is_some() && now != before {
+            return;
+        }
+        assert!(since.elapsed() < SOON, "it is not back");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+/// Who is the registrar.
+fn owner(daemon: &Daemon) -> Option<String> {
+    let bus = daemon.connect();
+    let answer = bus.call_method(
+        Some("org.freedesktop.DBus"),
+        "/org/freedesktop/DBus",
+        Some("org.freedesktop.DBus"),
+        "GetNameOwner",
+        &REGISTRAR,
+    );
+    answer.ok()?.body().deserialize().ok()
+}
+
+/// Another program can cut the service off the bus. It comes back, and knows
+/// the apps that are there: they need not register again.
+#[test]
+fn cut_off_it_comes_back() {
+    let Some(daemon) = Daemon::new() else { return };
+    let shell = Shell::new(&daemon);
+    let app = App::default();
+    let bus = offer(&daemon, &app);
+    register(&bus, 1, PATH);
+    shell.show(1, MenuPlace::Process(std::process::id()));
+    shell.hears(|m| matches!(first(m), Some((_, Rows::Waiting))));
+    for _ in 0..2 {
+        cut_off(&daemon);
+    }
+    let menus = shell.hears(|m| !m.is_empty());
+    let (file, _) = first(&menus.menus).unwrap();
+    shell.menus.ask(Command::Open(file));
+    shell.hears(|m| matches!(first(m), Some((_, Rows::Known(rows))) if rows.len() == 1));
+    // It quits, which is heard too.
+    bus.close().unwrap();
+    shell.hears(<[Row]>::is_empty);
+}
+
+/// The bus is gone: the service waits for another, and ends with the shell.
+#[test]
+fn it_ends_with_the_shell_without_a_bus_too() {
+    let Some(daemon) = Daemon::new() else { return };
+    let Shell { menus, woken } = Shell::new(&daemon);
+    drop(daemon);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(woken.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+    drop(menus);
+    assert_eq!(
+        woken.recv_timeout(SOON),
+        Err(RecvTimeoutError::Disconnected)
     );
 }

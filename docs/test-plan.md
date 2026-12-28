@@ -703,8 +703,8 @@ without the Xwayland binary.
 ## V. The menus of apps (D122)
 
 `crates/livspeil-app-menus`: `src/service/tests.rs` and `src/layout/tests.rs`
-(V1 to V14, V25 to V28), `tests/bus.rs` on a `dbus-daemon` of its own (V15 to V19, skipped
-without one); `crates/livspeil-ui-widgets/tests/menu_changes.rs` (V20 to V24, V29 to
+(V1 to V14, V25 to V28, V33), `src/connection.rs` (V36), `tests/bus.rs` on a
+`dbus-daemon` of its own (V15 to V19, V34, V35, skipped without one); `crates/livspeil-ui-widgets/tests/menu_changes.rs` (V20 to V24, V29 to
 V32).
 
 | # | Do | Expect |
@@ -741,6 +741,10 @@ V32).
 | V30 | A row comes in above the pointer between press and release: a click, and a press on the title let go on an item | Neither what was pressed nor what is there now is chosen; the menu stays |
 | V31 | Another menu opens over the bar's, then the bar's menus change | It is left alone |
 | V32 | A menu opened by a press and one that opened under a resting pointer, pressed (`Env::keys_return_to`) | Who watches the focus is never told that the keyboard is gone |
+| V33 | The bus is there again, with a menu open that is filled, one that is not, and an app registered | The menus are told as they were; all of it is asked for again; an answer from before is none; who left is forgotten |
+| V34 | Another program sends the service a message with a flag nobody knows, twice; a menu is opened; the app quits | It is the registrar again, the app need not register again, the menu is filled, and none when it is gone |
+| V35 | The bus is gone, then the shell ends | The service waits quietly, and its thread ends |
+| V36 | 40 connections that end at once, then one that lasts | The waits grow to 30 s, and begin anew |
 
 ## R. Local releases (D93)
 

@@ -20,12 +20,13 @@
 
 mod address;
 mod bus;
+mod connection;
 mod ends;
 mod layout;
 mod menu;
 mod registrar;
 mod service;
 
-pub use bus::{Bus, start};
+pub use connection::{Bus, start};
 pub use ends::{AppMenus, Command, Server, pair};
 pub use menu::{Item, ItemId, Keys, Row, Rows, WindowMenus};

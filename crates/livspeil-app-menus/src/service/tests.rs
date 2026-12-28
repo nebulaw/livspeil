@@ -426,3 +426,56 @@ fn an_app_that_renames_what_is_open_is_not_read_without_a_pause() {
     }
     assert!(waited > 10 * SETTLES_MOST, "{waited:?}");
 }
+
+/// Cut off the bus and back: what was on its way is asked for again, and apps
+/// that left meanwhile are found out.
+#[test]
+fn connected_again_it_asks_for_everything_again() {
+    let (mut service, effects) = shows(1, place(FILE));
+    let Some(Effect::Listen(tree, _)) = effects.first() else {
+        panic!("{effects:?}");
+    };
+    let tree = *tree;
+    let (read, _) = read_of(&service.step(Happened::Listening(tree))).unwrap();
+    let rows = vec![
+        submenu(tree, 1, Rows::Waiting),
+        submenu(tree, 2, Rows::Waiting),
+    ];
+    service.step(answer(read, rows.clone()));
+    let (asked, open) = (ItemId::new(tree, 1), ItemId::new(tree, 2));
+    service.step(Happened::Asked(Command::Open(asked)));
+    service.step(Happened::Asked(Command::Open(open)));
+    let filled = Happened::Prepared {
+        id: open,
+        result: Ok(()),
+    };
+    let (given_up, _) = read_of(&service.step(filled)).unwrap();
+    service.step(Happened::Registered {
+        owner: ":1.7".to_owned(),
+        window: 1,
+        path: FILE.to_owned(),
+    });
+
+    let effects = service.step(Happened::Connected);
+    assert_eq!(told(&effects), Some(&rows[..]), "they stay as they were");
+    let expected = [
+        Effect::FindProcess(":1.7".to_owned()),
+        Effect::Prepare(asked, at(FILE)),
+        Effect::Listen(tree, at(FILE)),
+    ];
+    assert_eq!(effects[..3], expected);
+    assert_eq!(effects.len(), 4);
+
+    // An answer to a read of before is none.
+    assert_eq!(service.step(answer(given_up, Vec::new())), []);
+    let (read, _) = read_of(&service.step(Happened::Listening(tree))).unwrap();
+    let effects = service.step(answer(read, rows));
+    let now = told(&effects).unwrap();
+    assert_eq!(now[1], submenu(tree, 2, Rows::Known(Vec::new())));
+    let gone = Happened::Process {
+        owner: ":1.7".to_owned(),
+        process: None,
+    };
+    service.step(gone);
+    assert_eq!(service.registrar.len(), 0);
+}

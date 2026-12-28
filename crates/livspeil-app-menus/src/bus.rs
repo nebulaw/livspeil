@@ -1,11 +1,10 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The service's thread and its place on the session bus. What is to be done
-//! is decided in `service.rs`; here it is done.
+//! The service's place on the session bus. What is to be done is decided in
+//! `service.rs`; here it is done, on the connection that `connection.rs` made.
 
 use std::io;
-use std::thread;
 use std::time::Duration;
 
 use async_channel::Sender;
@@ -15,10 +14,10 @@ use zbus::fdo::{DBusProxy, RequestNameFlags};
 use zbus::message::Header;
 use zbus::names::BusName;
 use zbus::zvariant::{ObjectPath, OwnedObjectPath, Value};
-use zbus::{Connection, Proxy, Task, connection};
+use zbus::{Connection, Proxy, Task};
 
 use crate::address::Address;
-use crate::ends::{AppMenus, Server, pair};
+use crate::ends::Server;
 use crate::layout::{self, Node, PROPERTIES};
 use crate::menu::{ItemId, Row};
 use crate::service::{Done, Effect, Happened, NoAnswer, Service};
@@ -30,58 +29,24 @@ const REGISTRAR_PATH: &str = "/com/canonical/AppMenu/Registrar";
 const MENUS: &str = "com.canonical.dbusmenu";
 
 /// How long an app has to answer.
-const ANSWERS: Duration = Duration::from_secs(2);
+pub(crate) const ANSWERS: Duration = Duration::from_secs(2);
 /// How many things that happened may wait; who has more is held up.
 const WAITING: usize = 64;
 
-/// Which bus.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Bus {
-    /// The one of the person's session.
-    Session,
-    /// The one at this address.
-    At(String),
+/// How a connection ended.
+pub(crate) enum Ended {
+    /// The shell is gone.
+    NobodyAsks,
+    /// It is closed, or reads no more.
+    CutOff,
 }
 
-/// Start the service, on a thread that ends with the [`AppMenus`]. `wake` is
-/// called there when there is something to [`AppMenus::hear`]. Without a bus
-/// it says so in the log, and there are no menus.
-///
-/// # Errors
-/// If there can be no thread.
-pub fn start(bus: Bus, wake: impl Fn() + Send + Sync + 'static) -> io::Result<AppMenus> {
-    let (menus, server) = pair(wake);
-    thread::Builder::new()
-        .name("app-menus".to_owned())
-        .spawn(move || {
-            if let Err(error) = async_io::block_on(connect(bus, server)) {
-                tracing::warn!(%error, "apps' menus are not shown");
-            }
-        })?;
-    Ok(menus)
-}
-
-/// Serve on `bus` until nobody asks any more.
-async fn connect(bus: Bus, server: Server) -> zbus::Result<()> {
-    let builder = match &bus {
-        Bus::Session => connection::Builder::session()?,
-        Bus::At(address) => connection::Builder::address(address.as_str())?,
-    };
-    // This thread does all the work of the connection.
-    let connection = builder
-        .method_timeout(ANSWERS)
-        .internal_executor(false)
-        .build()
-        .await?;
-    let work = async {
-        loop {
-            connection.executor().tick().await;
-        }
-    };
-    future::or(serve(&connection, &server), work).await
-}
-
-async fn serve(connection: &Connection, server: &Server) -> zbus::Result<()> {
+/// Be the registrar, and do what there is to do, until the connection ends.
+pub(crate) async fn serve(
+    connection: &Connection,
+    server: &Server,
+    service: &mut Service,
+) -> zbus::Result<Ended> {
     let (happened, happens) = async_channel::bounded(WAITING);
     let bus = DBusProxy::new(connection).await?;
     // First who leaves, and then who comes.
@@ -107,17 +72,26 @@ async fn serve(connection: &Connection, server: &Server) -> zbus::Result<()> {
         listening: None,
         reading: None,
     };
-    let mut service = Service::default();
-    loop {
-        let asked = async { server.commands.recv().await.ok().map(Happened::Asked) };
-        let Some(what) = future::or(asked, async { happens.recv().await.ok() }).await else {
-            return Ok(());
-        };
-        tracing::trace!(?what, "app menus");
-        for effect in service.step(what) {
-            hands.carry_out(effect, server).await;
+    let serve = async {
+        let mut what = Happened::Connected;
+        loop {
+            tracing::trace!(?what, "app menus");
+            for effect in service.step(what) {
+                hands.carry_out(effect, server).await;
+            }
+            let asked = async { server.commands.recv().await.ok().map(Happened::Asked) };
+            let next = future::or(asked, async { happens.recv().await.ok() }).await;
+            let Some(next) = next else {
+                return Ended::NobodyAsks;
+            };
+            what = next;
         }
-    }
+    };
+    let cut_off = async {
+        connection.closed().await;
+        Ended::CutOff
+    };
+    Ok(future::or(serve, cut_off).await)
 }
 
 /// Say when a program leaves the bus.

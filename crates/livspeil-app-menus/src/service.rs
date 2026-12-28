@@ -20,6 +20,8 @@ use pace::{Pace, Why};
 /// Something that happened.
 #[derive(Debug)]
 pub(crate) enum Happened {
+    /// There is a bus, for the first time or again.
+    Connected,
     /// The shell asked.
     Asked(Command),
     /// The app `owner` has menus for one of its windows.
@@ -152,6 +154,7 @@ impl Service {
     pub(crate) fn step(&mut self, happened: Happened) -> Vec<Effect> {
         let mut effects = Vec::new();
         match happened {
+            Happened::Connected => self.connected(&mut effects),
             Happened::Asked(command) => self.asked(command, &mut effects),
             Happened::Registered {
                 owner,
@@ -187,6 +190,24 @@ impl Service {
         self.look(&mut effects);
         self.tell(&mut effects);
         effects
+    }
+
+    /// Nothing that was to be done on the bus before is on its way any more,
+    /// and who left meanwhile was not heard: all of it is asked for again.
+    fn connected(&mut self, effects: &mut Vec<Effect>) {
+        let owners = self.registrar.owners().into_iter();
+        effects.extend(owners.map(Effect::FindProcess));
+        for (id, how) in &mut self.open {
+            if let (Opening::Asked | Opening::Silent, Some(address)) =
+                (*how, self.trees.address(id.tree))
+            {
+                *how = Opening::Asked;
+                effects.push(Effect::Prepare(*id, address.clone()));
+            }
+        }
+        if let Some(shown) = &mut self.shown {
+            (shown.menus, shown.told) = (None, None);
+        }
     }
 
     fn asked(&mut self, command: Command, effects: &mut Vec<Effect>) {

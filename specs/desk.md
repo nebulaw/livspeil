@@ -248,6 +248,12 @@ keyboard between its name and the Window menu. Who does what:
   happened, so this is to be done) and a thin layer that does it (`bus.rs`).
   Its two ends are channels: whole values out, of which only the last is kept,
   and commands in. A demo and the tests have the other end (`pair`).
+- **Its connection may end**: any program on the bus can cut this one off
+  (A125). It connects again (`connection.rs`), after 0.1 s and then less and
+  less often, 30 s at most, until one lasts for a minute. Apps are on the bus
+  all the while under the same names, so what they registered still holds and
+  the menus stay; who left meanwhile is found out, and what was on its way is
+  asked for again. An item chosen in that moment is not.
 - **Opening.** Many apps fill a menu only when it is opened, and Electron says
   that nothing changed when it has filled one. So on opening, the app is told
   and its menus are read again, whatever it answers. Until there is something
