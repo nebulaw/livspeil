@@ -448,7 +448,7 @@ design in `specs/desk.md`, reviewed by the owner once.
   December 28: the tile's values, Smoked Glass's first six apps, the manta
   and the Pad, A126); the shell draws the tile in the dock, the board and the
   launcher, and the manta opens Livspeil's menu at the left of the menubar
-  (both December 28, with their seat check next).
+  (both seat-verified in Eden 0.1.19).
 
 ### Track L: Livspeil
 
