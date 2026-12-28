@@ -134,6 +134,14 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Livspeil contributors"
 SPDX-License-Identifier = "MPL-2.0"
 
+# Livspeil's own icons, made in nebulaw/livspeil-icons (D124; catalogue.toml).
+# Using the marks to identify the project: TRADEMARKS.md.
+[[annotations]]
+path = ["assets/icons/brand/**", "assets/icons/apps/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Livspeil contributors"
+SPDX-License-Identifier = "MPL-2.0"
+
 [[annotations]]
 path = ["assets/icons/boxicons-core/**/*.svg", "assets/icons/boxicons-core/LICENSE"]
 precedence = "aggregate"

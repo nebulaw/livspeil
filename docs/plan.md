@@ -444,7 +444,10 @@ design in `specs/desk.md`, reviewed by the owner once.
   bar (D122, `specs/desk.md` 5b); all seat-verified in Eden 0.1.16. The dock
   (F14.2, D123, `specs/desk.md` 5c), with minimized windows, is seat-verified
   in Eden 0.1.17 candidate 2, and gets more rounds later; next: status and
-  controls (F14.3).
+  controls (F14.3). Livspeil's own icons have their foundation (D124,
+  December 28: the tile's values, Smoked Glass's first six apps, the manta
+  and the Pad, A126); the shell draws the tile in the dock and the launcher
+  next, and the manta opens Livspeil's menu in the menubar.
 
 ### Track L: Livspeil
 

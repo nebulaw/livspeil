@@ -16,5 +16,12 @@ publish.workspace = true
 # Coverage rasterizer (the one livspeil-ui-text uses for glyphs).
 zeno = "0.3"
 
+[dev-dependencies]
+# The catalogue of Livspeil's own icons, and its drawings and pictures.
+png = "0.18"
+resvg = { version = "0.51.0", default-features = false }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "1.2.2", default-features = false, features = ["std", "parse", "serde"] }
+
 [lints]
 workspace = true

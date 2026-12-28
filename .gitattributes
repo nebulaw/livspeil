@@ -5,3 +5,6 @@
 assets/icons/boxicons-core/** -text
 # Fonts and their licences ship byte-for-byte too (assets.lock checks them).
 assets/fonts/** -text
+# Livspeil's own icons are copied unchanged from the icon project (catalogue.toml).
+assets/icons/brand/** -text
+assets/icons/apps/** -text

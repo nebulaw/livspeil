@@ -64,13 +64,23 @@ components.
   it does, take one from the Boxicons set that says what it is about.**
   Colour alone never carries the meaning. Controls whose shape is a dot (a
   radio button, a port of the node canvas) are not status and stay.
-  Livspeil's own mark, the clover on the dock, is its and in no set (owner,
-  2026-12-28).
+  Livspeil's own marks, the manta and the dock's clover and Pad, are its
+  and in no set (owner, 2026-12-28).
   The workspace dots of the menubar say where you are, not a status, and
   stay too (owner, 2026-12-24).
   Why: a dot says that there is something and not what; the owner wants
   real icons or none.
   <!-- 2026-12-24: "drop the rule of having a single dot like thing for notifications or indicating status ... instead of creating that kind of minimal 'pseudo' icons, assess if we really need an icon there and then select from the boxicon set" -->
+- **An app is a raised tile with its picture on it. The shell draws the tile,
+  in code, under every app icon; the picture is only the object.** The tile is
+  the owner's raised tile (D124: its colours, superellipse corners, top
+  highlight, edge and shadow are in `assets/icons/catalogue.toml`). Livspeil's
+  styles are drawn for it, on the icon's whole canvas, with their own shadows;
+  an app's own logo is laid on it at 80 % of the side (84 % at 48 px and
+  below) with a small drop shadow. No picture carries a tile of its own, so
+  none is drawn twice. Each size is drawn for its size, never shrunk.
+  Why: every app looks sharp and of a piece, whoever drew its picture.
+  <!-- 2026-12-28: "that is the style exactly what I want for icons, so they look sharp and the application icons will be placed on those tiles"; "those tiles will be our code right and those tiles won't be just a image part right? ... applications are those tiles basically and their icon images put on that tile" -->
 
 ## Sizes
 
