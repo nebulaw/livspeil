@@ -101,9 +101,16 @@ icons![
         "filled/bx-window",
         "filled/bx-windows",
     ],
-    // Livspeil's mark; and Live's pointer on the seat, the edge drawn dark,
-    // the arrow light inside it.
-    "livspeil": ["lv-clover", "lv-pointer", "lv-pointer-edge"],
+    // Livspeil's marks: the clover of the dock and the manta (Glide, and
+    // Belly with its four dots); and Live's pointer on the seat, the edge drawn
+    // dark, the arrow light inside it.
+    "livspeil": [
+        "lv-clover",
+        "lv-manta",
+        "lv-manta-belly",
+        "lv-pointer",
+        "lv-pointer-edge",
+    ],
 ];
 
 /// An icon of the embedded set.
