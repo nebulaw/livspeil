@@ -11,10 +11,10 @@ with up to two parts:
   - the row: the apps you keep, then the others that are open;
   - the tab: there when the board is expanded; it shows all apps, or the search.
 
-The dock's tab is 10 by 10 and does not depend on what is pinned (owner,
+The dock's tab is 8 wide and 6 high and does not depend on what is pinned (owner,
 2026-12-28). Closed, the dock never wraps: it is one row, and its icons get
 smaller when it would be wider than the screen. Expanded, what does not fit the
-ten columns wraps into rows on them, and one light line parts them from the tab.
+eight columns wraps into rows on them, and one light line parts them from the tab.
 
   The dock     at the bottom, with the row; the Livspeil icon expands and
                collapses it, the search icon opens the search in the same tab.
@@ -603,9 +603,9 @@ function drawWindows() {
 /* One component. A board is a plate with up to two parts: a row of apps, and a
    tab that is there when the board is expanded and shows all apps or the
    search. What a board is follows from its setup, and there are two. Closed, the
-   dock is one row, however long. Expanded, its tab is always 10 by 10, and what
-   is longer than that wraps into rows on the same ten columns below it. */
-const DOCK = { place: "bottom", row: true, opens: "apps", cols: 10, rows: 10 };
+   dock is one row, however long. Expanded, its tab is always 8 by 6, and what is
+   longer than that wraps into rows on the same eight columns below it. */
+const DOCK = { place: "bottom", row: true, opens: "apps", cols: 8, rows: 6 };
 const LAUNCHER = { place: "float", row: false, opens: "search", cols: 11, rows: 8, lines: 8 };
 
 const PINS = ["files", "browser", "mail", "notes", "music", "photos", "calendar", "editor", "chat", "video", "settings", "x-maps"];
