@@ -1,0 +1,904 @@
+<!doctype html>
+<!--
+SPDX-FileCopyrightText: 2026 Livspeil contributors
+SPDX-License-Identifier: CC-BY-4.0
+
+Prototype: status and controls (F14.3), and Livspeil's own menu (F14.1).
+
+The menubar, left to right:
+
+  The mark     Livspeil's manta (Glide, owner 2026-12-28; Belly is the other
+               choice) where macOS has the Apple logo. It opens Livspeil's own
+               menu: About, Settings, Sleep, Restart, Shut Down, Lock Screen,
+               Log Out. "Log out" leaves the app's menu for it. Restart, Shut
+               Down and Log Out ask first and go ahead by themselves after
+               60 seconds, as on macOS.
+  The app      the front app's name and its menus (D122), as today.
+  Status       sound, network, Bluetooth (when something is connected) and the
+               battery (only on a computer that has one), then the date and time.
+
+The status items have two choices in the panel ("Status"):
+
+  One panel    the items are one button; it opens one panel with Wi-Fi and
+               Bluetooth on tiles, brightness and sound as sliders, and the
+               battery; each opens its own page in the panel.
+  A menu each  every item is its own button with its own menu (macOS without
+               Control Center); brightness gets its own item.
+
+What does not apply is left out, not dimmed: no battery or brightness on a
+desktop, no Wi-Fi list when Wi-Fi is off. The volume and brightness keys show
+the level near the item (or in the middle: a choice), and not at all while the
+panel shows that slider. Each comes from a system service through an adapter
+in livspeil-services (D112); here they are made up.
+
+The status icons are from Boxicons (MIT), as in the shell. The manta is drawn
+for Livspeil (livspeil-icons, marks/menubar). The battery is drawn here, so
+that it shows its level.
+
+Try: press the mark, the status items, F1/F2 (brightness), F10 (mute),
+F11/F12 (volume), and the buttons in the panel. The address can set the
+state, for example #mode=menus&open=net&machine=desktop.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Status prototype</title>
+<style>
+  @font-face {
+    font-family: "Dock UI";
+    src: local("Cal Sans Text UI"), local("CalSansTextUI"),
+         url("assets/fonts/cal-sans-ui/CalSansTextUIVF.ttf");
+    font-weight: 300 700;
+  }
+
+  /* The theme's own roles (crates/livspeil-ui-theme/src/tokens.rs, dark). */
+  :root {
+    --surface-0: oklch(0.10 0 0);
+    --surface-1: oklch(0.15 0 0);
+    --surface-2: oklch(0.19 0 0);
+    --surface-3: oklch(0.23 0 0);
+    --text: oklch(0.97 0 0 / 0.92);
+    --text-2: oklch(0.97 0 0 / 0.62);
+    --text-3: oklch(0.97 0 0 / 0.42);
+    --hairline: rgba(255, 255, 255, 0.06);
+    --edge-focused: rgba(255, 255, 255, 0.14);
+    --row: rgba(255, 255, 255, 0.10);
+    --accent: oklch(0.90 0 0);
+    --on-accent: oklch(0.16 0 0);
+    --ring: oklch(0.92 0 0 / 0.85);
+    --danger: oklch(0.66 0.20 25);
+    /* MotionProfile::SNAPPY */
+    --micro: 100ms;
+    --standard: 160ms;
+    --curve: cubic-bezier(0.2, 0.8, 0.2, 1);
+    --bar: 28px;
+    --mark: 20px;
+  }
+
+  * { box-sizing: border-box; margin: 0; }
+  html, body { height: 100%; }
+  body {
+    display: flex;
+    background: #000;
+    color: var(--text);
+    font: 400 13px/1.35 "Dock UI", system-ui, sans-serif;
+    overflow: hidden;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+  button { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: default; }
+  svg.g { width: 16px; height: 16px; fill: currentColor; flex: none; }
+
+  /* ---------- the desktop ---------- */
+
+  .stage { position: relative; flex: 1; min-width: 0; overflow: hidden; }
+  .ground {
+    position: absolute; inset: 0;
+    background:
+      radial-gradient(90% 80% at 78% 100%, #7a4a3c, transparent 65%),
+      radial-gradient(90% 90% at 12% 80%, #2c4a66, transparent 65%),
+      linear-gradient(#11151f, #2a2634);
+  }
+  .win {
+    position: absolute; left: 12%; top: 16%; width: 52%; height: 58%;
+    border-radius: 10px; background: var(--surface-1); overflow: hidden;
+    box-shadow: inset 0 0 0 1px var(--edge-focused), 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .win header { display: flex; align-items: center; height: 36px; padding: 0 12px; font-weight: 600; }
+  .win .list div { display: flex; justify-content: space-between; padding: 8px 14px; border-top: 1px solid var(--hairline); color: var(--text-2); }
+  .win .list b { font-weight: 500; color: var(--text); }
+
+  /* ---------- the menubar ---------- */
+
+  .menubar {
+    position: absolute; inset: 0 0 auto 0; height: var(--bar); z-index: 40;
+    display: flex; align-items: center; padding: 0 6px; background: #000;
+  }
+  /* No hover on the bar (owner, 2026-12-27): only an open menu lights its title. */
+  .title { height: 100%; padding: 0 10px; border-radius: 0 0 5px 5px; display: flex; align-items: center; gap: 4px; }
+  .title.app { font-weight: 600; }
+  .title.lit { background: var(--surface-2); }
+  .title.mark { padding: 0 9px; }
+  .title.mark svg { width: var(--mark); height: var(--mark); fill: currentColor; }
+  .status { margin-left: auto; display: flex; align-items: stretch; height: 100%; }
+  .status .title { padding: 0 7px; gap: 6px; }
+  .status .cluster { gap: 10px; padding: 0 9px; }
+  .pct { font-variant-numeric: tabular-nums; font-size: 12px; }
+  .clock { font-variant-numeric: tabular-nums; padding: 0 8px 0 10px; }
+  .battery { width: 26px; height: 13px; flex: none; }
+
+  /* ---------- menus (the same as the shell's) ---------- */
+
+  .menu {
+    position: absolute; z-index: 70; min-width: 220px; max-width: 320px; padding: 4px; outline: 0;
+    border-radius: 8px; background: var(--surface-1);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 14px 40px rgba(0, 0, 0, 0.5);
+  }
+  .menu div[role] { display: flex; gap: 28px; justify-content: space-between; align-items: center; height: 28px; padding: 0 12px; border-radius: 5px; }
+  .menu div.on { background: var(--row); }
+  .menu kbd { font: inherit; color: var(--text-3); white-space: nowrap; }
+  .menu hr { border: 0; height: 1px; margin: 4px 0; background: rgba(255, 255, 255, 0.10); }
+
+  /* ---------- the controls ---------- */
+
+  .pop {
+    position: absolute; z-index: 70; width: 320px; padding: 8px; outline: 0;
+    border-radius: 12px; background: var(--surface-1);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 14px 40px rgba(0, 0, 0, 0.5);
+    display: flex; flex-direction: column; gap: 8px;
+  }
+  .pop[hidden], .menu[hidden] { display: none; }
+  .head { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 4px 0 8px; font-weight: 600; }
+  .head .back { width: 24px; height: 24px; display: grid; place-items: center; border-radius: 6px; margin-left: -6px; color: var(--text-2); }
+  .head .grow { flex: 1; }
+  .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .tile { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px; border-radius: 10px; background: var(--surface-2); text-align: left; }
+  .tile .round { width: 28px; height: 28px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--surface-3); }
+  .tile .round.on { background: var(--accent); color: var(--on-accent); }
+  .tile .words { min-width: 0; flex: 1; text-align: left; }
+  .tile b, .card b { display: block; font-weight: 600; }
+  .tile small, .card small { display: block; color: var(--text-2); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .card { display: flex; flex-direction: column; gap: 8px; padding: 10px; border-radius: 10px; background: var(--surface-2); }
+  .card .top { display: flex; align-items: center; justify-content: space-between; }
+  .more { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
+  .slider { position: relative; height: 26px; border-radius: 13px; background: var(--surface-3); overflow: hidden; touch-action: none; }
+  .slider .fill { position: absolute; inset: 0 auto 0 0; min-width: 26px; border-radius: 13px; background: var(--accent); }
+  .slider svg { position: absolute; left: 5px; top: 5px; color: var(--on-accent); }
+  .rows { display: flex; flex-direction: column; }
+  .rows .lab { padding: 6px 8px 4px; color: var(--text-3); font-size: 12px; }
+  .row { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: 6px; text-align: left; }
+  .row:hover, .row.on { background: var(--row); }
+  .row .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .row .note { color: var(--text-3); font-size: 12px; }
+  .row .tick { width: 16px; }
+  .rule { height: 1px; background: rgba(255, 255, 255, 0.10); margin: 0 4px; }
+  .foot { height: 30px; padding: 0 8px; border-radius: 6px; text-align: left; color: var(--text-2); }
+  .foot:hover { background: var(--row); color: var(--text); }
+  .big { padding: 4px 8px; }
+  .big b { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .big small { display: block; color: var(--text-2); }
+  .switch { width: 34px; height: 20px; flex: none; border-radius: 10px; background: var(--surface-3); position: relative; transition: background var(--micro); }
+  .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-2); transition: transform var(--micro) var(--curve), background var(--micro); }
+  .switch[aria-checked="true"] { background: var(--accent); }
+  .switch[aria-checked="true"]::after { transform: translateX(14px); background: var(--on-accent); }
+  .low { color: var(--danger); }
+
+  /* ---------- the level, shown by the keys ---------- */
+
+  .osd {
+    position: absolute; z-index: 75; display: flex; align-items: center; gap: 10px; padding: 10px 12px;
+    border-radius: 12px; background: var(--surface-1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 14px 40px rgba(0, 0, 0, 0.5);
+    transition: opacity var(--standard); opacity: 0; pointer-events: none;
+  }
+  .osd.shown { opacity: 1; transition-duration: 0s; }
+  .osd.near { top: calc(var(--bar) + 6px); right: 8px; width: 240px; }
+  .osd.middle { left: 50%; bottom: 14%; transform: translateX(-50%); width: 200px; flex-direction: column; padding: 18px 16px 16px; }
+  .osd.middle svg { width: 40px; height: 40px; }
+  .osd .track { flex: 1; align-self: stretch; height: 6px; margin: auto 0; border-radius: 3px; background: var(--surface-3); overflow: hidden; }
+  .osd.middle .track { flex: none; width: 100%; }
+  .osd .track i { display: block; height: 100%; background: var(--accent); }
+
+  /* ---------- about, asking, and the screen going away ---------- */
+
+  .dialog {
+    position: absolute; z-index: 80; left: 50%; top: 32%; transform: translateX(-50%); width: 340px; padding: 20px;
+    border-radius: 12px; background: var(--surface-1); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10), 0 24px 60px rgba(0, 0, 0, 0.55);
+    display: flex; flex-direction: column; gap: 10px; text-align: center;
+  }
+  .dialog[hidden], .away[hidden] { display: none; }
+  .dialog h2 { font-size: 15px; font-weight: 600; }
+  .dialog p { color: var(--text-2); line-height: 1.5; }
+  .dialog .mark-big { width: 72px; height: 72px; margin: 4px auto; fill: var(--text); }
+  .dialog dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; text-align: left; margin-top: 6px; }
+  .dialog dt { color: var(--text-3); text-align: right; }
+  .buttons { display: flex; gap: 8px; margin-top: 6px; }
+  .buttons button { flex: 1; height: 30px; border-radius: 8px; background: var(--surface-3); }
+  .buttons button.main { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .away { position: absolute; inset: 0; z-index: 95; display: grid; place-items: center; background: #000; color: var(--text-2); transition: opacity var(--standard); }
+  .away.locked { background: rgba(0, 0, 0, 0.55); backdrop-filter: blur(30px); color: var(--text); text-align: center; }
+  .away .time { font-size: 64px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .away button { margin-top: 14px; padding: 6px 14px; border-radius: 8px; background: var(--surface-3); }
+
+  button:focus-visible, .pop:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+
+  /* ---------- the prototype's own panel ---------- */
+
+  .panel { width: 296px; flex: none; display: flex; flex-direction: column; background: var(--surface-1); border-left: 1px solid rgba(255, 255, 255, 0.08); }
+  .panel .scroll { flex: 1; overflow: auto; padding: 14px 16px 20px; scrollbar-width: thin; scrollbar-color: var(--surface-3) transparent; }
+  .panel h2 { font-size: 13px; font-weight: 600; margin: 20px 0 8px; }
+  .panel h2:first-child { margin-top: 0; }
+  .panel p { color: var(--text-3); font-size: 12px; line-height: 1.45; margin-bottom: 8px; }
+  .set { margin-bottom: 12px; }
+  .set .lab { display: flex; justify-content: space-between; color: var(--text-2); margin-bottom: 5px; }
+  .seg { display: flex; padding: 2px; border-radius: 8px; background: var(--surface-0); }
+  .seg button { flex: 1 1 auto; min-height: 26px; padding: 0 4px; white-space: nowrap; border-radius: 6px; color: var(--text-2); }
+  .seg button[aria-checked="true"] { background: var(--surface-3); color: var(--text); }
+  .set input[type="range"] { width: 100%; accent-color: oklch(0.9 0 0); }
+  .keys { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
+  .keys button { height: 28px; border-radius: 6px; background: var(--surface-3); color: var(--text-2); }
+</style>
+</head>
+<body>
+<main class="stage" id="stage">
+  <div class="ground"></div>
+  <section class="win" aria-label="Files">
+    <header>Documents</header>
+    <div class="list">
+      <div><b>Notes for the trip</b><span>Today</span></div>
+      <div><b>Garden plan</b><span>Yesterday</span></div>
+      <div><b>Receipts</b><span>12 Dec</span></div>
+      <div><b>Photos to print</b><span>3 Dec</span></div>
+    </div>
+  </section>
+
+  <nav class="menubar" id="bar" aria-label="Menubar">
+    <button class="title mark" id="mark" aria-label="Livspeil" aria-haspopup="menu"></button>
+    <button class="title app" data-menu="app">Files</button>
+    <button class="title" data-menu="file">File</button>
+    <button class="title" data-menu="edit">Edit</button>
+    <button class="title" data-menu="view">View</button>
+    <button class="title" data-menu="window">Window</button>
+    <div class="status" id="status"></div>
+    <button class="title clock" id="clock" aria-label="Date and time"></button>
+  </nav>
+
+  <div class="menu" id="menu" role="menu" tabindex="-1" hidden></div>
+  <div class="pop" id="pop" role="dialog" tabindex="-1" hidden></div>
+  <div class="osd" id="osd" aria-live="polite"></div>
+  <div class="dialog" id="dialog" role="alertdialog" hidden></div>
+  <div class="away" id="away" hidden></div>
+</main>
+
+<aside class="panel" aria-label="Prototype settings"><div class="scroll" id="settings"></div></aside>
+
+<script>
+const ICONS = {
+"wifi": "<path d=\"M10 19c0 1.1.89 2 2 2s2-.9 2-2-.9-2-2-2-2 .9-2 2M17.66 15.39c-1.51-1.51-3.52-2.34-5.66-2.34s-4.15.83-5.66 2.34l1.41 1.41c1.13-1.13 2.64-1.76 4.24-1.76s3.11.62 4.24 1.76l1.41-1.41Z\"/><path d=\"M20.49 12.57C18.22 10.3 15.21 9.05 12 9.05s-6.22 1.25-8.49 3.52l1.42 1.41c1.89-1.89 4.4-2.93 7.07-2.93s5.18 1.04 7.07 2.93z\"/><path d=\"M.69 9.69 2.1 11.1C4.74 8.46 8.26 7 12 7s7.25 1.46 9.9 4.1l1.41-1.41C20.29 6.67 16.27 5 12 5S3.71 6.66.69 9.69\"/>",
+"wifi-2": "<path d=\"M10 19c0 1.1.89 2 2 2s2-.9 2-2-.9-2-2-2-2 .9-2 2M17.66 15.44c-1.51-1.51-3.52-2.34-5.66-2.34s-4.15.83-5.66 2.34l1.41 1.41c1.13-1.13 2.64-1.76 4.24-1.76s3.11.62 4.24 1.76l1.41-1.41Z\"/><path d=\"M4.93 13.98c1.89-1.89 4.4-2.93 7.07-2.93s5.18 1.04 7.07 2.93l1.42-1.41C18.22 10.3 15.21 9.05 12 9.05s-6.22 1.25-8.49 3.52z\"/>",
+"wifi-1": "<path d=\"m12,17c-1.1,0-2,.9-2,2,0,1.1.89,2,2,2s2-.9,2-2-.9-2-2-2Z\"/><path d=\"m6.34,15.44l1.41,1.41c1.13-1.13,2.64-1.76,4.24-1.76s3.11.62,4.24,1.76l1.41-1.41c-1.51-1.51-3.52-2.34-5.66-2.34s-4.14.83-5.66,2.34Z\"/>",
+"wifi-0": "<path d=\"m12,17c-1.1,0-2,.9-2,2,0,1.1.89,2,2,2s2-.9,2-2-.9-2-2-2Z\"/>",
+"wifi-slash": "<path d=\"M12 21c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2a2 2 0 0 0 2 2M.69 9.69 2.1 11.1c.81-.81 1.72-1.5 2.68-2.08L3.32 7.56C2.38 8.17 1.5 8.87.69 9.68ZM21.9 11.1l1.41-1.41A15.9 15.9 0 0 0 12 5c-1.66 0-3.28.28-4.82.77L2.71 1.29 1.3 2.7l20 20 1.41-1.41-5.47-5.47.42-.42a7.9 7.9 0 0 0-2.58-1.73l-2.59-2.59c2.49.12 4.81 1.13 6.58 2.91l1.42-1.41A11.92 11.92 0 0 0 12 9.06c-.49 0-.96.04-1.44.1L8.79 7.39a13.919 13.919 0 0 1 13.1 3.72ZM3.51 12.57l1.42 1.41c.83-.83 1.79-1.49 2.83-1.98l-1.49-1.49c-1 .54-1.92 1.23-2.75 2.06ZM6.34 15.39l1.41 1.41c.87-.87 1.97-1.44 3.15-1.66l-1.62-1.62c-1.09.39-2.1 1.02-2.94 1.86Z\"/>",
+"ethernet": "<path d=\"m21,5H3c-.55,0-1,.45-1,1v8c0,.55.45,1,1,1h2v1c0,.55.45,1,1,1h2v1c0,.55.45,1,1,1h6c.55,0,1-.45,1-1v-1h2c.55,0,1-.45,1-1v-1h2c.55,0,1-.45,1-1V6c0-.55-.45-1-1-1Zm-1,8h-2c-.55,0-1,.45-1,1v1h-2c-.55,0-1,.45-1,1v1h-4v-1c0-.55-.45-1-1-1h-2v-1c0-.55-.45-1-1-1h-2v-6h16v6Z\"/><path d=\"M6 8H8V11H6z\"/><path d=\"M9.33 8H11.33V11H9.33z\"/><path d=\"M12.67 8H14.67V11H12.67z\"/><path d=\"M16 8H18V11H16z\"/>",
+"volume-full": "<path d=\"m4,17h2.7l5.75,3.83c.17.11.36.17.55.17.16,0,.32-.04.47-.12.33-.17.53-.51.53-.88V4c0-.37-.2-.71-.53-.88-.32-.17-.72-.15-1.03.05l-5.75,3.83h-2.7c-1.1,0-2,.9-2,2v6c0,1.1.9,2,2,2Zm0-8h3s.06-.02.09-.02c.06,0,.13-.02.19-.04.07-.02.13-.04.19-.08.03-.01.06-.02.08-.03l4.45-2.96v12.26l-4.45-2.96s-.06-.02-.08-.03c-.06-.03-.12-.06-.19-.08-.06-.02-.13-.03-.19-.04-.03,0-.06-.02-.09-.02h-3v-6Z\"/><path d=\"m22,12c0-4.09-2.47-7.61-6-9.16v2.24c2.39,1.39,4,3.96,4,6.92s-1.61,5.53-4,6.92v2.24c3.53-1.55,6-5.07,6-9.16Z\"/><path d=\"m18,12c0-1.77-.78-3.36-2-4.46v8.92c1.22-1.1,2-2.69,2-4.46Z\"/>",
+"volume-low": "<path d=\"m4,17h2.7l5.75,3.83c.17.11.36.17.55.17.16,0,.32-.04.47-.12.33-.17.53-.51.53-.88V4c0-.37-.2-.71-.53-.88-.32-.17-.72-.16-1.03.05l-5.75,3.83h-2.7c-1.1,0-2,.9-2,2v6c0,1.1.9,2,2,2Zm0-8h3s.06-.02.09-.02c.07,0,.13-.02.19-.04.07-.02.13-.04.19-.08.03-.01.06-.02.08-.03l4.45-2.96v12.26l-4.45-2.96s-.06-.02-.08-.03c-.06-.03-.12-.06-.19-.08-.07-.02-.13-.03-.2-.04-.03,0-.06-.02-.09-.02h-3v-6Z\"/><path d=\"m18,12c0-1.77-.78-3.36-2-4.46v8.92c1.22-1.1,2-2.69,2-4.46Z\"/>",
+"volume": "<path d=\"m4,17h2.7l5.75,3.83c.17.11.36.17.55.17.16,0,.32-.04.47-.12.33-.17.53-.51.53-.88V4c0-.37-.2-.71-.53-.88-.32-.17-.72-.15-1.03.05l-5.75,3.83h-2.7c-1.1,0-2,.9-2,2v6c0,1.1.9,2,2,2Zm0-8h3s.06-.02.09-.02c.06,0,.13-.02.19-.04.07-.02.13-.04.19-.08.03-.01.06-.02.08-.03l4.45-2.96v12.26l-4.45-2.96s-.06-.02-.08-.03c-.06-.03-.12-.06-.19-.08-.06-.02-.13-.03-.19-.04-.03,0-.06-.02-.09-.02h-3v-6Z\"/>",
+"volume-mute": "<path d=\"m22,12c0-4.09-2.47-7.61-6-9.16v2.24c2.39,1.39,4,3.96,4,6.92,0,1.85-.64,3.54-1.69,4.89l-1.42-1.42c.7-.98,1.12-2.17,1.12-3.47,0-1.77-.78-3.36-2-4.46v7.05l-2-2V4c0-.37-.2-.71-.53-.88-.32-.17-.72-.15-1.03.05l-4.72,3.15L2.71,1.29l-1.41,1.41,20,20,1.41-1.41-2.98-2.98c1.41-1.72,2.27-3.92,2.27-6.32Zm-10-1.41l-2.83-2.83,2.83-1.89v4.72Z\"/><path d=\"m12,18.13l-4.45-2.96s-.06-.02-.08-.03c-.06-.03-.12-.06-.19-.08-.07-.02-.13-.03-.2-.04-.03,0-.06-.02-.09-.02h-3v-6h.76l-1.73-1.73c-.61.34-1.02.99-1.02,1.73v6c0,1.1.9,2,2,2h2.7l5.75,3.83c.17.11.36.17.55.17.16,0,.32-.04.47-.12.33-.17.53-.51.53-.88v-1.76l-2-2v1.89Z\"/>",
+"bluetooth": "<path d=\"M19 7.47a.97.97 0 0 0-.46-.81l-7-4.5c-.31-.2-.7-.21-1.02-.04-.32.18-.52.51-.52.88v6.42L5.59 6.2 4.41 7.82 10 11.9v.21l-5.59 4.08 1.18 1.62L10 14.59v6.42c0 .37.2.7.52.88a1 1 0 0 0 1.02-.04l7-4.5c.28-.18.45-.48.46-.81 0-.33-.14-.64-.41-.84l-5.05-3.69 5.05-3.69c.27-.19.42-.51.41-.84Zm-2.77 8.98L12 19.17v-5.81zM12 10.65V4.84l4.23 2.72z\"/>",
+"sun": "<path d=\"M12 17.01c2.76 0 5.01-2.25 5.01-5.01S14.76 6.99 12 6.99 6.99 9.24 6.99 12s2.25 5.01 5.01 5.01M12 9c1.66 0 3.01 1.35 3.01 3.01s-1.35 3.01-3.01 3.01-3.01-1.35-3.01-3.01S10.34 9 12 9M13 19h-2v3h2v-3M13 2h-2v3h2V2M2 11h3v2H2zM19 11h3v2h-3zM4.22 18.36l.71.71.71.71 1.06-1.06 1.06-1.06-.71-.71-.71-.71-1.06 1.06zM19.78 5.64l-.71-.71-.71-.71-1.06 1.06-1.06 1.06.71.71.71.71 1.06-1.06zM7.76 6.34 6.7 5.28 5.64 4.22l-.71.71-.71.71L5.28 6.7l1.06 1.06.71-.71zM16.24 17.66l1.06 1.06 1.06 1.06.71-.71.71-.71-1.06-1.06-1.06-1.06-.71.71z\"/>",
+"sun-dim": "<path d=\"M6.99 12c0 2.76 2.25 5.01 5.01 5.01s5.01-2.25 5.01-5.01S14.76 6.99 12 6.99 6.99 9.24 6.99 12M12 8.99c1.66 0 3.01 1.35 3.01 3.01s-1.35 3.01-3.01 3.01S8.99 13.66 8.99 12 10.34 8.99 12 8.99M13 19h-2v2h2v-2M11 5h2V3h-2v2M3 11h2v2H3zM19 11h2v2h-2zM4.93 17.66l.71.7.7.71.71-.71.71-.7-.71-.71-.71-.71-.7.71zM17.66 4.93l-.71.71-.71.7.71.71.71.71.7-.71.71-.71-.71-.7zM4.93 6.34l.71.71.7.71.71-.71.71-.71-.71-.7-.71-.71-.7.71zM17.66 19.07l.7-.71.71-.7-.71-.71-.7-.71-.71.71-.71.71.71.7z\"/>",
+"headphone": "<path d=\"m12,3C6.49,3,2,7.49,2,13v6c0,.55.45,1,1,1h3c.55,0,1-.45,1-1v-5c0-.55-.45-1-1-1h-2c0-4.41,3.59-8,8-8s8,3.59,8,8h-2c-.55,0-1,.45-1,1v5c0,.55.45,1,1,1h3c.55,0,1-.45,1-1v-6c0-5.51-4.49-10-10-10Z\"/>",
+"speaker": "<path d=\"m6,22h12c1.1,0,2-.9,2-2V4c0-1.1-.9-2-2-2H6c-1.1,0-2,.9-2,2v16c0,1.1.9,2,2,2Zm0-18h12v16H6V4Z\"/><path d=\"m12,11c-2.21,0-4,1.79-4,4s1.79,4,4,4,4-1.79,4-4-1.79-4-4-4Zm0,6c-1.1,0-2-.9-2-2s.9-2,2-2,2,.9,2,2-.9,2-2,2Z\"/><path d=\"M12 5A2 2 0 1 0 12 9 2 2 0 1 0 12 5z\"/>",
+"monitor": "<path d=\"m3.5,18h7.5v2h-3v2h8v-2h-3v-2h7.5c.83,0,1.5-.67,1.5-1.5V4.5c0-.83-.67-1.5-1.5-1.5H3.5c-.83,0-1.5.67-1.5,1.5v12c0,.83.67,1.5,1.5,1.5Zm.5-13h16v11H4V5Z\"/>",
+"laptop": "<path d=\"M21 17V6c0-1.1-.9-2-2-2H5c-1.1 0-2 .9-2 2v11c0 .37.11.7.28 1H2v2h20v-2h-1.28c.17-.3.28-.63.28-1M5 6h14v11-1H5z\"/>",
+"check": "<path d=\"M9 15.59 4.71 11.3 3.3 12.71l5 5c.2.2.45.29.71.29s.51-.1.71-.29l11-11-1.41-1.41L9.02 15.59Z\"/>",
+"chevron-right": "<path d=\"m9.71 17.71 5.7-5.71-5.7-5.71-1.42 1.42 4.3 4.29-4.3 4.29z\"/>",
+"chevron-left": "<path d=\"M14.29 6.29 8.59 12l5.7 5.71 1.42-1.42-4.3-4.29 4.3-4.29z\"/>",
+"lock": "<path d=\"M6 22h12c1.1 0 2-.9 2-2v-9c0-1.1-.9-2-2-2h-1V7c0-2.76-2.24-5-5-5S7 4.24 7 7v2H6c-1.1 0-2 .9-2 2v9c0 1.1.9 2 2 2M9 7c0-1.65 1.35-3 3-3s3 1.35 3 3v2H9zm-3 4h12v9H6z\"/>",
+"bolt": "<path d=\"m19,9h-5V3c0-.43-.28-.82-.69-.95-.41-.13-.86.01-1.12.36L4.19,13.41c-.22.3-.25.71-.08,1.04.17.34.52.55.89.55h5v6c0,.43.28.82.69.95.1.03.21.05.31.05.31,0,.62-.15.81-.41l8-11c.22-.3.25-.71.08-1.04-.17-.34-.52-.55-.89-.55Zm-7,8.92v-3.92c0-.55-.45-1-1-1h-4.04l5.04-6.92v3.92c0,.55.45,1,1,1h4.04l-5.04,6.92Z\"/>",
+"manta": "<path d=\"M 12.75 8.15 C 12.75 7.2 12.95 5.9 13.55 5.55 C 14.15 5.25 14.6 5.9 14.4 6.7 C 14.3 7.2 14.15 7.6 14.05 7.95 C 16.9 7.15 21 8.7 23.45 13.05 C 21 12.65 17.7 13.25 15.2 15.6 C 14.3 16.45 13.55 17.1 13.05 17.5 C 13.35 19 13.95 20.4 13.95 21.7 C 13.95 22.35 13.05 22.4 12.95 21.75 C 12.8 20.6 12.25 19 10.95 17.5 C 10.45 17.1 9.7 16.45 8.8 15.6 C 6.3 13.25 3 12.65 0.55 13.05 C 3 8.7 7.1 7.15 9.95 7.95 C 9.85 7.6 9.7 7.2 9.6 6.7 C 9.4 5.9 9.85 5.25 10.45 5.55 C 11.05 5.9 11.25 7.2 11.25 8.15 Z\"/>",
+"manta-belly": "<path d=\"M 12.75 8.15 C 12.75 7.2 12.95 5.9 13.55 5.55 C 14.15 5.25 14.6 5.9 14.4 6.7 C 14.3 7.2 14.15 7.6 14.05 7.95 C 16.9 7.15 21 8.7 23.45 13.05 C 21 12.65 17.7 13.25 15.2 15.6 C 14.3 16.45 13.55 17.1 13.05 17.5 C 13.35 19 13.95 20.4 13.95 21.7 C 13.95 22.35 13.05 22.4 12.95 21.75 C 12.8 20.6 12.25 19 10.95 17.5 C 10.45 17.1 9.7 16.45 8.8 15.6 C 6.3 13.25 3 12.65 0.55 13.05 C 3 8.7 7.1 7.15 9.95 7.95 C 9.85 7.6 9.7 7.2 9.6 6.7 C 9.4 5.9 9.85 5.25 10.45 5.55 C 11.05 5.9 11.25 7.2 11.25 8.15 Z M 11.62 10.45 A 0.92 0.92 0 1 0 9.78 10.45 A 0.92 0.92 0 1 0 11.62 10.45 Z M 11.62 13.05 A 0.92 0.92 0 1 0 9.78 13.05 A 0.92 0.92 0 1 0 11.62 13.05 Z M 14.22 10.45 A 0.92 0.92 0 1 0 12.38 10.45 A 0.92 0.92 0 1 0 14.22 10.45 Z M 14.22 13.05 A 0.92 0.92 0 1 0 12.38 13.05 A 0.92 0.92 0 1 0 14.22 13.05 Z\"/>"
+};
+
+const $ = (id) => document.getElementById(id);
+const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
+const glyph = (name, cls = "g") => `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
+
+/* ---------- what the system says (made up; the services' adapters in the product) ---------- */
+
+const NETWORKS = [
+  { name: "Harbour", bars: 3, lock: true, known: true },
+  { name: "Harbour 5G", bars: 2, lock: true, known: true },
+  { name: "Lindgren Café", bars: 2, lock: false, known: false },
+  { name: "Station-4F", bars: 1, lock: true, known: false },
+];
+const DEVICES = [
+  { name: "WH-1000XM5", kind: "headphone", on: true, sound: true },
+  { name: "MX Master 3S", kind: "mouse", on: true },
+  { name: "Keychron K2", kind: "keyboard", on: false },
+];
+const OUTPUTS = {
+  laptop: [{ id: "built-in", name: "Speakers" }],
+  desktop: [{ id: "line", name: "Line out" }, { id: "monitor", name: "Monitor (DisplayPort)" }],
+};
+
+const s = {
+  mark: "glide", mode: "panel", machine: "laptop",
+  battery: 76, charging: false, percent: false,
+  net: "wifi", wifi: true, joined: "Harbour", joining: null,
+  bt: true, btInBar: "connected",
+  volume: 0.56, muted: false, output: "built-in",
+  brightness: 0.72, level: "near",
+};
+
+const outputs = () => [...OUTPUTS[s.machine], ...DEVICES.filter((d) => d.on && d.sound && s.bt).map((d) => ({ id: d.name, name: d.name }))];
+const hasBattery = () => s.machine === "laptop";
+const hasBrightness = () => s.machine === "laptop";
+const connected = () => DEVICES.filter((d) => d.on && s.bt);
+
+/* ---------- the glyphs that show a state ---------- */
+
+function wifiGlyph() {
+  if (s.net === "wired") return "ethernet";
+  if (s.net === "offline" || !s.wifi || !s.joined) return "wifi-slash";
+  const bars = NETWORKS.find((n) => n.name === s.joined)?.bars ?? 3;
+  return ["wifi-0", "wifi-1", "wifi-2", "wifi"][bars];
+}
+function volumeGlyph(v = s.muted ? 0 : s.volume) {
+  return v === 0 ? "volume-mute" : v < 0.34 ? "volume" : v < 0.67 ? "volume-low" : "volume-full";
+}
+function batteryGlyph() {
+  const w = Math.max(1.5, 17 * s.battery / 100);
+  const low = s.battery <= 10 && !s.charging;
+  const bolt = s.charging ? `<path d="M12.4 1.6 7.6 7.6h3.6l-1 4.8 4.8-6h-3.6z" fill="currentColor" stroke="#000" stroke-width="1.2" paint-order="stroke"/>` : "";
+  return `<svg class="battery" viewBox="0 0 26 13" aria-hidden="true">
+    <rect x="0.75" y="0.75" width="21.5" height="11.5" rx="3.2" fill="none" stroke="currentColor" stroke-opacity="0.5" stroke-width="1.1"/>
+    <rect x="23.4" y="4.2" width="1.8" height="4.6" rx="0.9" fill="currentColor" fill-opacity="0.5"/>
+    <rect x="2.6" y="2.6" width="${w}" height="7.8" rx="1.6" fill="${low ? "var(--danger)" : "currentColor"}"/>${bolt}</svg>`;
+}
+function batteryWords() {
+  if (s.charging) return s.battery >= 100 ? "Fully charged" : `Charging, full in ${Math.ceil((100 - s.battery) * 0.9)} min`;
+  const min = Math.round(s.battery * 3.1);
+  return min < 60 ? `${min} min left` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min left`;
+}
+function networkWords() {
+  if (s.net === "wired") return "Wired, 1 Gb/s";
+  if (!s.wifi) return "Off";
+  if (s.joining) return `Joining ${s.joining}…`;
+  if (s.net === "offline") return "Not connected";
+  return s.joined ?? "Not connected";
+}
+
+/* ---------- the bar ---------- */
+
+function renderMark() {
+  // The manta's middle is 1.8 units below its box's: the bar centres the drawing, not the box.
+  $("mark").innerHTML = `<svg viewBox="0 1.8 24 24" aria-hidden="true">${ICONS[s.mark === "belly" ? "manta-belly" : "manta"]}</svg>`;
+}
+
+function statusItems() {
+  const items = [];
+  if (s.bt && (s.btInBar === "always" || (s.btInBar === "connected" && connected().length))) items.push(["bt", glyph("bluetooth"), "Bluetooth"]);
+  if (s.mode === "menus" && hasBrightness()) items.push(["display", glyph("sun"), "Display"]);
+  items.push(["sound", glyph(volumeGlyph()), "Sound"]);
+  items.push(["net", glyph(wifiGlyph()), "Network"]);
+  if (hasBattery()) items.push(["battery", (s.percent ? `<span class="pct">${s.battery}%</span>` : "") + batteryGlyph(), "Battery"]);
+  return items;
+}
+
+function renderStatus() {
+  const box = $("status");
+  const lit = open?.kind === "pop" ? open.anchor.dataset.item : null;
+  box.replaceChildren();
+  if (s.mode === "panel") {
+    const b = el("button", "title cluster", statusItems().map(([, html]) => html).join(""));
+    b.dataset.item = "panel";
+    b.setAttribute("aria-label", "Controls: " + statusItems().map(([, , n]) => n).join(", "));
+    box.append(b);
+  } else {
+    for (const [id, html, name] of statusItems()) {
+      const b = el("button", "title", html);
+      b.dataset.item = id;
+      b.setAttribute("aria-label", name);
+      box.append(b);
+    }
+  }
+  if (lit) {
+    const again = box.querySelector(`[data-item="${lit}"]`);
+    if (again) { again.classList.add("lit"); open.anchor = again; } else close();
+  }
+}
+
+function tick() {
+  const d = new Date();
+  $("clock").textContent = d.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" }).replace(",", "") + "  " +
+    d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+}
+
+/* ---------- Livspeil's menu and the app's menus ---------- */
+
+const MENUS = {
+  livspeil: [
+    ["About Livspeil", "about"],
+    "-",
+    ["Settings…", "settings"],
+    "-",
+    ["Sleep", "sleep"],
+    ["Restart…", "restart"],
+    ["Shut Down…", "shutdown"],
+    "-",
+    ["Lock Screen", "lock", "Super L"],
+    ["Log Out…", "logout", "Super ⇧ Q"],
+  ],
+  app: [["About Files"], "-", ["Hide Files", null, "Super H"], ["Quit Files", null, "Super Q"]],
+  file: [["New Window", null, "Ctrl N"], ["New Folder", null, "Ctrl ⇧ N"], "-", ["Close Window", null, "Ctrl W"]],
+  edit: [["Undo", null, "Ctrl Z"], "-", ["Cut", null, "Ctrl X"], ["Copy", null, "Ctrl C"], ["Paste", null, "Ctrl V"]],
+  view: [["As Icons"], ["As List"], "-", ["Show Hidden Files", null, "Ctrl H"]],
+  window: [["Minimize", null, "Super M"], ["Fill", null, "Super F"]],
+};
+
+let open = null; // { kind: "menu" | "pop", anchor, page? }
+
+function openMenu(anchor, name) {
+  close();
+  const m = $("menu");
+  m.replaceChildren();
+  for (const item of MENUS[name]) {
+    if (item === "-") { m.append(el("hr")); continue; }
+    const [words, act, key] = item;
+    const r = el("div", "", `<span>${words}</span>${key ? `<kbd>${key}</kbd>` : ""}`);
+    r.setAttribute("role", "menuitem");
+    r.act = act;
+    r.addEventListener("pointerenter", () => light(r));
+    r.addEventListener("click", () => choose(r.act));
+    m.append(r);
+  }
+  m.hidden = false;
+  const a = anchor.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
+  m.style.left = Math.max(4, a.left - stage.left) + "px";
+  m.style.top = "calc(var(--bar) + 2px)";
+  anchor.classList.add("lit");
+  open = { kind: "menu", anchor, name };
+  m.focus();
+}
+
+function light(row) {
+  $("menu").querySelectorAll("[role]").forEach((r) => r.classList.toggle("on", r === row));
+}
+
+function choose(act) {
+  close();
+  if (act) ACTIONS[act]?.();
+}
+
+/* ---------- the controls: one renderer per part, shown on a page or in a menu ---------- */
+
+const PAGES = {
+  net: { title: "Wi-Fi", body: netPage, settings: "Network Settings…" },
+  bt: { title: "Bluetooth", body: btPage, settings: "Bluetooth Settings…" },
+  sound: { title: "Sound", body: soundPage, settings: "Sound Settings…" },
+  display: { title: "Display", body: displayPage, settings: "Display Settings…" },
+  battery: { title: "Battery", body: batteryPage, settings: "Battery Settings…" },
+};
+
+function openPop(anchor, page) {
+  close();
+  open = { kind: "pop", anchor, page };
+  anchor.classList.add("lit");
+  $("pop").hidden = false;
+  renderPop();
+  $("pop").focus();
+}
+
+function placePop() {
+  const p = $("pop"), a = open.anchor.getBoundingClientRect(), stage = $("stage").getBoundingClientRect();
+  const right = Math.min(stage.width - 6, a.right - stage.left);
+  p.style.left = Math.max(6, right - p.offsetWidth) + "px";
+  p.style.top = "calc(var(--bar) + 4px)";
+}
+
+function renderPop() {
+  if (open?.kind !== "pop") return;
+  const p = $("pop");
+  p.replaceChildren();
+  const page = open.page;
+  if (!page) p.append(...overview());
+  else {
+    const def = PAGES[page];
+    const head = el("div", "head");
+    if (s.mode === "panel") {
+      const back = el("button", "back", glyph("chevron-left"));
+      back.setAttribute("aria-label", "Back");
+      back.onclick = () => { open.page = null; renderPop(); };
+      head.append(back);
+    }
+    head.append(el("span", "grow", page === "net" && s.net === "wired" ? "Network" : def.title));
+    const sw = def.body === netPage && s.net !== "wired" ? toggle(s.wifi, (v) => setWifi(v), "Wi-Fi")
+      : def.body === btPage ? toggle(s.bt, (v) => { s.bt = v; changed(); }, "Bluetooth") : null;
+    if (sw) head.append(sw);
+    p.append(head, ...def.body());
+    const foot = el("button", "foot", def.settings);
+    foot.onclick = () => choose(null);
+    p.append(el("div", "rule"), foot);
+  }
+  placePop();
+}
+
+function toggle(on, set, name) {
+  const t = el("button", "switch");
+  t.setAttribute("role", "switch");
+  t.setAttribute("aria-checked", String(on));
+  t.setAttribute("aria-label", name);
+  t.onclick = (ev) => { ev.stopPropagation(); set(!on); };
+  return t;
+}
+
+function overview() {
+  const parts = [];
+  const tiles = el("div", "tiles");
+  tiles.append(tile(wifiGlyph(), s.net === "wired" ? "Network" : "Wi-Fi", networkWords(), s.net === "wired" || s.wifi,
+    s.net !== "wired" ? () => setWifi(!s.wifi) : null, "net"));
+  const devs = connected();
+  tiles.append(tile("bluetooth", "Bluetooth", !s.bt ? "Off" : devs.length ? (devs.length === 1 ? devs[0].name : `${devs.length} connected`) : "On",
+    s.bt, () => { s.bt = !s.bt; changed(); }, "bt"));
+  parts.push(tiles);
+  if (hasBrightness()) parts.push(card("Display", "display", slider("sun", () => s.brightness, (v) => { s.brightness = v; }, "Brightness")));
+  parts.push(card("Sound", "sound", slider(volumeGlyph(), () => (s.muted ? 0 : s.volume), (v) => { s.volume = v; s.muted = v === 0; }, "Volume")));
+  if (hasBattery()) {
+    const b = el("button", "tile");
+    b.innerHTML = `<span class="round">${batteryGlyph()}</span><span class="words"><b>Battery ${s.battery}%</b><small>${batteryWords()}</small></span>${glyph("chevron-right")}`;
+    b.onclick = () => { open.page = "battery"; renderPop(); };
+    parts.push(b);
+  }
+  return parts;
+}
+
+function tile(icon, name, words, on, flip, page) {
+  const t = el("div", "tile");
+  const round = el("button", "round" + (on ? " on" : ""), glyph(icon));
+  round.setAttribute("aria-label", `${name}: ${on ? "on" : "off"}`);
+  if (flip) round.onclick = flip; else round.disabled = true;
+  const words_ = el("button", "words", `<b>${name}</b><small>${words}</small>`);
+  words_.onclick = () => { open.page = page; renderPop(); };
+  t.append(round, words_);
+  return t;
+}
+
+function card(name, page, ...body) {
+  const c = el("div", "card");
+  const top = el("div", "top", `<b>${name}</b>`);
+  const more = el("button", "more", glyph("chevron-right"));
+  more.setAttribute("aria-label", `${name} details`);
+  more.onclick = () => { open.page = page; renderPop(); };
+  top.append(more);
+  c.append(top, ...body);
+  return c;
+}
+
+function slider(icon, get, set, name) {
+  const sl = el("div", "slider", `<i class="fill"></i>${glyph(icon)}`);
+  sl.setAttribute("role", "slider");
+  sl.setAttribute("aria-label", name);
+  sl.tabIndex = 0;
+  const show = () => {
+    const v = get();
+    sl.querySelector(".fill").style.width = `calc(26px + (100% - 26px) * ${v})`;
+    sl.setAttribute("aria-valuenow", String(Math.round(v * 100)));
+  };
+  const at = (ev) => {
+    const r = sl.getBoundingClientRect();
+    set(Math.min(1, Math.max(0, (ev.clientX - r.left - 13) / (r.width - 26))));
+    show(); renderStatus();
+    const svg = sl.querySelector("svg");
+    if (name === "Volume") svg.outerHTML = glyph(volumeGlyph());
+  };
+  sl.addEventListener("pointerdown", (ev) => { sl.setPointerCapture(ev.pointerId); at(ev); });
+  sl.addEventListener("pointermove", (ev) => { if (sl.hasPointerCapture(ev.pointerId)) at(ev); });
+  sl.addEventListener("keydown", (ev) => {
+    const step = { ArrowRight: 1 / 16, ArrowUp: 1 / 16, ArrowLeft: -1 / 16, ArrowDown: -1 / 16 }[ev.key];
+    if (step == null) return;
+    ev.preventDefault(); ev.stopPropagation();
+    set(Math.min(1, Math.max(0, get() + step)));
+    show(); renderStatus();
+  });
+  show();
+  sl.dataset.level = name;
+  return sl;
+}
+
+function rows(label, list) {
+  const box = el("div", "rows");
+  if (label) box.append(el("div", "lab", label));
+  box.append(...list);
+  return box;
+}
+
+function row(html, on, act) {
+  const r = el("button", "row", html);
+  if (on) r.setAttribute("aria-current", "true");
+  r.onclick = act;
+  return r;
+}
+
+function netPage() {
+  const parts = [];
+  // "Wired" is a computer with a cable and no Wi-Fi: there is nothing to choose.
+  if (s.net === "wired") return [rows(null, [row(`${glyph("ethernet")}<span class="name">Wired</span><span class="note">Connected, 1 Gb/s</span>`, true, () => {})])];
+  if (!s.wifi) return [el("div", "big", `<small>Wi-Fi is off.</small>`)];
+  const joined = (n) => s.net === "wifi" && n.name === s.joined && !s.joining;
+  const line = (n) => row(
+    `<span class="tick">${joined(n) ? glyph("check") : ""}</span><span class="name">${n.name}</span>` +
+    `<span class="note">${n.name === s.joining ? "Joining…" : ""}</span>${n.lock ? glyph("lock") : ""}${glyph(["wifi-0", "wifi-1", "wifi-2", "wifi"][n.bars])}`,
+    joined(n), () => join(n));
+  parts.push(rows("Known networks", NETWORKS.filter((n) => n.known).map(line)));
+  parts.push(rows("Other networks", NETWORKS.filter((n) => !n.known).map(line)));
+  return parts;
+}
+
+function btPage() {
+  if (!s.bt) return [el("div", "big", `<small>Bluetooth is off.</small>`)];
+  const icon = { headphone: "headphone", mouse: "bluetooth", keyboard: "bluetooth" };
+  return [rows("Devices", DEVICES.map((d) => row(
+    `${glyph(icon[d.kind])}<span class="name">${d.name}</span><span class="note">${d.busy ? "Connecting…" : d.on ? "Connected" : ""}</span>`,
+    d.on, () => connect(d))))];
+}
+
+function soundPage() {
+  return [
+    slider(volumeGlyph(), () => (s.muted ? 0 : s.volume), (v) => { s.volume = v; s.muted = v === 0; }, "Volume"),
+    rows("Output", outputs().map((o) => row(
+      `<span class="tick">${o.id === s.output ? glyph("check") : ""}</span><span class="name">${o.name}</span>`,
+      o.id === s.output, () => { s.output = o.id; changed(); }))),
+  ];
+}
+
+function displayPage() {
+  return [slider("sun", () => s.brightness, (v) => { s.brightness = v; }, "Brightness")];
+}
+
+function batteryPage() {
+  return [el("div", "big", `<b class="${s.battery <= 10 && !s.charging ? "low" : ""}">${s.battery}%</b><small>${batteryWords()}</small>` +
+    `<small>Power source: ${s.charging ? "Power adapter" : "Battery"}</small>`)];
+}
+
+function setWifi(on) { s.wifi = on; if (!on) s.joining = null; else if (!s.joined) s.joined = "Harbour"; changed(); }
+function join(n) {
+  if ((s.net === "wifi" && n.name === s.joined) || s.joining) return;
+  s.joining = n.name; changed();
+  setTimeout(() => { s.joined = n.name; s.joining = null; s.net = "wifi"; n.known = true; changed(); }, 1200);
+}
+function connect(d) {
+  if (d.busy) return;
+  if (d.on) { d.on = false; if (s.output === d.name) s.output = OUTPUTS[s.machine][0].id; changed(); return; }
+  d.busy = true; changed();
+  setTimeout(() => { d.busy = false; d.on = true; changed(); }, 1000);
+}
+
+/* ---------- the keys' level ---------- */
+
+let osdTimer = 0;
+function level(kind, delta) {
+  if (kind === "brightness") {
+    if (!hasBrightness()) return; // the monitor sets its own: nothing to show
+    s.brightness = Math.min(1, Math.max(0, s.brightness + delta));
+  } else if (delta === "mute") s.muted = !s.muted;
+  else { s.volume = Math.min(1, Math.max(0, (s.muted ? 0 : s.volume) + delta)); s.muted = s.volume === 0; }
+  changed();
+  // The panel already shows this slider: no second picture of the same thing.
+  const shown = $("pop").querySelector(`[data-level="${kind === "brightness" ? "Brightness" : "Volume"}"]`);
+  if (open?.kind === "pop" && shown) return;
+  const v = kind === "brightness" ? s.brightness : s.muted ? 0 : s.volume;
+  const o = $("osd");
+  o.className = "osd shown " + s.level;
+  o.innerHTML = `${glyph(kind === "brightness" ? (v < 0.4 ? "sun-dim" : "sun") : volumeGlyph())}<span class="track"><i style="width:${v * 100}%"></i></span>`;
+  o.setAttribute("aria-label", `${kind === "brightness" ? "Brightness" : "Volume"} ${Math.round(v * 100)}%`);
+  clearTimeout(osdTimer);
+  osdTimer = setTimeout(() => o.classList.remove("shown"), 1200);
+}
+
+/* ---------- Livspeil's menu: about, asking, and the screen going away ---------- */
+
+let countdown = 0;
+function ask(title, what, button, then) {
+  const d = $("dialog");
+  let left = 60;
+  const words = () => `${what} If you do nothing, it happens in ${left} seconds.`;
+  d.innerHTML = `<h2>${title}</h2><p>${words()}</p><div class="buttons"><button>Cancel</button><button class="main">${button}</button></div>`;
+  const [cancel, go] = d.querySelectorAll("button");
+  const end = () => { clearInterval(countdown); d.hidden = true; };
+  cancel.onclick = end;
+  go.onclick = () => { end(); then(); };
+  d.hidden = false;
+  go.focus();
+  clearInterval(countdown);
+  countdown = setInterval(() => { left -= 1; d.querySelector("p").textContent = words(); if (left === 0) go.click(); }, 1000);
+}
+
+function away(words, locked) {
+  const a = $("away");
+  a.className = "away" + (locked ? " locked" : "");
+  a.innerHTML = locked
+    ? `<div><div class="time">${new Date().toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</div><div>Locked</div><button>Unlock</button></div>`
+    : `<div>${words}<br><button>Back to the prototype</button></div>`;
+  a.querySelector("button").onclick = () => { a.hidden = true; };
+  a.hidden = false;
+  a.querySelector("button").focus();
+}
+
+const ACTIONS = {
+  about() {
+    const d = $("dialog");
+    d.innerHTML = `<svg class="mark-big" viewBox="0 0 24 24">${ICONS[s.mark === "belly" ? "manta-belly" : "manta"]}</svg>
+      <h2>Livspeil</h2><p>Eden 0.1.18</p>
+      <dl><dt>Computer</dt><dd>${s.machine === "laptop" ? "Laptop" : "Desktop"}</dd><dt>Display</dt><dd>2560 × 1440, 165 Hz</dd><dt>Memory</dt><dd>32 GB</dd></dl>
+      <div class="buttons"><button class="main">Done</button></div>`;
+    d.querySelector("button").onclick = () => { d.hidden = true; };
+    d.hidden = false;
+    d.querySelector("button").focus();
+  },
+  sleep: () => away("Asleep. A key or a press wakes it.", false),
+  restart: () => ask("Restart now?", "Your apps are asked to close first.", "Restart", () => away("Restarting…")),
+  shutdown: () => ask("Shut down now?", "Your apps are asked to close first.", "Shut Down", () => away("Shutting down…")),
+  logout: () => ask("Log out now?", "Your apps are asked to close first.", "Log Out", () => away("Logged out.")),
+  lock: () => away("", true),
+};
+
+/* ---------- pressing and the keys: one open thing at a time ---------- */
+
+function close() {
+  if (!open) return;
+  open.anchor.classList.remove("lit");
+  $("menu").hidden = true;
+  $("pop").hidden = true;
+  open = null;
+}
+
+function openAt(anchor) {
+  if (anchor.id === "mark") return openMenu(anchor, "livspeil");
+  if (anchor.dataset.menu) return openMenu(anchor, anchor.dataset.menu);
+  if (anchor.dataset.item) return openPop(anchor, anchor.dataset.item === "panel" ? null : anchor.dataset.item);
+}
+
+$("bar").addEventListener("pointerdown", (ev) => {
+  const t = ev.target.closest(".title");
+  if (!t || t.id === "clock" || ev.button !== 0) return;
+  ev.preventDefault();
+  if (open?.anchor === t) return close();
+  openAt(t);
+});
+// While a menu is open, moving along the bar opens the one under the pointer (macOS).
+$("bar").addEventListener("pointerover", (ev) => {
+  const t = ev.target.closest(".title");
+  if (!open || !t || t === open.anchor || t.id === "clock") return;
+  openAt(t);
+});
+document.addEventListener("pointerdown", (ev) => {
+  if (!open || ev.target.closest(".menubar, .menu, .pop")) return;
+  close();
+});
+
+const titles = () => [...$("bar").querySelectorAll(".title")].filter((t) => t.id !== "clock");
+document.addEventListener("keydown", (ev) => {
+  const keys = { F1: ["brightness", -1 / 16], F2: ["brightness", 1 / 16], F10: ["volume", "mute"], F11: ["volume", -1 / 16], F12: ["volume", 1 / 16] };
+  if (keys[ev.key]) { ev.preventDefault(); return level(...keys[ev.key]); }
+  if (!$("away").hidden && $("away").className === "away") { $("away").hidden = true; return; }
+  if (ev.key === "Escape") {
+    if (!$("dialog").hidden) { $("dialog").querySelector("button").click(); return; }
+    if (open?.kind === "pop" && open.page && s.mode === "panel" && open.anchor.dataset.item === "panel") { open.page = null; renderPop(); $("pop").focus(); return; }
+    return close();
+  }
+  if (!open) return;
+  if (ev.key === "ArrowLeft" || ev.key === "ArrowRight") {
+    if (ev.target.closest?.(".slider")) return;
+    const all = titles(), i = all.indexOf(open.anchor);
+    const next = all[(i + (ev.key === "ArrowLeft" ? -1 : 1) + all.length) % all.length];
+    ev.preventDefault();
+    return openAt(next);
+  }
+  if (open.kind === "menu" && (ev.key === "ArrowDown" || ev.key === "ArrowUp" || ev.key === "Enter")) {
+    ev.preventDefault();
+    const rows = [...$("menu").querySelectorAll("[role]")], i = rows.findIndex((r) => r.classList.contains("on"));
+    if (ev.key === "Enter") { if (i >= 0) choose(rows[i].act); return; }
+    light(rows[(i + (ev.key === "ArrowDown" ? 1 : rows.length - 1) + (i < 0 && ev.key === "ArrowUp" ? 1 : 0)) % rows.length]);
+  }
+});
+$("away").addEventListener("pointerdown", (ev) => { if ($("away").className === "away" && !ev.target.closest("button")) $("away").hidden = true; });
+
+/* ---------- the prototype's panel ---------- */
+
+function changed() { renderMark(); renderStatus(); renderPop(); renderSettings(); }
+
+const CHOICES = [
+  ["The Livspeil mark", [
+    { key: "mark", say: "Mark", opts: [["glide", "Glide"], ["belly", "Belly"]] },
+    { key: "markSize", say: "Size in the bar", opts: [["16", "16 px"], ["18", "18 px"], ["20", "20 px"]] },
+  ]],
+  ["Status", [
+    { key: "mode", say: "The items", opts: [["panel", "One panel"], ["menus", "A menu each"]] },
+    { key: "btInBar", say: "Bluetooth in the bar", opts: [["always", "Always"], ["connected", "Connected"], ["never", "Never"]] },
+    { key: "level", say: "The keys' level shows", opts: [["near", "Near the item"], ["middle", "In the middle"]] },
+  ]],
+  ["The computer", [
+    { key: "machine", say: "Computer", opts: [["laptop", "Laptop"], ["desktop", "Desktop"]] },
+    { key: "net", say: "Network", opts: [["wifi", "Wi-Fi"], ["wired", "Wired"], ["offline", "Offline"]] },
+    { key: "charging", say: "Power", opts: [[false, "Battery"], [true, "Adapter"]], when: hasBattery },
+    { key: "percent", say: "Percentage in the bar", opts: [[false, "Hide"], [true, "Show"]], when: hasBattery },
+  ]],
+];
+s.markSize = "20";
+
+function renderSettings() {
+  const box = $("settings");
+  const focus = document.activeElement?.closest?.("#settings") ? document.activeElement.dataset.id : null;
+  box.replaceChildren();
+  for (const [title, sets] of CHOICES) {
+    box.append(el("h2", "", title));
+    for (const c of sets) {
+      if (c.when && !c.when()) continue;
+      const set = el("div", "set", `<div class="lab">${c.say}</div>`);
+      const seg = el("div", "seg");
+      seg.setAttribute("role", "radiogroup");
+      seg.setAttribute("aria-label", c.say);
+      for (const [v, words] of c.opts) {
+        const b = el("button", "", words);
+        b.setAttribute("role", "radio");
+        b.setAttribute("aria-checked", String(s[c.key] === v));
+        b.dataset.id = c.key + ":" + v;
+        b.onclick = () => { pick(c.key, v); };
+        seg.append(b);
+      }
+      set.append(seg);
+      box.append(set);
+    }
+    if (title === "The computer" && hasBattery()) {
+      const set = el("div", "set", `<div class="lab">Battery <span>${s.battery}%</span></div><input type="range" min="1" max="100" value="${s.battery}" aria-label="Battery level" data-id="battery">`);
+      set.querySelector("input").oninput = (ev) => { s.battery = Number(ev.target.value); renderMark(); renderStatus(); renderPop(); set.querySelector("span").textContent = s.battery + "%"; };
+      box.append(set);
+    }
+  }
+  box.append(el("h2", "", "The keys"));
+  box.append(el("p", "", "F1 and F2 for brightness, F10 to mute, F11 and F12 for the volume; or these buttons."));
+  const keys = el("div", "keys");
+  for (const [words, k, d] of [["Bright −", "brightness", -1 / 16], ["Bright +", "brightness", 1 / 16], ["Mute", "volume", "mute"], ["Vol −", "volume", -1 / 16], ["Vol +", "volume", 1 / 16]]) {
+    const b = el("button", "", words);
+    b.onclick = () => level(k, d);
+    keys.append(b);
+  }
+  box.append(keys);
+  if (focus) box.querySelector(`[data-id="${CSS.escape(focus)}"]`)?.focus();
+}
+
+function pick(key, v) {
+  s[key] = v;
+  if (key === "markSize") document.documentElement.style.setProperty("--mark", v + "px");
+  if (key === "machine") s.output = OUTPUTS[v][0].id;
+  if (key === "net") { s.joining = null; s.wifi = true; s.joined = v === "offline" ? null : s.joined ?? "Harbour"; }
+  if (key === "mode") close();
+  changed();
+}
+
+/* ---------- start, from the address if it says how (#mode=menus&open=net) ---------- */
+
+const asked = Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+for (const [k, v] of Object.entries(asked)) {
+  if (k === "open" || !(k in s)) continue;
+  pick(k, v === "true" ? true : v === "false" ? false : /^\d+$/.test(v) && k === "battery" ? Number(v) : v);
+}
+tick();
+setInterval(tick, 10000);
+changed();
+if (asked.open) {
+  const [what, page] = asked.open.split(":");
+  if (what === "mark") openMenu($("mark"), "livspeil");
+  else if (what === "about") ACTIONS.about();
+  else if (what === "ask") ACTIONS.shutdown();
+  else if (what === "lock") ACTIONS.lock();
+  else if (what === "osd") level("volume", 0);
+  else {
+    const anchor = $("status").querySelector(s.mode === "panel" ? '[data-item="panel"]' : `[data-item="${what}"]`);
+    if (anchor) openPop(anchor, s.mode === "panel" ? (page ?? null) : what);
+  }
+}
+</script>
+</body>
+</html>
