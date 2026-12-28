@@ -442,8 +442,9 @@ design in `specs/desk.md`, reviewed by the owner once.
   between core and shell (D121) are built (December 26, `specs/desk.md` 5a),
   and the menubar and the launcher are on them; the apps' own menus are in the
   bar (D122, `specs/desk.md` 5b); all seat-verified in Eden 0.1.16. The dock
-  (F14.2) is built (December 28, D123, `specs/desk.md` 5c), with minimized
-  windows; next, after the seat: status and controls (F14.3).
+  (F14.2, D123, `specs/desk.md` 5c), with minimized windows, is seat-verified
+  in Eden 0.1.17 candidate 2, and gets more rounds later; next: status and
+  controls (F14.3).
 
 ### Track L: Livspeil
 
@@ -528,9 +529,8 @@ Now, in this order (2026-12-18):
    also retired Live's spring adapter: windows in Eden 0.1.13 and 0.1.14,
    and workspaces in 0.1.15 (seat-verified).
 5. Under way: the messages between core and shell (D121) and the menubar are
-   done (Eden 0.1.16); next the rest of the everyday desktop (F14): dock,
-   status and controls,
-   notifications, Settings and the settings store, accounts and logging in,
+   done (Eden 0.1.16), and the dock (0.1.17); next the rest of the everyday
+   desktop (F14): status and controls, notifications, Settings and the settings store, accounts and logging in,
    built against the core and shell messages of D112 in one process.
 6. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
    F6.3) and the core, shell and services as processes (stage 5: F7.5,
