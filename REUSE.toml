@@ -142,6 +142,13 @@ precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Livspeil contributors"
 SPDX-License-Identifier = "MPL-2.0"
 
+# Livspeil's own cursors, made in nebulaw/stickers (catalogue.toml).
+[[annotations]]
+path = ["assets/cursors/**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 Livspeil contributors"
+SPDX-License-Identifier = "MPL-2.0"
+
 [[annotations]]
 path = ["assets/icons/boxicons-core/**/*.svg", "assets/icons/boxicons-core/LICENSE"]
 precedence = "aggregate"

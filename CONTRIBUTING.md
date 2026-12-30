@@ -155,7 +155,7 @@ crates/        kernel (livspeil-*), SDK (livspeil-node-api), UI kit (livspeil-ui
 sdk/python/    Python SDK for scripts
 wit/           WASM node interface
 examples/      *.room packages
-assets/        fonts, icons (with their licenses)
+assets/        fonts, icons, cursors (with their licenses)
 specs/         how each component is built (one spec per component)
 docs/          the hub (vision, decisions, plan), the board (open work),
                the test plan, component references, decision records

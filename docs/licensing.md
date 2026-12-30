@@ -41,6 +41,7 @@ This pledge is a statement of intent, not a legal contract. Binding terms are in
 | Inter font | SIL OFL 1.1 |
 | Boxicons icons (`@boxicons/core` 3.0.0) | MIT (kept in `assets/icons/boxicons-core/` with its license) |
 | Livspeil's own icons: its marks (the manta, the Pad, the clover), their one-colour forms and the apps' pictures (`assets/icons/livspeil/`, `brand/`, `apps/`; D124) | MPL-2.0 for the files, like Livspeil UI; using the marks to identify the project is governed by `TRADEMARKS.md` |
+| Livspeil's own cursors, Pad and Smoked Glass (`assets/cursors/`) | MPL-2.0 for the files, like Livspeil's icons; Pad's waiting cursor shows the Pad, a mark governed by `TRADEMARKS.md` |
 | Sample assets | CC0 preferred; provenance recorded in `assets.lock` |
 | Examples' assets and config files in this repository | CC0-1.0, annotated in `REUSE.toml` |
 | Third-party Rust dependencies | MIT, Apache-2.0, BSD, ISC, Zlib, MPL-2.0, Unicode, CC0, BSL-1.0 (D53); enforced by `cargo-deny` |

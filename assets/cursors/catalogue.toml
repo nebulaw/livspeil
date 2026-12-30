@@ -1,0 +1,243 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: MPL-2.0
+
+# Livspeil's own cursors: the styles, the sizes, where each cursor points, and
+# the other names it answers to. The files are drawn in the cursor project,
+# whose pipeline is not part of Livspeil, and copied here unchanged: to change
+# one, draw it there and export again (`cursors/pipeline/export.py`, which
+# writes this file too); never edit it here.
+#
+#   <style>/<edition>/<size>/<cursor>.png
+#
+# style     pad, smoked-glass
+# edition   ink: a dark body with a light edge; chalk: a light body with a
+#           dark edge. Named for the cursor and not for the scheme, because a
+#           pointer lies on whatever is under it. Both show on any ground.
+# size      the cursor's size in the screen's pixels: Live's 24 logical pixels
+#           at every scale a screen can have, 1 to 3 in quarters (D94). Each
+#           is drawn for its size, never shrunk.
+# cursor    the CSS name (also Wayland's cursor-shape-v1), and five X11 ones.
+#
+# A picture is larger than its size, so that marks beside the arrow and
+# shadows have room: its side is size * 4 / 3 (32 px for 24, 96 px for 72).
+
+source = "https://github.com/nebulaw/stickers"
+branch = "cursors"
+
+sizes = [24, 30, 36, 42, 48, 54, 60, 66, 72]
+editions = ["ink", "chalk"]
+
+# These two move. Their file is all the frames in one row, left to right, each
+# as wide as it is high; it repeats. Under Reduce Motion, show the first.
+[animation]
+cursors = ["progress", "wait"]
+frames = 24
+frame_ms = 42
+
+# ---------- Styles ----------
+
+# `hotspots` is the point that clicks, [x, y] from the top left on a picture
+# 32 units wide, whatever its size: pixel = floor(value * side / 32).
+
+# One soft arrow without a tail; every state is on a small raised tile, as apps
+# are; waiting is the dock's Pad, its four keys lighting in turn.
+[styles.pad]
+label = "Pad"
+from = "cursors/directions/pad.py"
+
+[styles.pad.hotspots]
+default = [6.1, 4.4]
+context-menu = [6.1, 4.4]
+help = [6.1, 4.4]
+pointer = [12.8, 4.4]
+progress = [6.1, 4.4]
+wait = [16, 16]
+text = [16, 16]
+vertical-text = [16, 16]
+crosshair = [16, 16]
+cell = [16, 16]
+zoom-in = [13.4, 13.4]
+zoom-out = [13.4, 13.4]
+grab = [16.5, 16]
+grabbing = [16.5, 16]
+move = [16, 16]
+all-scroll = [16, 16]
+alias = [6.1, 4.4]
+copy = [6.1, 4.4]
+no-drop = [6.1, 4.4]
+not-allowed = [16, 16]
+n-resize = [16, 6]
+ne-resize = [22.65, 9.35]
+e-resize = [26, 16]
+se-resize = [22.65, 22.65]
+s-resize = [16, 26]
+sw-resize = [9.35, 22.65]
+w-resize = [6, 16]
+nw-resize = [9.35, 9.35]
+ns-resize = [16, 16]
+nesw-resize = [16, 16]
+ew-resize = [16, 16]
+nwse-resize = [16, 16]
+row-resize = [16, 16]
+col-resize = [16, 16]
+up-arrow = [16, 4]
+right_ptr = [25.9, 4.4]
+pencil = [8.8, 23.2]
+color-picker = [8.8, 23.2]
+X_cursor = [16, 16]
+
+# The material of the app icons of the same name: smoked glass (ink) or milky
+# glass (chalk), with each state set into a glass disc.
+[styles.smoked-glass]
+label = "Smoked Glass"
+from = "cursors/directions/glass.py"
+
+[styles.smoked-glass.hotspots]
+default = [5.4, 3.9]
+context-menu = [5.4, 3.9]
+help = [5.4, 3.9]
+pointer = [12.8, 4.4]
+progress = [5.4, 3.9]
+wait = [16, 16]
+text = [16, 16]
+vertical-text = [16, 16]
+crosshair = [16, 16]
+cell = [16, 16]
+zoom-in = [13.4, 13.4]
+zoom-out = [13.4, 13.4]
+grab = [16.5, 16]
+grabbing = [16.5, 16]
+move = [16, 16]
+all-scroll = [16, 16]
+alias = [5.4, 3.9]
+copy = [5.4, 3.9]
+no-drop = [5.4, 3.9]
+not-allowed = [16, 16]
+n-resize = [16, 6]
+ne-resize = [22.65, 9.35]
+e-resize = [26, 16]
+se-resize = [22.65, 22.65]
+s-resize = [16, 26]
+sw-resize = [9.35, 22.65]
+w-resize = [6, 16]
+nw-resize = [9.35, 9.35]
+ns-resize = [16, 16]
+nesw-resize = [16, 16]
+ew-resize = [16, 16]
+nwse-resize = [16, 16]
+row-resize = [16, 16]
+col-resize = [16, 16]
+up-arrow = [16, 4]
+right_ptr = [26.6, 3.9]
+pencil = [8.8, 23.2]
+color-picker = [8.8, 23.2]
+X_cursor = [16, 16]
+
+# ---------- Cursors ----------
+
+# Every cursor of a style, by what it is for, with the older X11, Qt, KDE and
+# libXcursor names (the hashes) that mean the same.
+[cursors]
+# Point
+default = ["left_ptr", "arrow", "top_left_arrow", "wayland-cursor", "dnd-move"]
+context-menu = ["dnd-ask"]
+help = [
+    "question_arrow",
+    "whats_this",
+    "left_ptr_help",
+    "5c6cd98b3f3ebcb1f9c7f1c204630408",
+    "d9ce0ab605698f320427677b458ad60b",
+]
+pointer = [
+    "hand2",
+    "pointing_hand",
+    "e29285e634086352946a0e7090d73106",
+    "9d800788f1b08800ae810202380a0822",
+]
+progress = [
+    "left_ptr_watch",
+    "half-busy",
+    "00000000000000020006000e7e9ffc3f",
+    "08e8e1c95fe2fc01f976f1e063a24ccd",
+    "3ecb610c1bf2410f44200f48c40d3599",
+]
+wait = ["watch"]
+# Select
+text = ["xterm", "ibeam"]
+vertical-text = []
+crosshair = [
+    "cross",
+    "cross_reverse",
+    "diamond_cross",
+    "tcross",
+    "target",
+    "dotbox",
+    "dot_box_mask",
+    "draped_box",
+    "icon",
+]
+cell = ["plus"]
+zoom-in = ["zoom_in"]
+zoom-out = ["zoom_out"]
+# Drag
+grab = ["hand1", "openhand", "5aca4d189052212118709018842178c0"]
+grabbing = ["closedhand", "208530c400c041818281048008011002"]
+move = [
+    "fleur",
+    "size_all",
+    "all-resize",
+    "pointer_move",
+    "4498f0e0c1937ffe01fd06f973665830",
+    "9081237383d90e509aa00f00170e968f",
+]
+all-scroll = []
+alias = [
+    "link",
+    "dnd-link",
+    "3085a0e285430894940527032f8b26df",
+    "640fb0e74195791501fd1ed57b41487f",
+    "a2a266d0498c3104214a47bd64ab0fc8",
+]
+copy = [
+    "dnd-copy",
+    "1081e37283d90000800003c07f3ef6bf",
+    "6407b0e94181790501fd1e167b474872",
+    "b66166c04f8c3109214a4fbd64a50fc8",
+]
+no-drop = ["dnd_no_drop", "dnd-none", "03b6e0fcb3499374a867c041f52298f0"]
+not-allowed = ["crossed_circle", "forbidden", "circle"]
+# Resize an edge
+n-resize = ["top_side", "top_tee"]
+ne-resize = ["top_right_corner", "ur_angle"]
+e-resize = ["right_side", "right_tee"]
+se-resize = ["bottom_right_corner", "lr_angle"]
+s-resize = ["bottom_side", "bottom_tee"]
+sw-resize = ["bottom_left_corner", "ll_angle"]
+w-resize = ["left_side", "left_tee"]
+nw-resize = ["top_left_corner", "ul_angle"]
+# Resize an axis
+ns-resize = [
+    "sb_v_double_arrow",
+    "v_double_arrow",
+    "size_ver",
+    "size-ver",
+    "double_arrow",
+    "00008160000006810000408080010102",
+]
+nesw-resize = ["fd_double_arrow", "size_bdiag", "fcf1c3c7cd4491d801f1e1c78f100000"]
+ew-resize = [
+    "sb_h_double_arrow",
+    "h_double_arrow",
+    "size_hor",
+    "size-hor",
+    "028006030e0e7ebffc7f7070c0600140",
+]
+nwse-resize = ["bd_double_arrow", "size_fdiag", "c7088f0f3e6c8088236ef8e1e3e70000"]
+row-resize = ["split_v", "2870a09082c103050810ffdffffe0204"]
+col-resize = ["split_h", "14fef782d02440884392942c1120523"]
+# X11 extras
+up-arrow = ["sb_up_arrow", "center_ptr", "up_arrow"]
+right_ptr = ["draft_large", "draft_small", "top_right_arrow"]
+pencil = ["draft"]
+color-picker = ["dropper"]
+X_cursor = ["pirate", "x-cursor", "kill"]
