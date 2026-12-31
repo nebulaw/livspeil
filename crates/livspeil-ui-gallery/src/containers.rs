@@ -192,7 +192,6 @@ fn virtual_row(app: &App, i: usize) -> Element {
                 .flex_row()
                 .style(|s| {
                     s.flex_basis = length(0.0);
-                    s.min_size.width = length(0.0);
                 })
                 .clip()
                 .child(text(row_title(i))),
@@ -681,7 +680,6 @@ fn frame(theme: &Theme, key: &'static str, child: Element) -> Element {
     div()
         .key(key)
         .grow()
-        .style(|s| s.min_size.height = length(0.0))
         .rounded(theme.tokens.radii.lg)
         .clip()
         // Inset the content by the border so it does not paint over it.
@@ -701,8 +699,6 @@ pub(crate) fn scroll(theme: &Theme, s: &Containers) -> Element {
             .grow()
             .style(|st| {
                 st.flex_basis = length(0.0);
-                st.min_size.width = length(0.0);
-                st.min_size.height = length(0.0);
             })
             .child(frame(theme, "frame", Element::view(view)))
             .child(caption(theme, note))
@@ -711,7 +707,6 @@ pub(crate) fn scroll(theme: &Theme, s: &Containers) -> Element {
         .flex_row()
         .gap(16.0)
         .grow()
-        .style(|st| st.min_size.height = length(0.0))
         .child(pane(
             "Scroll view",
             &s.long,
@@ -758,15 +753,11 @@ fn menu_box(s: &mut Style) {
     s.flex_basis = length(280.0);
     s.flex_grow = 0.0;
     s.flex_shrink = 1.0;
-    s.min_size.height = length(0.0);
 }
 
 /// A centred line of text that wraps, rather than overflow, when narrow.
 fn centered(label: Element) -> Element {
-    div()
-        .flex_row()
-        .justify_center()
-        .child(label.style(|s| s.min_size.width = length(0.0)))
+    div().flex_row().justify_center().child(label)
 }
 
 /// Menus.
@@ -830,7 +821,6 @@ pub(crate) fn menus(theme: &Theme, s: &Containers, env: &Env, cx: &App) -> Eleme
         card.grow().style(move |s| {
             s.flex_basis = length(0.0);
             s.min_size.width = length(min);
-            s.min_size.height = length(0.0);
         })
     };
     fill_column()

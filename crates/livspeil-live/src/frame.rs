@@ -229,15 +229,15 @@ pub(crate) fn window(
         .font_weight(TITLE_WEIGHT)
         .text_color(title_color)
         .truncate()
-        .grow()
-        .style(|s| {
-            s.min_size.width = livspeil_ui_layout::style::LengthPercentageAuto::length(0.0);
-        });
+        .grow();
     let title = if interactive && cut(&shared.env, surface.title(), room) {
         Tooltip::new(surface.title().to_owned()).attach(&shared.env, title)
     } else {
         title.hit_test(false)
     };
+    // The app draws for `content_size(rect, TITLE_BAR)`: the bar keeps its
+    // height and the body, which clips and so has no minimum of its own, is
+    // the rest of the window, whatever its content asks for.
     let mut title_bar = div()
         .key("title-bar")
         .name("title-bar")
@@ -248,6 +248,7 @@ pub(crate) fn window(
         .clip()
         .style(|s| {
             use livspeil_ui_layout::style::LengthPercentage;
+            s.flex_shrink = 0.0;
             s.padding.left = LengthPercentage::length(TITLE_START);
             s.padding.right = LengthPercentage::length(BUTTONS + BUTTON_GAP);
         });

@@ -745,7 +745,6 @@ impl Render for Rows {
             let words = div()
                 .key("words")
                 .grow()
-                .style(|s| s.min_size.width = length(0.0))
                 .h(look.row_height)
                 .flex_col()
                 .justify_center()

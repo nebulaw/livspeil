@@ -71,12 +71,31 @@ everything.
 
 ## Text layout
 
-A text element is one box of its natural (unwrapped) width. When layout gives
-it less width than that (a stretched child of a narrow column, a flex item
-with `min_size.width = 0`), it is as tall as its wrapped lines. Text never
-makes a flex item shrink by itself. The height comes from
-`TextMeasurer::wrapped_height`, whose default breaks greedily after spaces
-and hyphens.
+A text element sizes as in CSS (D125). Its max-content width is its natural
+(unwrapped) width; its min-content width, what a flex item holding it can
+shrink to, is the width of its widest unbreakable piece, broken where the
+wrap breaks (`TextMeasurer::min_content_width`; the painter's measurer asks
+its own line breaker, the default breaks after spaces and hyphens). When
+layout gives it less width than its natural one (a stretched child of a
+narrow column, a flex item squeezed by its row), it is as tall as its
+wrapped lines, from `TextMeasurer::wrapped_height`. The widest piece is
+found only when layout asks for a min-content width, and kept with the
+element's layout node, so a layout that never asks pays nothing. So a
+paragraph beside an icon wraps instead of pushing the row past its parent,
+and needs no `min_size.width = 0` of its own.
+
+`text(..).nowrap()` keeps a label on one line: its min-content width is its
+natural width, so a flex item holding it never shrinks below it. It is for
+labels that a wrap would break and that are not cut: a select's value, a
+terminal line. Most labels need nothing: a row has room for them, and when
+it has not, wrapping is the better fallback.
+
+A box that clips (`Element::clip()`) has hidden overflow in layout too: as
+a CSS scroll container it has no automatic minimum size, so a flex item that
+clips shrinks to the room there is instead of growing to its content and
+overflowing its parent. A scroll view's root clips. A box that must not
+shrink says so (`flex_shrink = 0`, a `min_size`); one that must shrink and
+does not clip still needs `min_size = 0` (a page column of the gallery).
 
 `text(..).truncate()` keeps a text on one line instead: its min-content
 width is zero, so it shrinks in a flex row (give it `.grow()` or a width),

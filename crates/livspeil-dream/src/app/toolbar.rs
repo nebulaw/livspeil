@@ -4,7 +4,6 @@
 //! The bar at the top: the room's name, undo and the file buttons.
 
 use livspeil_ui_core::{Element, Model, Render, ViewContext, div, text};
-use livspeil_ui_layout::style::LengthPercentageAuto;
 use livspeil_ui_widgets::{Button, Picker};
 
 use super::files::{Files, Then};
@@ -58,7 +57,6 @@ impl Render for Toolbar {
                     .clip()
                     .style(|s| {
                         s.flex_shrink = 1.0;
-                        s.min_size.width = LengthPercentageAuto::length(0.0);
                     })
                     .child(
                         text(name)

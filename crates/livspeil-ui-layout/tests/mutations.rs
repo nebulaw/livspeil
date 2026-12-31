@@ -245,11 +245,15 @@ fn random_measure(rng: &mut Rng) -> Measure {
     match rng.below(3) {
         0 => Measure::None,
         1 => Measure::Fixed(Size::new(rng.len(40), rng.len(20))),
-        _ => Measure::TextPlaceholder {
-            chars: u32::try_from(rng.below(40)).unwrap(),
-            font_size: 13.0,
-            line_height: 16.0,
-        },
+        _ => {
+            let chars = u32::try_from(rng.below(40)).unwrap();
+            Measure::TextPlaceholder {
+                chars,
+                widest_word: chars.min(8),
+                font_size: 13.0,
+                line_height: 16.0,
+            }
+        }
     }
 }
 

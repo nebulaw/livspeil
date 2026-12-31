@@ -7,10 +7,10 @@
 mod common;
 
 use common::host_sized;
-use livspeil_ui_core::{CornerShape, Fill, ImageData, PaintCmd, Quad, Scene, div};
+use livspeil_ui_core::{CornerShape, Fill, ImageData, PaintCmd, Quad, Scene, div, text};
 use livspeil_ui_layout::{Rect, Size};
 use livspeil_ui_theme::Theme;
-use livspeil_ui_widgets::{NO_PICTURE, app_tile};
+use livspeil_ui_widgets::{NO_PICTURE, app_tile, flat_tile, glyph_tile};
 
 const SIDE: f32 = 96.0;
 
@@ -134,4 +134,37 @@ fn a_theme_restyles_every_tile() {
         panic!("{face:?}")
     };
     assert_eq!(stops.as_slice()[1].1, face_color);
+}
+
+/// Every tile is as wide as it is painted, in a row with less room than
+/// its content wants.
+#[test]
+fn a_tile_never_shrinks_below_its_side() {
+    let (h, _) = host_sized(Size::new(120.0, 120.0), |_, _| {
+        Box::new(|cx| {
+            let theme = cx.theme().clone();
+            let words = "words that want far more room than the row has";
+            let row = |name: &str, tile| {
+                div()
+                    .name(name.to_owned())
+                    .flex_row()
+                    .w(100.0)
+                    .child(tile)
+                    .child(text(words).nowrap())
+            };
+            div()
+                .flex_col()
+                .child(row("app", app_tile(None, 48.0, &theme)))
+                .child(row("glyph", glyph_tile(div(), 48.0, &theme)))
+                .child(row(
+                    "flat",
+                    flat_tile(div(), 48.0, theme.colors().accent, &theme),
+                ))
+        })
+    });
+    for row in ["app", "glyph", "flat"] {
+        let icon = h.app.find(row).expect("the row").child("icon");
+        let at = h.app.bounds(icon).expect("laid out");
+        assert_eq!((at.width, at.height), (48.0, 48.0), "{row}");
+    }
 }

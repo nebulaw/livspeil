@@ -5,7 +5,6 @@
 //! wrong. It stays when a pane is maximized.
 
 use livspeil_ui_core::{Element, Model, Render, ViewContext, div, text};
-use livspeil_ui_layout::style::LengthPercentageAuto;
 use livspeil_ui_widgets::Button;
 
 use super::{change, set_playing};
@@ -76,7 +75,6 @@ impl Render for Playbar {
                     .clip()
                     .style(|s| {
                         s.flex_shrink = 1.0;
-                        s.min_size.width = LengthPercentageAuto::length(0.0);
                     })
                     .child(
                         text(message)

@@ -37,17 +37,13 @@ pub(super) fn setting_row(cx: &RowCx<'_>, setting: &'static Setting) -> Element 
     let values = cx.shared.values.read(cx.app);
     let nav = cx.shared.nav.read(cx.app);
     let c = cx.theme.colors();
-    let mut words = div()
-        .key("words")
-        .flex_col()
-        .grow()
-        .gap(2.0)
-        .style(|s| s.min_size.width = livspeil_ui_layout::style::LengthPercentageAuto::length(0.0))
-        .child(body(setting.label, cx.theme).text_color(if applies {
+    let mut words = div().key("words").flex_col().grow().gap(2.0).child(
+        body(setting.label, cx.theme).text_color(if applies {
             c.text_primary
         } else {
             c.text_secondary
-        }));
+        }),
+    );
     if let Some(description) = setting.description {
         words = words.child(note(description, c.text_secondary, cx.theme));
     }

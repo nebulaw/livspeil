@@ -155,6 +155,15 @@ impl Fx {
         assert!(self.m.shell.shows_board(&self.h.app));
     }
 
+    /// Run `command` on the desktop, as the shell does.
+    fn command(&mut self, command: Command) {
+        self.m.live.update(&mut self.h.app, |l, cx| {
+            cx.notify();
+            l.command(command).expect("done");
+        });
+        self.settle();
+    }
+
     fn says(&self, words: &str) -> bool {
         self.h
             .app
@@ -414,5 +423,39 @@ fn s34_the_sample_window_is_an_app_of_the_demo_and_each_start_opens_one() {
             focused.map(|s| s.title().to_owned()),
             Some(format!("Window {n}"))
         );
+    }
+}
+
+#[test]
+fn s35_a_window_smaller_than_its_content_keeps_its_title_bar_and_body() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let window = f.settings_windows()[0];
+    // Settings' sidebar and pane want far more than this.
+    let rect = Rect::new(100.0, 100.0, 520.0, 240.0);
+    f.command(Command::Place {
+        surface: window,
+        rect,
+    });
+    let at = |id: ElementId| f.h.app.bounds(id).expect("laid out");
+    let frame = f.find(&format!("window:{}", f.title())).expect("its frame");
+    let (frame_at, bar, body) = (
+        at(frame),
+        at(frame.child("title-bar")),
+        at(frame.child("content")),
+    );
+    assert_eq!((frame_at.width, frame_at.height), (rect.width, rect.height));
+    assert_eq!((bar.y, bar.height), (frame_at.y, 36.0), "the title bar");
+    assert_eq!(body.y, bar.bottom());
+    assert_eq!(body.bottom(), frame_at.bottom(), "the body is the rest");
+    assert_eq!(body.width, frame_at.width);
+    // The content is laid out in the body, its sidebar too.
+    for name in ["settings", "settings-sidebar"] {
+        let shown = at(f.find(name).expect("drawn"));
+        assert!(
+            shown.y >= body.y && shown.bottom() <= body.bottom() + 0.5,
+            "{name} {shown:?} in {body:?}"
+        );
+        assert!(shown.right() <= body.right() + 0.5, "{name} {shown:?}");
     }
 }

@@ -49,26 +49,88 @@ pub struct LayoutNode(NodeId);
 
 /// Shaped text: one box of its natural size until it is given less width,
 /// then as tall as it is when wrapped to that width.
+///
+/// Its min-content width (what a flex item holding it can shrink to) is, as
+/// in CSS, set by how it breaks: the widest unbreakable piece for text that
+/// wraps ([`TextBlock::min_content`]), zero for a
+/// [truncating](TextBlock::truncating) line, and the natural width for a
+/// line that never wraps (the default of [`TextBlock::new`]).
 #[derive(Clone)]
 pub struct TextBlock {
     natural: Size,
     key: u64,
     height_at: Rc<dyn Fn(f32) -> f32>,
-    truncate: bool,
+    breaks: Breaks,
+}
+
+/// Where a [`TextBlock`] may break, which sets its min-content width.
+#[derive(Clone)]
+enum Breaks {
+    /// Nowhere: one line, as wide as it is.
+    Never,
+    /// Between words: as narrow as its widest word.
+    Words(Rc<WidestWord>),
+    /// Anywhere, cut with an ellipsis: as narrow as nothing.
+    Truncate,
+}
+
+/// The width of a block's widest unbreakable piece, found the first time
+/// layout asks for it and kept with the block.
+struct WidestWord {
+    find: Box<dyn Fn() -> f32>,
+    width: Cell<Option<f32>>,
+}
+
+impl WidestWord {
+    fn get(&self) -> f32 {
+        if let Some(w) = self.width.get() {
+            return w;
+        }
+        let w = (self.find)();
+        self.width.set(Some(w));
+        w
+    }
+}
+
+impl Breaks {
+    fn kind(&self) -> u8 {
+        match self {
+            Breaks::Never => 0,
+            Breaks::Words(_) => 1,
+            Breaks::Truncate => 2,
+        }
+    }
 }
 
 impl TextBlock {
     /// `natural` is the unwrapped size; `height_at` gives the height wrapped
     /// to a narrower width. `key` identifies the content and font: blocks
     /// with equal keys and natural sizes are taken to wrap alike.
+    ///
+    /// Its min-content width is its natural width (a line no flex item
+    /// shrinks) unless [`TextBlock::min_content`] or
+    /// [`TextBlock::truncating`] says how it breaks.
     #[must_use]
     pub fn new(natural: Size, key: u64, height_at: impl Fn(f32) -> f32 + 'static) -> Self {
         TextBlock {
             natural,
             key,
             height_at: Rc::new(height_at),
-            truncate: false,
+            breaks: Breaks::Never,
         }
+    }
+
+    /// Text that wraps between words: its min-content width is
+    /// `widest_word()`, the width of its widest unbreakable piece. It is
+    /// called once, the first time layout asks for the block's min-content
+    /// width (a layout that never asks pays nothing), and kept.
+    #[must_use]
+    pub fn min_content(mut self, widest_word: impl Fn() -> f32 + 'static) -> Self {
+        self.breaks = Breaks::Words(Rc::new(WidestWord {
+            find: Box::new(widest_word),
+            width: Cell::new(None),
+        }));
+        self
     }
 
     /// One line that is cut rather than wrapped: its min-content width is
@@ -76,7 +138,7 @@ impl TextBlock {
     /// one at any width.
     #[must_use]
     pub fn truncating(mut self) -> Self {
-        self.truncate = true;
+        self.breaks = Breaks::Truncate;
         self
     }
 
@@ -85,11 +147,34 @@ impl TextBlock {
     pub fn natural(&self) -> Size {
         self.natural
     }
+
+    /// The min-content width.
+    fn min_width(&self) -> f32 {
+        match &self.breaks {
+            Breaks::Never => self.natural.width,
+            Breaks::Words(widest) => widest.get().min(self.natural.width),
+            Breaks::Truncate => 0.0,
+        }
+    }
+
+    /// The height at `width`: the natural one unless the block wraps and
+    /// is narrower than it (with half a pixel of rounding slack, as the
+    /// painter allows).
+    fn height(&self, width: f32) -> f32 {
+        let wraps = !matches!(self.breaks, Breaks::Truncate);
+        if wraps && width > 0.0 && width + 0.5 < self.natural.width {
+            (self.height_at)(width)
+        } else {
+            self.natural.height
+        }
+    }
 }
 
 impl PartialEq for TextBlock {
     fn eq(&self, other: &Self) -> bool {
-        self.key == other.key && self.natural == other.natural && self.truncate == other.truncate
+        self.key == other.key
+            && self.natural == other.natural
+            && self.breaks.kind() == other.breaks.kind()
     }
 }
 
@@ -109,19 +194,23 @@ pub enum Measure {
     None,
     /// A fixed intrinsic size.
     Fixed(Size),
-    /// Shaped text. Its intrinsic width is always the natural one (it never
-    /// makes a flex item shrinkable); when the layout settles on a narrower
-    /// width, the height is that of the wrapped text. A
-    /// [truncating](TextBlock::truncating) block has a min-content width
-    /// of zero and keeps its one-line height.
+    /// Shaped text. Its max-content width is the natural one, its
+    /// min-content width is set by where it breaks (see [`TextBlock`]);
+    /// when the layout settles on a narrower width, the height is that of
+    /// the wrapped text, and a [truncating](TextBlock::truncating) block
+    /// keeps its one-line height.
     Text(TextBlock),
     /// A text size estimate for when no shaper is available (the UI core
     /// uses it for text without an installed text measurer, e.g. headless
     /// tests): `chars` glyphs of average advance `0.55 × font_size`, lines
-    /// of `line_height`, wrapped to the available width.
+    /// of `line_height`, wrapped to the available width. Its min-content
+    /// width is that of `widest_word` glyphs (all of them for a line that
+    /// never wraps), as [`TextBlock::min_content`] has it.
     TextPlaceholder {
         /// Number of characters.
         chars: u32,
+        /// Characters in the widest unbreakable piece.
+        widest_word: u32,
         /// Font size.
         font_size: f32,
         /// Line height.
@@ -140,31 +229,25 @@ impl Measure {
         let (w, h) = match self {
             Measure::None => (0.0, 0.0),
             Measure::Fixed(s) => (s.width, s.height),
-            Measure::Text(t) if t.truncate => {
+            Measure::Text(t) => {
                 let width = match available.width {
-                    AvailableSpace::MinContent => 0.0,
+                    AvailableSpace::MinContent => t.min_width(),
                     _ => t.natural.width,
                 };
-                (width, t.natural.height)
-            }
-            Measure::Text(t) => {
-                // Half a pixel of rounding slack, as the painter allows.
-                let height = match known.width {
-                    Some(w) if w > 0.0 && w + 0.5 < t.natural.width => (t.height_at)(w),
-                    _ => t.natural.height,
-                };
-                (t.natural.width, height)
+                (width, t.height(known.width.unwrap_or(width)))
             }
             Measure::TextPlaceholder {
                 chars,
+                widest_word,
                 font_size,
                 line_height,
             } => {
                 #[allow(clippy::cast_precision_loss)]
-                let full = *chars as f32 * font_size * 0.55;
+                let glyphs = |n: u32| n as f32 * font_size * 0.55;
+                let full = glyphs(*chars);
                 let max = match available.width {
                     AvailableSpace::Definite(w) => w.max(0.0),
-                    AvailableSpace::MinContent => font_size * 0.55 * 8.0,
+                    AvailableSpace::MinContent => glyphs(*widest_word),
                     AvailableSpace::MaxContent => f32::INFINITY,
                 };
                 let width = known.width.unwrap_or(full.min(max));

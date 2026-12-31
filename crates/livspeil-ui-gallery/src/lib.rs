@@ -794,7 +794,6 @@ impl Render for Gallery {
             div()
                 .key("scroll-area")
                 .grow()
-                .style(|s| s.min_size.height = length(0.0))
                 .child(Element::view(&self.scroll))
         } else {
             div()
@@ -819,7 +818,6 @@ impl Render for Gallery {
             .key("main")
             .grow()
             .h_full()
-            .style(|s| s.min_size.width = length(0.0))
             .flex_col()
             .child(toolbar(&theme, reduce_motion, view))
             .child(
@@ -827,7 +825,6 @@ impl Render for Gallery {
                     .name("page")
                     .grow()
                     .flex_col()
-                    .style(|s| s.min_size.height = length(0.0))
                     .gap(16.0)
                     .clip()
                     .child(

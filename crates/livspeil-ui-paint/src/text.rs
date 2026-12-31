@@ -210,6 +210,18 @@ impl TextMeasurer for BridgeMeasurer {
             Err(_) => 0.0,
         }
     }
+
+    // The same breaker, as narrow as it goes: its widest line is the widest
+    // piece no break splits.
+    fn min_content_width(&self, text: &str, font: &FontSpec) -> f32 {
+        match self.shaper.try_borrow_mut() {
+            Ok(mut s) => {
+                let at = s.lookup(text, &text_style(font), Some(0.0));
+                s.entry(at).map_or(0.0, |e| e.layout.width())
+            }
+            Err(_) => 0.0,
+        }
+    }
 }
 
 /// The `livspeil-ui-text` style of a core font.

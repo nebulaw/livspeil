@@ -54,10 +54,7 @@ pub fn glyph_tile(glyph: Element, side: f32, theme: &Theme) -> Element {
 #[must_use]
 pub fn flat_tile(glyph: Element, side: f32, color: Color, theme: &Theme) -> Element {
     let shape = TileShape::of(side, &theme.tokens.components.tile);
-    div()
-        .key("icon")
-        .size(side, side)
-        .hit_test(false)
+    square(side)
         .child(shape.part("face", shape.rect).bg(color))
         .child(centred(glyph.key("glyph"), side))
 }
@@ -101,10 +98,7 @@ fn raised(side: f32, theme: &Theme) -> Element {
         },
         contact: None,
     };
-    div()
-        .key("icon")
-        .size(side, side)
-        .hit_test(false)
+    square(side)
         .child(
             shape
                 .part("face", r)
@@ -118,6 +112,16 @@ fn raised(side: f32, theme: &Theme) -> Element {
                 .gradient(lower_top, lower_bottom, stops),
         )
         .child(shape.part("edge", r).border(1.0, colors.tile_edge))
+}
+
+/// The box of an icon, `side` wide and high. Its parts are painted at
+/// `side`, so it never shrinks in a flex row or column.
+fn square(side: f32) -> Element {
+    div()
+        .key("icon")
+        .size(side, side)
+        .hit_test(false)
+        .style(|s| s.flex_shrink = 0.0)
 }
 
 /// `shown` in the middle of a square of `side`.

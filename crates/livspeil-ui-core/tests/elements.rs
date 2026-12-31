@@ -467,3 +467,41 @@ fn slider_drag_with_velocity_and_keyboard_steps() {
     f.host.run_until_idle(300);
     assert!(!f.host.app.needs_frame());
 }
+
+/// A 200 x 100 column: a 36 px bar that does not shrink and a clipped
+/// body holding far more.
+struct Framed;
+
+impl Render for Framed {
+    fn render(&mut self, _cx: &mut ViewContext<'_, Self>) -> Element {
+        div()
+            .flex_col()
+            .size(200.0, 100.0)
+            .child(
+                div()
+                    .name("bar")
+                    .w_full()
+                    .h(36.0)
+                    .style(|s| s.flex_shrink = 0.0),
+            )
+            .child(
+                div()
+                    .name("body")
+                    .w_full()
+                    .grow()
+                    .clip()
+                    .child(div().size(500.0, 900.0)),
+            )
+    }
+}
+
+#[test]
+fn a_clipped_box_has_no_automatic_minimum_size() {
+    let mut app = App::new();
+    let view = app.new_view(Framed);
+    app.set_root(view);
+    let mut h = TestHost::new(app, Size::new(400.0, 400.0));
+    h.run_until_idle(10);
+    let b = |n: &str| h.app.bounds(h.app.find(n).unwrap()).unwrap();
+    assert_eq!(b("body"), Rect::new(0.0, 36.0, 200.0, 64.0), "the rest");
+}

@@ -100,10 +100,7 @@ fn callout(theme: &Theme, pane: &Pane, host: crate::HostMode) -> Option<Element>
         let plan = pane.plan.and_then(plan_note)?;
         ("info-circle", None, plan.to_owned())
     };
-    let mut line =
-        div().flex_col().grow().gap(2.0).style(|s| {
-            s.min_size.width = livspeil_ui_layout::style::LengthPercentageAuto::length(0.0)
-        });
+    let mut line = div().flex_col().grow().gap(2.0);
     if let Some(lead) = lead {
         line = line.child(
             text(lead)

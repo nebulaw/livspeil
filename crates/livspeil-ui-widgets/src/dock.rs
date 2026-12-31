@@ -135,7 +135,6 @@ impl Panel {
             .grow()
             .flex_col()
             .clip()
-            .style(|s| s.min_size.height = LengthPercentageAuto::length(0.0))
             .children(self.body);
         let el = div()
             .name(format!("panel:{}", self.title))
@@ -753,7 +752,6 @@ impl Render for DockView {
             .flex_col()
             .style(move |s| {
                 s.min_size.height = LengthPercentageAuto::length(center_min.height);
-                s.min_size.width = LengthPercentageAuto::length(0.0);
             })
             .child((self.center)(cx));
         let center = match self.cards.filter(|_| self.center_card) {

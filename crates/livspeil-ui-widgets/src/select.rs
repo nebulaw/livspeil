@@ -375,6 +375,7 @@ impl Render for Select {
             .child(
                 text(shown)
                     .key("value")
+                    .nowrap()
                     .font_size(m.font)
                     .text_color(color)
                     .hit_test(false)

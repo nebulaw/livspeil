@@ -283,7 +283,6 @@ pub(crate) fn columns(left: Element, right: Element) -> Element {
     let col = |e: Element| {
         e.grow().style(|s| {
             s.flex_basis = length(COLUMN_WIDTH);
-            s.min_size.width = length(0.0);
         })
     };
     div()

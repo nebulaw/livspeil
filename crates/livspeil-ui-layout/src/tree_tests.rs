@@ -493,3 +493,120 @@ fn a_content_box_boundary_gives_its_content_the_inner_size() {
     assert_eq!(t.rect(card).unwrap(), Rect::new(0.0, 0.0, 120.0, 70.0));
     assert_eq!(t.rect(child).unwrap(), Rect::new(10.0, 10.0, 100.0, 50.0));
 }
+
+/// A 200 px row of a 64 px tile that does not shrink and `words`.
+fn tile_and_words(words: Measure) -> (Rect, Rect) {
+    let mut t = LayoutTree::new();
+    let row = Style {
+        align_items: crate::style::AlignItems::START,
+        ..leaf(200.0, 100.0)
+    };
+    let row = t.create(row, Measure::None).unwrap();
+    let tile = Style {
+        flex_shrink: 0.0,
+        ..leaf(64.0, 64.0)
+    };
+    let tile = t.create(tile, Measure::None).unwrap();
+    let words = t.create(Style::default(), words).unwrap();
+    t.set_children(row, &[tile, words]).unwrap();
+    t.compute(row, VIEWPORT).unwrap();
+    (t.rect(tile).unwrap(), t.rect(words).unwrap())
+}
+
+/// 300 px of text, 20 px a line, wrapping as 30 px words would.
+fn paragraph() -> TextBlock {
+    TextBlock::new(Size::new(300.0, 20.0), 1, |w| {
+        (300.0 / (w / 30.0).floor() / 30.0).ceil() * 20.0
+    })
+}
+
+#[test]
+fn text_shrinks_to_its_widest_word_and_wraps() {
+    let asked = Rc::new(Cell::new(0));
+    let count = asked.clone();
+    let words = paragraph().min_content(move || {
+        count.set(count.get() + 1);
+        30.0
+    });
+    let (tile, words) = tile_and_words(Measure::Text(words));
+    // The text gives way, not the tile beside it.
+    assert_eq!(tile.width, 64.0);
+    assert_eq!((words.x, words.width), (64.0, 136.0));
+    assert_eq!(words.height, 60.0);
+    assert_eq!(asked.get(), 1, "the widest word is found once");
+}
+
+#[test]
+fn a_line_that_never_wraps_or_is_cut_keeps_its_old_minimum() {
+    let (tile, words) = tile_and_words(Measure::Text(paragraph()));
+    assert_eq!((tile.width, words.width, words.height), (64.0, 300.0, 20.0));
+    let (tile, words) = tile_and_words(Measure::Text(paragraph().truncating()));
+    assert_eq!((tile.width, words.width, words.height), (64.0, 136.0, 20.0));
+}
+
+#[test]
+fn a_layout_that_never_asks_for_the_widest_word_does_not_find_it() {
+    let mut t = LayoutTree::new();
+    let column = t
+        .create(
+            Style {
+                flex_direction: FlexDirection::Column,
+                ..leaf(200.0, 100.0)
+            },
+            Measure::None,
+        )
+        .unwrap();
+    let asked = Rc::new(Cell::new(false));
+    let flag = asked.clone();
+    let words = paragraph().min_content(move || {
+        flag.set(true);
+        30.0
+    });
+    let words = t.create(Style::default(), Measure::Text(words)).unwrap();
+    t.set_children(column, &[words]).unwrap();
+    t.compute(column, VIEWPORT).unwrap();
+    // Six words a line at 200 px.
+    assert_eq!(t.rect(words).unwrap().height, 40.0);
+    assert!(!asked.get());
+}
+
+#[test]
+fn a_hidden_overflow_has_no_automatic_minimum() {
+    let mut t = LayoutTree::new();
+    let column = t
+        .create(
+            Style {
+                flex_direction: FlexDirection::Column,
+                ..leaf(200.0, 100.0)
+            },
+            Measure::None,
+        )
+        .unwrap();
+    let bar = t
+        .create(
+            Style {
+                flex_shrink: 0.0,
+                ..leaf(200.0, 36.0)
+            },
+            Measure::None,
+        )
+        .unwrap();
+    let body = t
+        .create(
+            Style {
+                flex_grow: 1.0,
+                overflow: taffy::Point {
+                    x: taffy::Overflow::Hidden,
+                    y: taffy::Overflow::Hidden,
+                },
+                ..Style::default()
+            },
+            Measure::None,
+        )
+        .unwrap();
+    let tall = t.create(leaf(500.0, 900.0), Measure::None).unwrap();
+    t.set_children(body, &[tall]).unwrap();
+    t.set_children(column, &[bar, body]).unwrap();
+    t.compute(column, VIEWPORT).unwrap();
+    assert_eq!(t.rect(body).unwrap(), Rect::new(0.0, 36.0, 200.0, 64.0));
+}

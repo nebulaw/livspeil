@@ -517,7 +517,6 @@ impl Render for Tabs {
             .style(move |s| {
                 s.size.width = Dimension::length(total);
                 s.max_size.width = LengthPercentageAuto::percent(1.0);
-                s.min_size.width = LengthPercentageAuto::length(0.0);
                 s.flex_shrink = 1.0;
             })
             .rounded(m.radius)

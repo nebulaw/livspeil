@@ -260,6 +260,7 @@ pub struct TextSpec {
     pub(crate) color: Option<Color>,
     pub(crate) tracking: f32,
     pub(crate) truncate: bool,
+    pub(crate) nowrap: bool,
 }
 
 impl TextSpec {
@@ -336,6 +337,7 @@ pub fn text(text: impl Into<SharedString>) -> Element {
         color: None,
         tracking: 0.0,
         truncate: false,
+        nowrap: false,
     }))
 }
 
@@ -692,9 +694,19 @@ impl Element {
     }
 
     /// Clip children to the bounds (and hit testing with them).
+    ///
+    /// What is clipped does not size the box either: its layout overflow
+    /// is hidden in both axes, so, as a CSS scroll container, it has no
+    /// automatic minimum size and a flex item holding more than fits
+    /// shrinks to the room there is instead of overflowing its parent
+    /// (D125). A scroll view's root clips, and gets this with it.
     #[must_use]
     pub fn clip(mut self) -> Self {
         self.visual.clip = true;
+        self.style.overflow = livspeil_ui_layout::taffy::Point {
+            x: livspeil_ui_layout::style::Overflow::Hidden,
+            y: livspeil_ui_layout::style::Overflow::Hidden,
+        };
         self
     }
 
@@ -809,6 +821,19 @@ impl Element {
     pub fn truncate(mut self) -> Self {
         if let ElementKind::Text(t) = &mut self.kind {
             t.truncate = true;
+        }
+        self
+    }
+
+    /// Keep the text on one line: its min-content width is all of it, so
+    /// a flex item holding it never shrinks below it (text elements). For
+    /// a label that a wrap would break, such as a button's, a keycap or a
+    /// tab's title; other text wraps between words and can shrink to its
+    /// widest one (D125).
+    #[must_use]
+    pub fn nowrap(mut self) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.nowrap = true;
         }
         self
     }

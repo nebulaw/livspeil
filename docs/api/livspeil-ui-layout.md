@@ -148,6 +148,8 @@ pub enum Measure {
     TextPlaceholder {
         /// Number of characters.
         chars: u32,
+        /// Characters in the widest unbreakable piece.
+        widest_word: u32,
         /// Font size.
         font_size: f32,
         /// Line height.
@@ -176,6 +178,8 @@ impl TextBlock {
         key: u64,
         height_at: impl Fn(f32) -> f32 + 'static,
     ) -> Self;
+    /// Text that wraps between words: its min-content width is `widest_word()`, the width of its widest unbreakable piece.
+    pub fn min_content(mut self, widest_word: impl Fn() -> f32 + 'static) -> Self;
     /// One line that is cut rather than wrapped: its min-content width is zero (a flex item can shrink it) and its height stays the natural one at any width.
     pub fn truncating(mut self) -> Self;
     /// The unwrapped size.

@@ -41,6 +41,7 @@ fn sized(w: f32, h: f32) -> Style {
 fn text(chars: u32) -> Measure {
     Measure::TextPlaceholder {
         chars,
+        widest_word: chars.min(8),
         font_size: 13.0,
         line_height: 16.0,
     }

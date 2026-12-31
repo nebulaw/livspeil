@@ -585,6 +585,8 @@ impl Element {
     pub fn tracking(mut self, em: f32) -> Self;
     /// Keep the text on one line and, when its box is narrower than the text, cut it at a grapheme boundary and end it with an ellipsis (text elements).
     pub fn truncate(mut self) -> Self;
+    /// Keep the text on one line: its min-content width is all of it, so a flex item holding it never shrinks below it (text elements).
+    pub fn nowrap(mut self) -> Self;
     /// Text color (text and icon elements).
     pub fn text_color(mut self, c: Color) -> Self;
     /// Apply `layer`'s properties to this element and its subtree (see [`Layer`]).
@@ -1896,6 +1898,8 @@ pub trait TextMeasurer {
     fn measure(&self, text: &str, font: &FontSpec) -> Size;
     /// The height of `text` wrapped to `width`.
     fn wrapped_height(&self, text: &str, font: &FontSpec, width: f32) -> f32;
+    /// The width of the widest piece of `text` that no line break splits: what it can be wrapped down to (its min-content width).
+    fn min_content_width(&self, text: &str, font: &FontSpec) -> f32;
 }
 
 /// Largest distance (px) between the two presses of a double press.

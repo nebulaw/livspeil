@@ -128,6 +128,22 @@ pub trait TextMeasurer {
         }
         total
     }
+
+    /// The width of the widest piece of `text` that no line break splits:
+    /// what it can be wrapped down to (its min-content width).
+    ///
+    /// The default breaks where [`TextMeasurer::wrapped_height`]'s does,
+    /// after spaces and hyphens, and measures each piece without its
+    /// trailing spaces. A measurer with a real line breaker should
+    /// override it with that breaker's.
+    fn min_content_width(&self, text: &str, font: &FontSpec) -> f32 {
+        text.split('\n')
+            .flat_map(|p| p.split_inclusive([' ', '-']))
+            .map(str::trim_end)
+            .filter(|piece| !piece.is_empty())
+            .map(|piece| self.measure(piece, font).width)
+            .fold(0.0, f32::max)
+    }
 }
 
 /// The installed measurer.
@@ -158,8 +174,10 @@ impl App {
     }
 }
 
-/// The layout measure of a text element: its natural size, and the wrapped
-/// height when layout gives it less width than that.
+/// The layout measure of a text element: its natural size, the wrapped
+/// height when layout gives it less width than that, and its min-content
+/// width: its widest word, nothing when it is cut, all of it when it does
+/// not wrap (D125).
 pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
     let font = t.font(app.theme());
     let size = font.size;
@@ -180,10 +198,15 @@ pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
                     TextBlock::new(natural, key.finish(), move |_| natural.height).truncating(),
                 );
             }
-            let (m, text) = (m.clone(), t.text.clone());
-            Measure::Text(TextBlock::new(natural, key.finish(), move |width| {
-                m.wrapped_height(&text, &font, width)
-            }))
+            let (measurer, text, wrap_font) = (m.clone(), t.text.clone(), font.clone());
+            let block = TextBlock::new(natural, key.finish(), move |width| {
+                measurer.wrapped_height(&text, &wrap_font, width)
+            });
+            if t.nowrap {
+                return Measure::Text(block);
+            }
+            let (measurer, text) = (m.clone(), t.text.clone());
+            Measure::Text(block.min_content(move || measurer.min_content_width(&text, &font)))
         }
         None if t.truncate => {
             // The placeholder's estimate, on one line.
@@ -192,11 +215,26 @@ pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
             let natural = Size::new(chars as f32 * size * 0.55, (size * 1.3).round());
             Measure::Text(TextBlock::new(natural, 0, move |_| natural.height).truncating())
         }
-        None => Measure::TextPlaceholder {
-            chars: u32::try_from(t.text.chars().count()).unwrap_or(u32::MAX),
-            font_size: size,
-            line_height: (size * 1.3).round(),
-        },
+        None => {
+            let count = |s: &str| u32::try_from(s.chars().count()).unwrap_or(u32::MAX);
+            let chars = count(&t.text);
+            let widest_word = if t.nowrap {
+                chars
+            } else {
+                t.text
+                    .split('\n')
+                    .flat_map(|p| p.split_inclusive([' ', '-']))
+                    .map(|piece| count(piece.trim_end()))
+                    .max()
+                    .unwrap_or(0)
+            };
+            Measure::TextPlaceholder {
+                chars,
+                widest_word,
+                font_size: size,
+                line_height: (size * 1.3).round(),
+            }
+        }
     }
 }
 
@@ -270,6 +308,62 @@ mod tests {
         assert_eq!(b("short").height, 20.0);
         assert_eq!(b("card").height, 70.0);
         assert_eq!(b("short").y, b("long").bottom());
+    }
+
+    /// A 100 px row of a 40 px tile that does not shrink, words, and a
+    /// label that does not wrap.
+    struct Head;
+
+    impl Render for Head {
+        fn render(&mut self, _cx: &mut ViewContext<'_, Self>) -> Element {
+            let row = |name: &str, words: Element| {
+                div()
+                    .name(name)
+                    .flex_row()
+                    .w(100.0)
+                    .style(|s| s.align_items = livspeil_ui_layout::style::AlignItems::START)
+                    .child(div().size(40.0, 40.0).style(|s| s.flex_shrink = 0.0))
+                    .child(words.name(format!("{name}:words")))
+            };
+            div()
+                .flex_col()
+                .child(row("wraps", text("aaa bbbbb cc").font_size(10.0)))
+                .child(row(
+                    "one-line",
+                    text("aaa bbbbb cc").font_size(10.0).nowrap(),
+                ))
+        }
+    }
+
+    #[test]
+    fn text_shrinks_to_its_widest_word_unless_it_does_not_wrap() {
+        for measurer in [true, false] {
+            let mut app = App::new();
+            if measurer {
+                app.set_text_measurer(Rc::new(Fixed));
+            }
+            let view = app.new_view(Head);
+            app.set_root(view);
+            let mut host = TestHost::new(app, Size::new(200.0, 200.0));
+            host.run_until_idle(10);
+            let b = |row: &str| {
+                let id = host.app.find(&format!("{row}:words")).unwrap();
+                host.app.bounds(id).unwrap()
+            };
+            assert_eq!(b("wraps").width, 60.0, "the rest of the row");
+            assert!(b("wraps").height > b("one-line").height, "it wraps");
+            assert!(b("one-line").width > 60.0, "it overflows instead");
+        }
+    }
+
+    #[test]
+    fn the_widest_word_breaks_where_the_wrap_does() {
+        let font = FontSpec::sized(10.0);
+        let w = |s: &str| Fixed.min_content_width(s, &font);
+        assert_eq!(w("aaa bbbbb cc"), 50.0);
+        assert_eq!(w("aaaa-bbbbbb"), 60.0);
+        assert_eq!(w("a\nbb  "), 20.0);
+        assert_eq!(w(""), 0.0);
     }
 
     #[test]

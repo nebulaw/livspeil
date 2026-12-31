@@ -78,6 +78,7 @@ impl Client for Terminal {
             rows = rows.child(
                 div().key(format!("row-{row}")).absolute(line).clip().child(
                     livspeil_ui_core::text(words)
+                        .nowrap()
                         .font_size(13.0)
                         .text_color(grey(0.9)),
                 ),

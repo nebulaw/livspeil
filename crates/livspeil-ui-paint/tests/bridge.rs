@@ -480,3 +480,18 @@ fn wrapped_height_follows_the_painted_lines() {
         "{narrow} {one_line:?}"
     );
 }
+
+/// Text shrinks to its widest word, as the bridge breaks it: never inside
+/// a word, so a box that narrow still holds what is painted.
+#[test]
+fn the_widest_word_is_the_painted_one() {
+    let bridge = PaintBridge::new(FontSystem::test());
+    let measurer = bridge.text.measurer();
+    let font = FontSpec::sized(13.0);
+    let widest = measurer.measure("seventeen", &font).width;
+    let min = measurer.min_content_width("one two seventeen four", &font);
+    assert!((min - widest).abs() < 0.5, "{min} {widest}");
+    let lines = measurer.wrapped_height("one two seventeen four", &font, min);
+    let one = measurer.measure("one", &font).height;
+    assert!(lines <= one * 4.0 + 0.5, "{lines} {one}");
+}

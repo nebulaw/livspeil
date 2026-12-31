@@ -16,7 +16,6 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use livspeil_ui_core::{App, Element, Keymap, Keystroke, Model, Render, View, ViewContext, div};
-use livspeil_ui_layout::style::LengthPercentageAuto;
 use livspeil_ui_widgets::keymap::actions::MAXIMIZE_PANE;
 use livspeil_ui_widgets::{CardMetrics, Env, NodeCanvas, PaneView, Picker, ScrollView};
 
@@ -177,7 +176,6 @@ impl Render for Window {
                     .w_full()
                     .grow()
                     .flex_col()
-                    .style(|s| s.min_size.height = LengthPercentageAuto::length(0.0))
                     .child(Element::view(&panes)),
             )
             .child(Element::view(&self.playbar).key("playbar"))
