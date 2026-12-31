@@ -176,6 +176,8 @@ impl App {
     pub fn frame_count(&self) -> u64;
     /// Whether a frame should be drawn: something is dirty or moving.
     pub fn needs_frame(&self) -> bool;
+    /// Run `then` once the elements of the frame being drawn are built and laid out, before it is painted: for work that needs the elements (to focus one a view just made), which a view's render cannot see.
+    pub fn after_layout(&mut self, then: impl FnOnce(&mut App) + 'static);
     /// Run one frame: run the animation tasks ([`App::animate`]), re-render dirty views and diff them into the retained tree, lay out what changed, retarget animations, advance them by `dt` seconds and paint.
     pub fn draw_frame(&mut self, dt: f32) -> Frame;
     /// Changes whenever [`App::content_revision`] changes or something moves.

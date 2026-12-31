@@ -420,7 +420,14 @@ A132); the cases are section S of `docs/test-plan.md`.
    range may be narrower).
 4. **The app** is an in-process client (`livspeil_live::settings`, app id
    `livspeil.settings`) in every host, and a built-in entry of the catalog:
-   the launcher and the dock start it without a program.
+   the launcher and the dock start it without a program. Built-in apps are
+   one mechanism (`livspeil_live::builtin`): Live keeps each as a `Builtin`
+   (its catalog entry and how it starts) and starts one when it is asked
+   for, in the app the desktop is drawn in, giving it a `Home` to make its
+   views and models under one owner, released when its last window closes.
+   It stays a `Client` behind the same messages; its window's content is a
+   view (`Client::content_view`), which gets the keyboard when the desktop
+   focuses the window. Asking for one that runs focuses its window.
 5. **New widgets in the kit**, each with its sizes as a component style:
    a slider's tick marks and end labels, a stepper, colour swatches, a key
    recorder, and the sidebar's list of panes with search.

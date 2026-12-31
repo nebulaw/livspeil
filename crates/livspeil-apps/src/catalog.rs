@@ -7,13 +7,17 @@ use std::path::PathBuf;
 
 use crate::{AppEntry, Installed};
 
-/// The installed apps as last read, ordered by name. The desktop's core has
-/// one to start apps from and its shell one to show them.
+/// The installed apps as last read, and the apps built into the desktop,
+/// ordered by name. The desktop's core has one to start apps from and its
+/// shell one to show them.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog {
     entries: Vec<AppEntry>,
     /// Where they come from; none for a list that stays as it is.
     installed: Option<Installed>,
+    /// The apps built into the desktop, which no folder holds: kept when the
+    /// installed ones are read again.
+    builtin: Vec<AppEntry>,
 }
 
 impl Catalog {
@@ -23,6 +27,7 @@ impl Catalog {
         Catalog {
             entries: installed.scan(),
             installed: Some(installed),
+            builtin: Vec::new(),
         }
     }
 
@@ -32,7 +37,28 @@ impl Catalog {
         Catalog {
             entries,
             installed: None,
+            builtin: Vec::new(),
         }
+    }
+
+    /// The same apps and `builtin`, the apps built into the desktop: they
+    /// are offered wherever the installed ones are, and stay when those are
+    /// read again. One with the id of an installed app takes its place.
+    #[must_use]
+    pub fn with_builtin(mut self, builtin: Vec<AppEntry>) -> Self {
+        self.builtin = builtin;
+        let installed = std::mem::take(&mut self.entries);
+        self.set_installed(installed);
+        self
+    }
+
+    /// The installed apps are `installed` now; the built-in ones stay.
+    fn set_installed(&mut self, installed: Vec<AppEntry>) {
+        let builtin = |app: &AppEntry| self.builtin.iter().any(|b| b.id == app.id);
+        let mut entries: Vec<AppEntry> = installed.into_iter().filter(|a| !builtin(a)).collect();
+        entries.extend(self.builtin.iter().cloned());
+        crate::sort_by_name(&mut entries);
+        self.entries = entries;
     }
 
     /// Read them again if an app was installed or removed since, and whether
@@ -42,7 +68,7 @@ impl Catalog {
         let Some(entries) = changed else {
             return false;
         };
-        self.entries = entries;
+        self.set_installed(entries);
         true
     }
 
@@ -95,5 +121,25 @@ mod tests {
         let mut fixed = Catalog::fixed(catalog.entries().to_vec());
         assert!(!fixed.refresh() && !fixed.follows_the_disk());
         assert_eq!(fixed.entries().len(), 1);
+    }
+
+    #[test]
+    fn built_in_apps_stay_in_order_when_the_folder_is_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = dir.path().join("applications");
+        std::fs::create_dir(&apps).unwrap();
+        let built = |id: &str, name: &str| {
+            let entry = format!("[Desktop Entry]\nType=Application\nName={name}\nExec=x\n");
+            crate::parse(id, &entry).unwrap()
+        };
+        let installed = Catalog::read(Installed::new(vec![apps.clone()], None));
+        let mut catalog = installed.with_builtin(vec![built("settings.desktop", "Settings")]);
+        let entry = "[Desktop Entry]\nType=Application\nName=Atlas\nExec=atlas\n";
+        std::fs::write(apps.join("atlas.desktop"), entry).unwrap();
+        std::fs::write(apps.join("zed.desktop"), entry.replace("Atlas", "Zed")).unwrap();
+        assert!(catalog.refresh());
+        let names: Vec<&str> = catalog.entries().iter().map(|a| a.name.as_str()).collect();
+        assert_eq!(names, ["Atlas", "Settings", "Zed"]);
+        assert!(catalog.get("settings.desktop").is_some());
     }
 }

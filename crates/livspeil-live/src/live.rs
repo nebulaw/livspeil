@@ -589,6 +589,18 @@ impl Live {
         done
     }
 
+    /// The view the content of `surface` is, when its client runs in
+    /// process and has not failed ([`Client::content_view`]).
+    #[must_use]
+    pub fn content_view(&self, surface: SurfaceId) -> Option<livspeil_ui_core::EntityId> {
+        let owner = self.desktop.surface(surface)?.owner();
+        let slot = self
+            .clients
+            .get(&owner)
+            .filter(|slot| slot.failed.is_none())?;
+        slot.client.content_view(surface)
+    }
+
     /// What the client of `surface` shows in it, or what is shown instead
     /// when that client failed.
     pub fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element {

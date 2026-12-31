@@ -14,7 +14,7 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 ## Crate root
 
 ```rust
-/// The installed apps as last read, ordered by name.
+/// The installed apps as last read, and the apps built into the desktop, ordered by name.
 #[derive(Clone, Debug, Default)]
 pub struct Catalog { /* private fields */ }
 impl Catalog {
@@ -22,6 +22,8 @@ impl Catalog {
     pub fn read(mut installed: Installed) -> Self;
     /// Always `entries`.
     pub fn fixed(entries: Vec<AppEntry>) -> Self;
+    /// The same apps and `builtin`, the apps built into the desktop: they are offered wherever the installed ones are, and stay when those are read again.
+    pub fn with_builtin(mut self, builtin: Vec<AppEntry>) -> Self;
     /// Read them again if an app was installed or removed since, and whether one was: a few `stat` calls when none was.
     pub fn refresh(&mut self) -> bool;
     /// The apps, by name.
@@ -36,6 +38,9 @@ impl Catalog {
 
 /// The desktop's name for `OnlyShowIn` and `NotShowIn`.
 pub const DESKTOP: &str = "Livspeil";
+
+/// The id of Livspeil's Settings app, which is built into the desktop rather than installed: the launcher, the dock and the manta's menu start it by this id.
+pub const SETTINGS: &str = "livspeil.settings.desktop";
 
 /// An app the launcher offers.
 #[derive(Clone, Debug, PartialEq, Eq)]

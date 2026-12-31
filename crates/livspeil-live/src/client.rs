@@ -11,7 +11,7 @@
 //! messages either way.
 
 use livspeil_desk::{Point, Refused, Reply, Request, Size, SurfaceId};
-use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div};
+use livspeil_ui_core::{Element, EntityId, GrabEvent, KeyEvent, MouseButton, div};
 use livspeil_ui_theme::Theme;
 
 /// What a client is told about its own windows.
@@ -81,6 +81,13 @@ pub trait Client {
 
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+
+    /// The view its content of the window `surface` is, for a client that
+    /// runs in Live's process and draws with views ([`crate::builtin`]):
+    /// when the desktop focuses the window, the keyboard goes into it.
+    fn content_view(&self, _surface: SurfaceId) -> Option<EntityId> {
+        None
+    }
 
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a
     /// surface of its own above every window, with no frame (an X11 menu

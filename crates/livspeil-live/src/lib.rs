@@ -49,6 +49,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod builtin;
 pub mod client;
 pub mod config;
 mod drawing;
@@ -99,6 +100,7 @@ use livspeil_ui_core::{App, Model};
 use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
+pub use builtin::{Builtin, Home};
 pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
@@ -151,11 +153,13 @@ pub struct Mounted {
 }
 
 impl Mounted {
-    /// The apps in `catalog` are the ones that can be started, and the shell
-    /// offers them.
+    /// The apps in `catalog` and the ones built into Live are the ones that
+    /// can be started, and the shell offers them.
     pub fn set_apps(&self, app: &mut App, catalog: livspeil_apps::Catalog) {
-        let apps = catalog.clone();
-        self.live.update(app, |l, _| l.set_apps(apps));
+        let catalog = self.live.update(app, |l, _| {
+            l.set_apps(catalog);
+            l.apps().clone()
+        });
         self.shell.set_apps(app, catalog);
     }
 

@@ -477,3 +477,37 @@ fn layout_bounds_reach_the_view_without_events() {
     h.run_until_idle(10);
     assert_eq!(inner.read(&h.app).seen.len(), 2);
 }
+
+/// A view that, the first time it is drawn, asks to focus its own element.
+struct Focuser {
+    seen: Rc<Cell<Option<bool>>>,
+}
+
+impl Render for Focuser {
+    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
+        let (view, seen) = (cx.view().id(), self.seen.clone());
+        if seen.get().is_none() {
+            // Its element is not there while it renders.
+            assert!(cx.view_element(view).is_none());
+            cx.after_layout(move |app| {
+                let element = app.view_element(view);
+                seen.set(Some(element.is_some()));
+                if let Some(element) = element {
+                    app.focus(element);
+                }
+            });
+        }
+        div().name("focuser").size(10.0, 10.0).focusable()
+    }
+}
+
+#[test]
+fn work_after_layout_sees_the_elements_of_the_frame() {
+    let mut app = App::new();
+    let seen = Rc::new(Cell::new(None));
+    let view = app.new_view(Focuser { seen: seen.clone() });
+    app.set_root(view);
+    let _ = app.draw_frame(1.0 / 60.0);
+    assert_eq!(seen.get(), Some(true));
+    assert_eq!(app.focused(), app.find("focuser"));
+}

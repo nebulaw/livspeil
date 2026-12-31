@@ -77,6 +77,10 @@ impl ConfigFiles {
 /// before the host applies the UI kit's files itself.
 pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent) {
     crate::rules_changed(app, live, event);
+    // What shows settings reads them again.
+    if let Some(read) = live.read(app).settings_read() {
+        app.notify(read);
+    }
     let notice = match event {
         ConfigEvent::Error { kind, error } => {
             let Some(file) = file_of(kind) else {

@@ -15,6 +15,8 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 Also here, listed in their own module below:
 
+- `builtin::Builtin`
+- `builtin::Home`
 - `client::Blank`
 - `client::Client`
 - `client::ClientEvent`
@@ -59,7 +61,7 @@ pub struct Mounted {
     pub pointer: Option<livspeil_ui_core::EntityId>,
 }
 impl Mounted {
-    /// The apps in `catalog` are the ones that can be started, and the shell offers them.
+    /// The apps in `catalog` and the ones built into Live are the ones that can be started, and the shell offers them.
     pub fn set_apps(&self, app: &mut App, catalog: livspeil_apps::Catalog);
     /// Show the menus of apps, read from the session bus.
     pub fn show_app_menus(
@@ -91,6 +93,42 @@ pub fn load_rules(live: &mut Live, path: &std::path::Path);
 
 /// Apply a changed `rules.toml` (a config event under [`RULES_TAG`]); a file that cannot be read leaves the rules as they were and says why in a notice, which the next version that parses clears.
 pub fn rules_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
+```
+
+## `builtin`
+
+```rust
+/// What a built-in app is given when it starts.
+pub struct Home<'a> {
+    /// The app it is drawn in, to make its views and models.
+    pub app: &'a mut App,
+    /// The widgets' environment.
+    pub env: &'a Env,
+    /// The host Live runs in.
+    pub host: HostMode,
+}
+// (and private fields)
+impl<'a> Home<'a> {
+    /// Release `entity`, a view or model the app made, when this run ends.
+    pub fn own(&mut self, entity: EntityId);
+    /// Notified each time the settings files were read again after a change (by anyone: the app, a text editor, the command), once Live applied it: a view that shows settings watches it.
+    pub fn settings_read(&self) -> EntityId;
+}
+// impl Debug
+
+/// An app built into Live: its entry in the catalog, and how it starts.
+#[derive(Clone)]
+pub struct Builtin { /* private fields */ }
+impl Builtin {
+    /// The app of `entry` (its `exec` is not used), started by `start`.
+    pub fn new(
+        entry: AppEntry,
+        start: impl Fn(&mut Home<'_>) -> Box<dyn Client> + 'static,
+    ) -> Self;
+    /// Its entry in the catalog.
+    pub fn entry(&self) -> &AppEntry;
+}
+// impl Debug
 ```
 
 ## `client`
@@ -149,6 +187,8 @@ pub trait Client {
     fn event(&mut self, event: ClientEvent, out: &mut Outbox);
     /// What it shows inside the window `surface`, below the frame.
     fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
+    /// The view its content of the window `surface` is, for a client that runs in Live's process and draws with views ([`crate::builtin`]): when the desktop focuses the window, the keyboard goes into it.
+    fn content_view(&self, _surface: SurfaceId) -> Option<EntityId>;
     /// What it shows in its overlay `key` ([`crate::live::Overlay`]): a surface of its own above every window, with no frame (an X11 menu or tooltip).
     fn overlay(&mut self, _key: u64, _theme: &Theme) -> Element;
     /// Messages for it arrived from outside (another thread or process): send what they ask for.
@@ -276,6 +316,11 @@ impl Live {
     ) -> Result<ClientId, Refused>;
     /// Apply a command from the person.
     pub fn command(&mut self, command: Command) -> Result<(), Refused>;
+    /// The view the content of `surface` is, when its client runs in process and has not failed ([`Client::content_view`]).
+    pub fn content_view(
+        &self,
+        surface: SurfaceId,
+    ) -> Option<livspeil_ui_core::EntityId>;
     /// What the client of `surface` shows in it, or what is shown instead when that client failed.
     pub fn content(&mut self, surface: SurfaceId, theme: &Theme) -> Element;
     /// Messages arrived for the client `id` from outside: let it send what they ask for, then carry the desktop's events.
@@ -334,8 +379,12 @@ impl Live {
     pub fn launcher_is_open(&self) -> bool;
 }
 impl Live {
-    /// The apps that can be started.
+    /// The apps that can be started: those of `apps` and the built-in ones.
     pub fn set_apps(&mut self, apps: Catalog);
+    /// The apps that can be started, built-in ones among them.
+    pub fn apps(&self) -> &Catalog;
+    /// Offer `builtin`, an app built into Live, in every host; one with the same id is replaced.
+    pub fn add_builtin(&mut self, builtin: Builtin);
     /// Start apps with `start`, given the program and its arguments.
     pub fn start_apps_with(
         &mut self,

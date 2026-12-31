@@ -10,9 +10,11 @@ use std::time::Duration;
 
 use livspeil_apps::{AppEntry, Catalog, Installed, parse};
 use livspeil_desk::{Command, Launch, Rect, Request, Size, SurfaceId};
-use livspeil_live::{Blank, Client, ClientEvent, Live, MOD, Mounted, Outbox, mount};
+use livspeil_live::{Blank, Builtin, Client, ClientEvent, Home, Live, MOD, Mounted, Outbox, mount};
 use livspeil_shell::Recents;
-use livspeil_ui_core::{App, Element, ElementId, KeyEvent, TestHost, div};
+use livspeil_ui_core::{
+    App, Element, ElementId, EntityId, KeyEvent, Phase, Render, TestHost, View, ViewContext, div,
+};
 use livspeil_ui_layout::Size as ViewSize;
 use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
 use livspeil_ui_text::FontSystem;
@@ -707,4 +709,115 @@ fn k33_an_app_removed_meanwhile_is_told() {
     assert!(f.m.shell.recents(&f.h.app).is_empty());
     f.chord("space");
     assert!(f.rows().is_empty());
+}
+
+/// A built-in app with one window, "Probe", whose content is a view that
+/// writes down the keys it gets.
+struct Probe {
+    view: View<ProbeView>,
+}
+
+struct ProbeView(Rc<RefCell<Vec<String>>>);
+
+impl Render for ProbeView {
+    fn render(&mut self, _: &mut ViewContext<'_, Self>) -> Element {
+        let keys = self.0.clone();
+        div()
+            .name("probe")
+            .w_full()
+            .h_full()
+            .focusable()
+            .on_key(Phase::Bubble, move |ev, cx| {
+                if ev.pressed {
+                    keys.borrow_mut().push(format!("{:?}", ev.key));
+                    cx.stop_propagation();
+                }
+            })
+    }
+}
+
+impl Client for Probe {
+    fn start(&mut self, out: &mut Outbox) {
+        out.send(Request::OpenWindow {
+            title: "Probe".into(),
+            app_id: "test.probe".into(),
+            size: Size::new(400.0, 300.0),
+        });
+    }
+
+    fn event(&mut self, event: ClientEvent, out: &mut Outbox) {
+        if let ClientEvent::CloseRequested(surface) = event {
+            out.send(Request::Destroy(surface));
+        }
+    }
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        Element::view(&self.view)
+    }
+
+    fn content_view(&self, _: SurfaceId) -> Option<EntityId> {
+        Some(self.view.id())
+    }
+}
+
+#[test]
+fn k55_a_built_in_app_starts_in_the_demo_once_and_ends_with_its_window() {
+    let mut f = fx(Hook::None, &[]);
+    let views: Rc<RefCell<Vec<View<ProbeView>>>> = Rc::default();
+    let (made, keys) = (views.clone(), f.keys.clone());
+    let entry = parse(
+        "test.probe.desktop",
+        "[Desktop Entry]\nType=Application\nName=Probe\nExec=probe\n",
+    )
+    .unwrap();
+    let probe = Builtin::new(entry, move |home: &mut Home<'_>| {
+        let view = home.app.new_view(ProbeView(keys.clone()));
+        home.own(view.id());
+        made.borrow_mut().push(view);
+        Box::new(Probe { view })
+    });
+    f.m.live.update(&mut f.h.app, |l, _| l.add_builtin(probe));
+    f.m.set_apps(&mut f.h.app, Catalog::fixed(apps()));
+    let probes = |f: &Fx| {
+        let desktop = f.m.live.read(&f.h.app).desktop();
+        desktop.stack().filter(|s| s.title() == "Probe").count()
+    };
+    f.keys.borrow_mut().clear();
+
+    // No program starts in the demo; the built-in app does, in process,
+    // and its window has the keyboard.
+    f.chord("space");
+    f.type_text("probe");
+    f.key("enter");
+    assert_eq!(probes(&f), 1);
+    assert_eq!(f.focus(), Some(f.id("Probe")));
+    assert!(
+        f.m.shell
+            .recents(&f.h.app)
+            .contains(&"test.probe.desktop".to_owned())
+    );
+    f.key("z");
+    assert_eq!(*f.keys.borrow(), ["Char('z')"]);
+
+    // Asked again, the one that runs is focused.
+    f.command(Command::Focus(f.id("Keys")));
+    f.chord("space");
+    f.type_text("probe");
+    f.key("enter");
+    assert_eq!(probes(&f), 1);
+    assert_eq!(f.focus(), Some(f.id("Probe")));
+    assert_eq!(views.borrow().len(), 1);
+
+    // Its window closed, it ends and its view is released; asked again, it
+    // starts anew.
+    f.command(Command::Close(f.id("Probe")));
+    f.h.advance(Duration::from_secs(2));
+    f.settle();
+    assert_eq!(probes(&f), 0);
+    assert!(!views.borrow()[0].is_alive(&f.h.app));
+    f.chord("space");
+    f.type_text("probe");
+    f.key("enter");
+    assert_eq!(probes(&f), 1);
+    assert_eq!(views.borrow().len(), 2);
 }

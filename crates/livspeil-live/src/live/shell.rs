@@ -131,7 +131,7 @@ fn state(desktop: &Desktop) -> State {
 }
 
 /// Every window, in the order they were opened.
-fn all_windows(desktop: &Desktop) -> impl Iterator<Item = &Surface> {
+pub(super) fn all_windows(desktop: &Desktop) -> impl Iterator<Item = &Surface> {
     let shown = (0..desktop.workspaces().len()).flat_map(|index| desktop.stack_on(index));
     let mut all: Vec<&Surface> = shown.chain(desktop.minimized()).collect();
     all.sort_by_key(|s| s.opened());

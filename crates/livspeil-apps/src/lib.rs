@@ -34,6 +34,11 @@ pub use catalog::Catalog;
 /// The desktop's name for `OnlyShowIn` and `NotShowIn`.
 pub const DESKTOP: &str = "Livspeil";
 
+/// The id of Livspeil's Settings app, which is built into the desktop
+/// rather than installed: the launcher, the dock and the manta's menu start
+/// it by this id.
+pub const SETTINGS: &str = "livspeil.settings.desktop";
+
 /// The largest desktop file read; larger ones are skipped.
 const MAX_FILE: u64 = 64 * 1024;
 /// How deep subfolders of an `applications` folder are read.
@@ -405,13 +410,18 @@ pub fn scan(dirs: &[PathBuf], installed: impl Fn(&str) -> bool) -> Vec<AppEntry>
             }
         }
     }
+    sort_by_name(&mut apps);
+    apps
+}
+
+/// Order `apps` by name, ignoring case, then by id.
+fn sort_by_name(apps: &mut [AppEntry]) {
     apps.sort_by(|a, b| {
         a.name
             .to_lowercase()
             .cmp(&b.name.to_lowercase())
             .then_with(|| a.id.cmp(&b.id))
     });
-    apps
 }
 
 /// The installed apps, read again when they change: an app installed or

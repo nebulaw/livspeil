@@ -41,6 +41,9 @@ pub struct Subscription {
 
 type Callback = Rc<dyn Fn(&mut App)>;
 
+/// Work run once a frame's elements are built ([`App::after_layout`]).
+type AfterLayout = Box<dyn FnOnce(&mut App)>;
+
 #[derive(Debug, Clone, Copy)]
 struct DragState {
     target: ElementId,
@@ -187,6 +190,8 @@ pub struct App {
     pub(crate) tasks: Vec<Task>,
     pub(crate) task_seq: u64,
     pub(crate) timers: Vec<Timer>,
+    /// Work for when this frame's elements are built ([`App::after_layout`]).
+    after_layout: Vec<AfterLayout>,
     /// How many timers were ever set.
     pub(crate) timers_set: u64,
     /// A layer property changed since the last frame.
@@ -280,6 +285,7 @@ impl App {
             tasks: Vec::new(),
             task_seq: 0,
             timers: Vec::new(),
+            after_layout: Vec::new(),
             timers_set: 0,
             positions_changed: false,
             revision: 0,
@@ -793,6 +799,24 @@ impl App {
         self.needs_ui_frame() || self.picture_frame_requested
     }
 
+    /// Run `then` once the elements of the frame being drawn are built and
+    /// laid out, before it is painted: for work that needs the elements (to
+    /// focus one a view just made), which a view's render cannot see. What
+    /// it changes in views is drawn in the next frame.
+    pub fn after_layout(&mut self, then: impl FnOnce(&mut App) + 'static) {
+        self.after_layout.push(Box::new(then));
+        self.frame_requested = true;
+    }
+
+    fn run_after_layout(&mut self) {
+        for then in std::mem::take(&mut self.after_layout) {
+            self.depth += 1;
+            then(self);
+            self.depth -= 1;
+        }
+        self.flush_effects();
+    }
+
     /// Run one frame: run the animation tasks ([`App::animate`]), re-render
     /// dirty views and diff them into the retained tree, lay out what
     /// changed, retarget animations, advance them by `dt` seconds and
@@ -830,6 +854,7 @@ impl App {
         }
         self.tree = tree;
         self.settle_focus();
+        self.run_after_layout();
         let moved = !changed.is_empty();
         for id in changed {
             self.note_moved(id);

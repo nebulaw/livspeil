@@ -98,6 +98,9 @@ pub(crate) struct DesktopView {
     toasts: Option<View<Toasts>>,
     /// The shell, whose menubar is at the top.
     shell: Option<Shell>,
+    /// The focused window whose content is a view of a client in process,
+    /// until the keyboard has gone into it.
+    keyboard_to: Rc<Cell<Option<SurfaceId>>>,
 }
 
 /// Tell Live where the pointer is on the screen's height, if a window covers
@@ -155,6 +158,7 @@ impl DesktopView {
             target: Rc::default(),
             toasts: None,
             shell: None,
+            keyboard_to: Rc::default(),
         }
     }
 
@@ -164,6 +168,13 @@ impl DesktopView {
         cx.watch(shell.asks(), move |app| app.notify(view));
         let live = self.live;
         cx.observe_pointer(view, move |app| call_out(live, app));
+        // Live's own interface gave the keyboard back: a window may take it.
+        let keyboard_to = self.keyboard_to.clone();
+        cx.observe_focus(view, move |app| {
+            if keyboard_to.get().is_some() {
+                app.notify(view);
+            }
+        });
         self.shell = Some(shell);
     }
 
@@ -293,6 +304,35 @@ impl Render for WindowView {
 
 /// The key of a window view's layer.
 const FRAME: &str = "frame";
+
+/// Give the keyboard to the content of the window `keyboard_to` holds, if
+/// the desktop still has it focused and has the keyboard: not while a menu
+/// or the launcher has it, which give it back later (and the desktop's view
+/// tries again then).
+fn hand_keyboard(
+    app: &mut App,
+    live: Model<Live>,
+    env: &Env,
+    keyboard_to: &Cell<Option<SurfaceId>>,
+) {
+    let Some(surface) = keyboard_to.get() else {
+        return;
+    };
+    let live = live.read(app);
+    let view = live.content_view(surface);
+    let Some(view) = view.filter(|_| live.desktop().focus() == Some(surface)) else {
+        keyboard_to.set(None);
+        return;
+    };
+    let focused = app.focused();
+    if focused.is_some() && focused != app.find("desktop") {
+        return;
+    }
+    if let Some(element) = app.view_element(view) {
+        env.focus(app, element);
+        keyboard_to.set(None);
+    }
+}
 
 /// What a desktop key needs besides the desktop: the stage to nudge a
 /// window on, and whether the key is a repeat.
@@ -572,6 +612,9 @@ impl DesktopView {
         let live = self.live;
         // What the shell asked since the last picture, its room among it.
         live.update(cx, |l, _| l.hear_shell());
+        // The built-in apps it asked for start, and those with no windows end.
+        let env = self.env.clone();
+        live.update(cx, |l, cx| l.run_builtins(cx, &env));
         if live.read(cx).quit_requested() {
             // In a window that is the end of the desktop; a session's host
             // reads what Live says.
@@ -607,8 +650,13 @@ impl DesktopView {
                 .collect();
             (workspaces, desktop.shown_workspace(), desktop.focus())
         };
+        if focus != self.focus {
+            let in_process = focus.filter(|s| live.read(cx).content_view(*s).is_some());
+            self.keyboard_to.set(in_process);
+        }
         let everything = !self.started || changes.workspaces;
         self.update_windows(cx, focus, everything, changes.surfaces);
+        self.hand_keyboard_soon(cx);
         for id in changes.redraw {
             if let Some(win) = self.windows.get(&id) {
                 App::notify(cx, win.view.id());
@@ -621,6 +669,17 @@ impl DesktopView {
             shell.hear(cx);
         }
         (workspaces, shown)
+    }
+
+    /// Give the keyboard to the content of the focused window, when that is
+    /// the view of a client in process ([`crate::builtin`]): not now, while
+    /// the desktop is drawn, but once its elements are ([`hand_keyboard`]).
+    fn hand_keyboard_soon(&self, cx: &mut ViewContext<'_, Self>) {
+        if self.keyboard_to.get().is_none() {
+            return;
+        }
+        let (live, env, keyboard_to) = (self.live, self.env.clone(), self.keyboard_to.clone());
+        cx.after_layout(move |app| hand_keyboard(app, live, &env, &keyboard_to));
     }
 
     /// The stage: a group per workspace, in its own layer, with its

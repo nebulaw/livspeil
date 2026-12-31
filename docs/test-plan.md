@@ -376,6 +376,7 @@ and htop (`Terminal=true`).
 | K52 | A press that begins while the board closes and ends when it is gone, or before | It counts, once |
 | K53 | The board closes without motion, and with something else drawn anew in any of its frames | The dock is drawn in every frame |
 | K54 | A press on the closing board, let go when it is gone; then assistive technology presses the same app | The app is shown |
+| K55 | A built-in app chosen in the launcher of the demo, where no program starts; chosen again from another window; its window closed, then chosen again | It starts in process and its window has the keyboard; the one that runs is focused, no second; it ends and what it made is released, and it starts anew |
 | K35 | Enter on an app | The core is asked to close the launcher and to start `two.desktop`; it is remembered once it started |
 | K36 | The start is refused in each way; the core takes no more requests | A toast with the app and the reason; nothing remembered |
 | K37 | Another app is installed, and read, while the list is up; Enter | The app of the row that is lit starts |
