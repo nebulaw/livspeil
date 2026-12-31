@@ -41,6 +41,16 @@ stops the session.
 **Flags win.** `livspeil-live --scale 1.5` wins over `scale` in
 `seat.toml`.
 
+**Changed by Settings.** The Settings app changes these files through one
+schema of every setting (`crates/livspeil-settings`: each key, its file,
+kind, default, range and words; D113's schema, with these files as its
+store until D113's store exists). A change edits one key and keeps your
+other keys, order and comments; the file's own parser checks the new text,
+and only text it accepts is written, in one step. Choosing a default
+removes its key, as resetting does. A file with a mistake refuses changes,
+with its notice's words, until it is right. What is written is applied as
+any save is.
+
 ## How files are watched
 
 `ConfigWatcher` (crate `livspeil-ui-theme`) polls the modification time of

@@ -78,7 +78,7 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted;
 pub fn mount_for_mode(
     app: &mut App,
     env: &Env,
-    live: Live,
+    mut live: Live,
     inset: f32,
     mode: HostMode,
 ) -> Mounted;
@@ -250,6 +250,8 @@ impl Live {
     ) -> (livspeil_ui_layout::Size, f32);
     /// Start from the places kept at `path` (none if it is missing or cannot be read), and keep them there: they are written when a window closes and they changed.
     pub fn keep_places(&mut self, path: PathBuf);
+    /// The host Live runs in ([`crate::mount_for_mode`]'s mode; augmented until it is mounted), so a client can say what that host cannot apply.
+    pub fn host(&self) -> HostMode;
     /// The seat's cursor plane shows the pointer: Live draws no arrow.
     pub fn hardware_pointer(&self) -> bool;
     /// The cursor plane shows the pointer, or no longer does.
@@ -1363,6 +1365,50 @@ impl SessionInput {
     /// The repeats due at `now`.
     pub fn repeats(&mut self, now: Duration) -> Vec<InputEvent>;
 }
+```
+
+## `settings_store`
+
+```rust
+/// Why a setting could not be read or changed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StoreError {
+    /// The setting or the value cannot be written in a file (not stored, not one value, not one the setting holds, or the file has something else on its path).
+    Edit(EditError),
+    /// The file has a mistake already: its words, as its notice says them.
+    Broken(String),
+    /// The file's parser refuses the changed text (a value outside the file's range): its words.
+    Refused(String),
+    /// No folder is known for the file (no home or config folder).
+    Nowhere(File),
+    /// The file could not be read or written.
+    Io {
+        /// Which file.
+        file: File,
+        /// What the system said.
+        error: String,
+    },
+}
+// impl Display, Error, From
+
+/// Reads and writes settings in the files of [`ConfigFiles`].
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SettingsStore { /* private fields */ }
+impl SettingsStore {
+    /// The store of the files in `files`.
+    pub fn new(files: ConfigFiles) -> Self;
+    /// Where `file` is, if a folder is known for it.
+    pub fn path(&self, file: File) -> Option<PathBuf>;
+    /// The setting's value in its file, its default when the file does not set it or is not there.
+    pub fn read(&self, setting: &Setting) -> Result<Value, StoreError>;
+    /// Set the setting to `value` in its file; its default removes the key.
+    pub fn write(&self, setting: &Setting, value: &Value) -> Result<(), StoreError>;
+    /// Remove the setting's key from its file: its default again.
+    pub fn reset(&self, setting: &Setting) -> Result<(), StoreError>;
+}
+
+/// Whether `file`'s own parser accepts `text`; its mistake otherwise, the file named once, as the notice of D100 words it.
+pub fn check(file: File, text: &str) -> Result<(), String>;
 ```
 
 ## `stop`

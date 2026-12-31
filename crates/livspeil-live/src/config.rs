@@ -122,16 +122,22 @@ pub(crate) fn notify(app: &mut App, live: Model<Live>, notice: Notice) {
 /// The notice for `file` that could not be applied: the last good
 /// settings stay. Names the file once, whether `error` does or not.
 pub(crate) fn settings_notice(file: &'static str, error: &str) -> Notice {
-    let text = if error.starts_with(file) {
-        error.to_owned()
-    } else {
-        format!("{file}: {error}")
-    };
+    let text = named(file, error);
     Notice::Show {
         topic: Topic::Settings(file),
         title: Some("Settings not applied"),
         text,
         sticky: true,
+    }
+}
+
+/// A mistake in `file`, the file named once, whether `error` does or
+/// not: the words of its notice, and of the Settings app's refusal.
+pub(crate) fn named(file: &str, error: &str) -> String {
+    if error.starts_with(file) {
+        error.to_owned()
+    } else {
+        format!("{file}: {error}")
     }
 }
 

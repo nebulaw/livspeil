@@ -2408,6 +2408,7 @@ dependencies = [
  "livspeil-inspect",
  "livspeil-log",
  "livspeil-release",
+ "livspeil-settings",
  "livspeil-shell",
  "livspeil-shell-messages",
  "livspeil-state-file",

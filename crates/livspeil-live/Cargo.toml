@@ -24,6 +24,8 @@ livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
 livspeil-shell = { path = "../livspeil-shell" }
 livspeil-shell-messages = { path = "../livspeil-shell-messages" }
+# What every setting is, and editing one in its file (F14.5).
+livspeil-settings = { path = "../livspeil-settings" }
 livspeil-state-file = { path = "../livspeil-state-file" }
 livspeil-ui-core = { path = "../livspeil-ui-core" }
 livspeil-ui-host-winit = { path = "../livspeil-ui-host-winit" }

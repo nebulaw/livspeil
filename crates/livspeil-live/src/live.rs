@@ -21,6 +21,7 @@ use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::ToastTone;
 
+use crate::HostMode;
 use crate::client::{Client, ClientEvent, Configure, Outbox};
 use crate::frame;
 
@@ -76,6 +77,8 @@ pub struct Live {
     shell: Option<shell::Port>,
     /// How apps are started.
     starter: start::Starter,
+    /// The host Live runs in, as it was mounted.
+    host: HostMode,
 }
 
 /// The largest places file read.
@@ -370,6 +373,7 @@ impl Live {
             keys_locked: false,
             shell: None,
             starter: start::Starter::default(),
+            host: HostMode::Augmented,
         }
     }
 
@@ -454,6 +458,18 @@ impl Live {
                 *saved = places.generation();
             }
         }
+    }
+
+    /// The host Live runs in ([`crate::mount_for_mode`]'s mode; augmented
+    /// until it is mounted), so a client can say what that host cannot
+    /// apply.
+    #[must_use]
+    pub fn host(&self) -> HostMode {
+        self.host
+    }
+
+    pub(crate) fn set_host(&mut self, host: HostMode) {
+        self.host = host;
     }
 
     /// The seat's cursor plane shows the pointer: Live draws no arrow.

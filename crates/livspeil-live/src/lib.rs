@@ -83,6 +83,7 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
+pub mod settings_store;
 mod stage;
 #[cfg(target_os = "linux")]
 pub mod stop;
@@ -185,7 +186,14 @@ pub fn mount(app: &mut App, env: &Env, live: Live, inset: f32) -> Mounted {
 }
 
 /// Make `live` the app's root view with the policy for `mode`.
-pub fn mount_for_mode(app: &mut App, env: &Env, live: Live, inset: f32, mode: HostMode) -> Mounted {
+pub fn mount_for_mode(
+    app: &mut App,
+    env: &Env,
+    mut live: Live,
+    inset: f32,
+    mode: HostMode,
+) -> Mounted {
+    live.set_host(mode);
     let mut keymap = app.keymap().clone();
     keymap.extend(&livspeil_ui_widgets::keymap());
     keymap.extend(&keys::keymap(

@@ -977,7 +977,10 @@ windows' tiles too. The desktop needed no change for it.
 ## S. Settings (F14.5)
 
 The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
-edit's unit tests S08); `specs/desk.md` 5d, 1 and 2.
+edit's unit tests S08) and the checked writer with the files' real parsers
+(`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S18 a unit test
+in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. Files are in
+temporary folders, never the owner's.
 
 | Id | Case | Expected |
 | --- | --- | --- |
@@ -989,6 +992,17 @@ edit's unit tests S08); `specs/desk.md` 5d, 1 and 2.
 | S06 | Where each setting applies (`Setting::applies_in`) | `seat.toml`'s only in the session; what is not built in no host and in no file; the rest in every host |
 | S07 | Every setting; every pane of the seat or the services | In exactly one pane; the pane says why a window cannot apply it |
 | S08 | Editing one key in a text: a new key, a replaced value with a comment, an inline table, a value in the way, a commented table emptied, a value of another kind | Its tables are made and removed with it; the comment stays; edited in place; refused, naming what is in the way; the table stays; refused |
+| S10 | Every stored setting written with its default, the ends of its range and every option, through the writer | The file's own parser accepts it, it reads back as written, and reset leaves an empty file |
+| S11 | Every default written out by hand | Its file does the same as with no key (motion's `interrupt` aside, see S17) |
+| S12 | A change to a file the person wrote, then reset | Their other keys, order and comments stay; reset removes only its key |
+| S13 | A change to a file with a mistake (`theme.toml`, `seat.toml`) | Refused with the mistake's words, the file named once, as its notice says it; the file is not touched |
+| S14 | A value inside the slider's range, then one outside the file's, then one the setting does not hold | The first is written; the second refused with the parser's words, the file as it was and no staging file left; the third never reaches a file |
+| S15 | An accent colour, then neutral | Written to both schemes and read back; neutral removes both |
+| S16 | A setting not built, and a list | Refused; no file is made |
+| S17 | "Most changes" set to finish, then to its default continue | The key is removed, not written, so switching workspaces still reads and does finish |
+| S18 | The schema's file names | The parsers' own |
+| S19 | Live mounted for each host | `Live::host` is that host; a seat setting applies only in the session |
+| S20 | No files | Every setting reads as its default |
 
 ## M. For the owner, in a real window
 
