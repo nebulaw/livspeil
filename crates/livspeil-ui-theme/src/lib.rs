@@ -60,8 +60,8 @@ mod watch;
 pub use color::{Color, ColorParseError};
 pub use components::{
     ButtonStyle, Components, DockStyle, KeyRecorderStyle, LauncherStyle, NavListStyle,
-    PickerSearchStyle, PickerStyle, SettingKind, SliderStyle, StepperStyle, StyleSetting,
-    SwatchStyle, TileStyle, ToastStyle,
+    PickerSearchStyle, PickerStyle, SettingKind, SettingsStyle, SliderStyle, StepperStyle,
+    StyleSetting, SwatchStyle, TileStyle, ToastStyle,
 };
 pub use error::{ConfigError, line_col};
 pub use motion::config::{

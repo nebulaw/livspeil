@@ -323,7 +323,8 @@ is CSS's `superellipse()` (1 is a circle's corner);
 `[components.toast]` is the notifications; `[components.slider]`,
 `[components.stepper]`, `[components.swatches]` and
 `[components.key_recorder]` are those controls wherever they are (the
-Settings app's rows), and `[components.nav_list]` is a sidebar of panes.
+Settings app's rows), `[components.nav_list]` is a sidebar of panes, and
+`[components.settings]` is the Settings app's window, sidebar, toolbar and panes.
 `components.launcher.dim` is how dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
@@ -413,6 +414,15 @@ is `row_radius` plus the space around the rows.
 | `components.nav_list.icon_gap`         | 0 to 100      | 9        | Space between a row's tile and its label.                                            |
 | `components.nav_list.group_gap`        | 0 to 100      | 10       | Space between two groups of rows.                                                    |
 | `components.nav_list.trailing_size`    | 8 to 64       | 13       | Size of the icon at a row's end.                                                     |
+| `components.settings.window_width`     | 400 to 4000   | 940      | Width the window opens at, frame included.                                           |
+| `components.settings.window_height`    | 300 to 4000   | 680      | Height the window opens at, frame included.                                          |
+| `components.settings.sidebar_width`    | 120 to 600    | 232      | Width of the sidebar.                                                                |
+| `components.settings.toolbar_height`   | 24 to 120     | 44       | Height of the toolbar.                                                               |
+| `components.settings.column_width`     | 300 to 2000   | 660      | The widest a pane's column gets, padding included.                                   |
+| `components.settings.head_tile`        | 16 to 200     | 56       | Side of a pane's heading tile.                                                       |
+| `components.settings.result_tile`      | 8 to 64       | 18       | Side of a search result group's tile.                                                |
+| `components.settings.titled_after`     | 0 to 400      | 56       | How far a pane scrolls before the toolbar says its name.                             |
+| `components.settings.row_inset`        | 0 to 100      | 14       | How far a row's text starts in from its group's edge.                                |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

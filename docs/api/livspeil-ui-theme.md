@@ -23,6 +23,7 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `components::NavListStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
+- `components::SettingsStyle`
 - `components::SliderStyle`
 - `components::StepperStyle`
 - `components::SwatchStyle`

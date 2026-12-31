@@ -12,7 +12,7 @@ use livspeil_ui_widgets::{
 };
 
 use super::locked;
-use super::look::{SIDEBAR, body, glyph, hair, margins, note};
+use super::look::{body, glyph, hair, margins, note, sizes};
 use super::shared::Shared;
 
 /// The search field's height.
@@ -28,7 +28,7 @@ pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> El
         .key("sidebar")
         .name("settings-sidebar")
         .flex_col()
-        .w(SIDEBAR)
+        .w(sizes(theme).sidebar_width)
         .h_full()
         .bg(c.surface[0])
         .child(search_box(app, shared))
@@ -36,7 +36,7 @@ pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> El
         .child(
             div()
                 .absolute(livspeil_ui_layout::Rect::new(
-                    SIDEBAR - 1.0,
+                    sizes(theme).sidebar_width - 1.0,
                     0.0,
                     1.0,
                     10_000.0,

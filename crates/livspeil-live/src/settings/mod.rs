@@ -98,6 +98,8 @@ struct Settings {
     title: Rc<RefCell<Option<String>>>,
     /// The title it opens with.
     first_title: String,
+    /// The size it opens at, frame included.
+    size: Size,
 }
 
 impl Settings {
@@ -105,22 +107,23 @@ impl Settings {
         let title = Rc::new(RefCell::new(None));
         let window = SettingsWindow::mount(home, store, state, Rc::clone(&title));
         let first_title = window.read(home.app).title(home.app).to_owned();
+        let look = look::sizes(home.app.theme());
         Settings {
             window,
             surface: None,
             title,
             first_title,
+            size: Size::new(look.window_width, look.window_height),
         }
     }
 }
 
 impl Client for Settings {
     fn start(&mut self, out: &mut Outbox) {
-        let (width, height) = look::WINDOW;
         out.send(Request::OpenWindow {
             title: self.first_title.clone(),
             app_id: APP_ID.to_owned(),
-            size: Size::new(width, height),
+            size: self.size,
         });
     }
 

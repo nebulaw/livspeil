@@ -8,7 +8,7 @@
 use livspeil_ui_core::{Element, Render, ViewContext, div, text};
 use livspeil_ui_widgets::{IconButton, IconSize};
 
-use super::look::{TITLED_AFTER, TOOLBAR, glyph, hair, note};
+use super::look::{glyph, hair, note, sizes};
 use super::shared::Shared;
 use crate::HostMode;
 
@@ -24,7 +24,7 @@ impl Render for Toolbar {
         let c = theme.colors();
         let offset = shared.scroll.read(cx).offset().y;
         let nav = shared.nav.read(cx);
-        let titled = offset > TITLED_AFTER;
+        let titled = offset > sizes(&theme).titled_after;
         let (back, forward) = (nav.can_go_back(), nav.can_go_forward());
         let title = nav.title();
         let (go_back, go_forward) = (shared.clone(), shared.clone());
@@ -34,7 +34,7 @@ impl Render for Toolbar {
             .flex_row()
             .items_center()
             .gap(4.0)
-            .h(TOOLBAR)
+            .h(sizes(&theme).toolbar_height)
             .w_full()
             .px(10.0)
             .child(
@@ -68,7 +68,7 @@ impl Render for Toolbar {
                 div()
                     .absolute(livspeil_ui_layout::Rect::new(
                         0.0,
-                        TOOLBAR - 1.0,
+                        sizes(&theme).toolbar_height - 1.0,
                         10_000.0,
                         1.0,
                     ))

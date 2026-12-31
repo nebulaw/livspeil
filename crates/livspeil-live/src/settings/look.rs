@@ -7,25 +7,12 @@
 
 use livspeil_ui_core::{Element, SharedString, div, icon, text};
 use livspeil_ui_layout::style::LengthPercentageAuto;
-use livspeil_ui_theme::{Color, Theme};
+use livspeil_ui_theme::{Color, SettingsStyle, Theme};
 
-/// The window, frame included.
-pub(super) const WINDOW: (f32, f32) = (940.0, 680.0);
-/// The sidebar's width.
-pub(super) const SIDEBAR: f32 = 232.0;
-/// The toolbar's height.
-pub(super) const TOOLBAR: f32 = 44.0;
-/// The widest a pane's column gets, padding included.
-pub(super) const COLUMN: f32 = 660.0;
-/// A pane's heading tile.
-pub(super) const HEAD_TILE: f32 = 56.0;
-/// A result group's tile.
-pub(super) const RESULT_TILE: f32 = 18.0;
-/// The scroll offset past which the pane's heading is out of sight and the
-/// toolbar says its name.
-pub(super) const TITLED_AFTER: f32 = 56.0;
-/// How far a row's text starts in from its group's edge.
-pub(super) const ROW_INSET: f32 = 14.0;
+/// The app's own sizes: its component style (`[components.settings]`).
+pub(super) fn sizes(theme: &Theme) -> SettingsStyle {
+    theme.tokens.components.settings
+}
 
 /// Text smaller than the body: a description, a note.
 pub(super) fn small(theme: &Theme) -> f32 {
@@ -80,7 +67,7 @@ fn separator(theme: &Theme) -> Element {
         .flex_row()
         .w_full()
         .h(1.0)
-        .child(div().w(ROW_INSET))
+        .child(div().w(sizes(theme).row_inset))
         .child(div().grow().h(1.0).bg(hair(theme)))
 }
 

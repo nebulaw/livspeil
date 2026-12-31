@@ -10,9 +10,7 @@ use livspeil_ui_core::{App, Element, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::glyph_tile;
 
-use super::look::{
-    self, COLUMN, HEAD_TILE, RESULT_TILE, body, centred, glyph, group, heading, margins, note,
-};
+use super::look::{self, body, centred, glyph, group, heading, margins, note, sizes};
 use super::rows::{RowCx, link_row, row_frame, setting_row};
 use super::search::{Hits, search};
 use super::shared::{COLUMN_NAME, Shared};
@@ -49,7 +47,7 @@ pub(super) fn column(app: &App, shared: &Shared) -> Element {
         .name(COLUMN_NAME)
         .flex_col()
         .w_full()
-        .child(centred(column, COLUMN))
+        .child(centred(column, sizes(theme).column_width))
 }
 
 /// A pane: its heading, its note, its sections.
@@ -80,7 +78,11 @@ pub(super) fn head(theme: &Theme, icon: &str, name: &str, intro: Option<&str>) -
                 .text_color(c.text_secondary),
         );
     }
-    let tile = glyph_tile(glyph(icon, 32.0, c.text_primary), HEAD_TILE, theme);
+    let tile = glyph_tile(
+        glyph(icon, 32.0, c.text_primary),
+        sizes(theme).head_tile,
+        theme,
+    );
     margins(div().key("head").name("pane-head"), 0.0, 18.0)
         .flex_row()
         .items_center()
@@ -201,7 +203,11 @@ fn results(cx: &RowCx<'_>, query: &str) -> Vec<Element> {
 /// A pane's name over its results.
 fn result_head(theme: &Theme, pane: &Pane) -> Element {
     let c = theme.colors();
-    let tile = glyph_tile(glyph(pane.icon, 11.0, c.text_primary), RESULT_TILE, theme);
+    let tile = glyph_tile(
+        glyph(pane.icon, 11.0, c.text_primary),
+        sizes(theme).result_tile,
+        theme,
+    );
     margins(div().flex_row().items_center().gap(8.0).px(2.0), 18.0, 6.0)
         .child(tile)
         .child(

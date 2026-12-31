@@ -444,6 +444,28 @@ component_styles! {
         /// Size of the icon at a row's end.
         trailing_size: f32 = 13.0, 8.0 to 64.0;
     }
+
+    /// The Settings app: its window, sidebar, toolbar, panes and rows.
+    SettingsStyle, RawSettings, "components.settings" {
+        /// Width the window opens at, frame included.
+        window_width: f32 = 940.0, 400.0 to 4000.0;
+        /// Height the window opens at, frame included.
+        window_height: f32 = 680.0, 300.0 to 4000.0;
+        /// Width of the sidebar.
+        sidebar_width: f32 = 232.0, 120.0 to 600.0;
+        /// Height of the toolbar.
+        toolbar_height: f32 = 44.0, 24.0 to 120.0;
+        /// The widest a pane's column gets, padding included.
+        column_width: f32 = 660.0, 300.0 to 2000.0;
+        /// Side of a pane's heading tile.
+        head_tile: f32 = 56.0, 16.0 to 200.0;
+        /// Side of a search result group's tile.
+        result_tile: f32 = 18.0, 8.0 to 64.0;
+        /// How far a pane scrolls before the toolbar says its name.
+        titled_after: f32 = 56.0, 0.0 to 400.0;
+        /// How far a row's text starts in from its group's edge.
+        row_inset: f32 = 14.0, 0.0 to 100.0;
+    }
 }
 
 /// `Components`, its table as written and its list of settings, from one
@@ -509,4 +531,6 @@ components! {
     key_recorder: KeyRecorderStyle, RawKeyRecorder;
     /// Navigation lists.
     nav_list: NavListStyle, RawNavList;
+    /// The Settings app.
+    settings: SettingsStyle, RawSettings;
 }

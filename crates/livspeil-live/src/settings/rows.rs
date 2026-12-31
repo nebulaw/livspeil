@@ -13,7 +13,7 @@ use livspeil_ui_widgets::{
     Button, ButtonVariant, DISABLED_OPACITY, IconButton, IconSize, SegmentedControl, Toggle,
 };
 
-use super::look::{ROW_INSET, body, note};
+use super::look::{body, note, sizes};
 use super::shared::{Shared, row_name};
 use super::{accent, format, lists, scheme};
 use crate::HostMode;
@@ -140,7 +140,8 @@ pub(super) fn row_frame(key: &str, theme: &Theme) -> Element {
             s.min_size.height = livspeil_ui_layout::style::LengthPercentageAuto::length(
                 theme.metrics().row_height + 10.0,
             );
-            s.padding.left = livspeil_ui_layout::style::LengthPercentage::length(ROW_INSET);
+            s.padding.left =
+                livspeil_ui_layout::style::LengthPercentage::length(sizes(theme).row_inset);
             s.padding.right = livspeil_ui_layout::style::LengthPercentage::length(12.0);
         })
         .py(8.0)
