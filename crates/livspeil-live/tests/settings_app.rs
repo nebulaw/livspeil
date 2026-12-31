@@ -201,7 +201,7 @@ fn s21_every_row_is_drawn_from_the_schema_each_built_setting_with_its_control() 
         for section in pane.sections {
             for row in section.rows {
                 match row {
-                    Row::Setting(s) if matches!(s.kind, Kind::List) => {
+                    Row::Setting(s) if matches!(s.kind, Kind::List(_)) => {
                         assert!(f.find(&format!("list:{}", s.key)).is_some(), "{}", s.key);
                     }
                     Row::Setting(s) => {
@@ -496,4 +496,96 @@ fn s36_in_a_short_window_the_sidebar_scrolls_under_its_search() {
     );
     f.pane("about");
     assert_eq!(f.title(), "About");
+}
+
+impl Fx {
+    /// The sheet's control in its row `row`.
+    fn sheet_control(&self, row: &str) -> ElementId {
+        let panel = self.find("rule-sheet").expect("the sheet");
+        panel.child(row).child("control")
+    }
+
+    /// Press the segment `index` of `of` in the sheet's row `row`.
+    fn segment(&mut self, row: &str, index: usize, of: usize) {
+        let control = self.sheet_control(row);
+        let at = self
+            .h
+            .app
+            .visual_bounds(control.child("segments"))
+            .expect("its segments");
+        #[allow(clippy::cast_precision_loss)]
+        let x = at.x + at.width * (index as f32 + 0.5) / of as f32;
+        self.h.click(x, at.center().y);
+        self.settle();
+    }
+
+    /// Click the field named `name` and type `text` at its end.
+    fn type_in(&mut self, name: &str, text: &str) {
+        self.click(name);
+        self.type_text(text);
+    }
+}
+
+#[test]
+fn s41_a_rule_is_added_changed_and_removed_in_its_sheet() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("windows");
+    let rules = f.path("desk/rules.toml");
+    std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+    std::fs::write(&rules, "# mine\nremember_size = false\n").unwrap();
+    let bar = f.find("rules-list").expect("the list").child("bar");
+    f.click_on(bar.child("add"));
+    assert!(f.says("Add a window rule"));
+    // The pattern has the keyboard; Tiled; Return writes it.
+    f.type_text("term*");
+    f.segment("open", 1, 3);
+    f.key("enter");
+    assert!(f.find("rule-sheet").is_none(), "it closed");
+    let file = f.file("desk/rules.toml");
+    assert!(
+        file.starts_with("# mine\nremember_size = false\n"),
+        "{file}"
+    );
+    assert!(
+        file.contains("[[rule]]\nmatch = { app_id = \"term*\" }\nstate = \"tiled\"\n"),
+        "{file}"
+    );
+    // A double-click changes it: floating at a size the file refuses.
+    let row = f.find("rule:0").expect("its row");
+    let at = f.h.app.visual_bounds(row).expect("drawn").center();
+    f.h.click(at.x, at.y);
+    f.h.click(at.x, at.y);
+    f.settle();
+    assert!(f.says("Change the rule"));
+    f.segment("open", 0, 3);
+    f.type_in("rule-width", "0");
+    f.type_in("rule-height", "0");
+    f.key("enter");
+    assert!(
+        f.find("rule-sheet").is_some(),
+        "a refused rule keeps it open"
+    );
+    assert!(
+        f.says("a size is two numbers above 0"),
+        "the parser's words"
+    );
+    assert!(f.file("desk/rules.toml").contains("state = \"tiled\""));
+    f.click("rule-width");
+    f.key("backspace");
+    f.type_text("480");
+    f.click("rule-height");
+    f.key("backspace");
+    f.type_text("270");
+    f.click_on(f.find("rule-sheet").unwrap().child("actions").child("done"));
+    let file = f.file("desk/rules.toml");
+    assert!(
+        file.contains("state = \"floating\"\nsize = [480, 270]"),
+        "{file}"
+    );
+    // Selected, - removes it.
+    let bar = f.find("rules-list").expect("the list").child("bar");
+    f.click_on(bar.child("remove"));
+    assert_eq!(f.file("desk/rules.toml"), "# mine\nremember_size = false\n");
+    assert!(f.says("No rules."));
 }

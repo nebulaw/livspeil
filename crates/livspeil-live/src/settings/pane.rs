@@ -143,7 +143,7 @@ fn section(cx: &RowCx<'_>, section: &'static Section) -> Element {
         part = part.child(heading(title, theme));
     }
     let list = match section.rows {
-        [Row::Setting(s)] if matches!(s.kind, Kind::List) => Some(s),
+        [Row::Setting(s)] if matches!(s.kind, Kind::List(_)) => Some(s),
         _ => None,
     };
     part = part.child(match list {

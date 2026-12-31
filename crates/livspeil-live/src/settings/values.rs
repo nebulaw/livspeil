@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use livspeil_settings::{File, Kind, Setting, Value, settings};
+use livspeil_settings::{Setting, Value, settings};
 
 use crate::settings_store::SettingsStore;
 
@@ -21,8 +21,6 @@ pub(super) struct Values {
     values: HashMap<&'static str, Value>,
     /// Why a setting's file cannot be read, or refused the last change.
     notes: HashMap<&'static str, String>,
-    /// The text of each file that holds a list, as the lists show it.
-    texts: HashMap<File, String>,
 }
 
 impl Values {
@@ -32,7 +30,6 @@ impl Values {
             store,
             values: HashMap::new(),
             notes: HashMap::new(),
-            texts: HashMap::new(),
         };
         values.read_again();
         values
@@ -46,13 +43,6 @@ impl Values {
     pub(super) fn read_again(&mut self) {
         self.values.clear();
         self.notes.clear();
-        self.texts.clear();
-        let lists = settings().filter(|s| matches!(s.kind, Kind::List));
-        for file in lists.filter_map(|s| s.file) {
-            let path = self.store.path(file);
-            let text = path.and_then(|p| livspeil_state_file::read_bounded(&p, MAX_LIST_FILE));
-            self.texts.insert(file, text.unwrap_or_default());
-        }
         for setting in stored() {
             match self.store.read(setting) {
                 Ok(value) => {
@@ -70,11 +60,6 @@ impl Values {
     pub(super) fn get(&self, setting: &Setting) -> Option<Value> {
         let read = self.values.get(setting.key).cloned();
         read.or_else(|| setting.file.and(setting.default_value()))
-    }
-
-    /// The text of `file`, if it holds a list ([`Kind::List`]).
-    pub(super) fn text(&self, file: File) -> Option<&str> {
-        self.texts.get(&file).map(String::as_str)
     }
 
     /// Why the setting's file cannot be read, or refused the last change.
@@ -114,10 +99,7 @@ impl Values {
     }
 }
 
-/// The largest file a list is read from.
-const MAX_LIST_FILE: u64 = 256 * 1024;
-
-/// Every setting a file stores as one value.
+/// Every setting a file stores: one value, or a list.
 fn stored() -> impl Iterator<Item = &'static Setting> {
     settings().filter(|s| s.file.is_some() && s.default_value().is_some())
 }

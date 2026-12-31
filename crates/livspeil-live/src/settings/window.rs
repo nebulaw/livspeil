@@ -18,6 +18,7 @@ use super::accent::Colour;
 use super::controls::Controls;
 use super::nav::Nav;
 use super::pane::column;
+use super::rules::RulesUi;
 use super::shared::Shared;
 use super::sidebar::{list, list_view, search_field, sidebar};
 use super::toolbar::Toolbar;
@@ -50,6 +51,7 @@ impl SettingsWindow {
         let scroll = app.new_view(ScrollView::new(home.env, |_, _| div()).name("settings-scroll"));
         let sidebar_list = app.new_view(list_view(home.env));
         let controls = Controls::make(home, values);
+        let rules = RulesUi::make(home.app, home.env);
         let shared = Shared {
             nav,
             values,
@@ -59,6 +61,7 @@ impl SettingsWindow {
             scroll,
             search,
             colour,
+            rules,
             title,
             poke: home.poke(),
         };
@@ -69,6 +72,7 @@ impl SettingsWindow {
             let built = std::mem::replace(field, TextField::new(&typed.env, ""));
             *field = built.on_change(move |text, app| typed.search_for(app, text));
         });
+        rules.sheet.connect(home.app, &shared);
         let columns = shared.clone();
         scroll.update(home.app, |view, _| {
             view.set_content(move |app, _| column(app, &columns));
@@ -104,7 +108,8 @@ impl SettingsWindow {
             toolbar.id(),
             window.id(),
         ];
-        for entity in owned.into_iter().chain(colour.entities()) {
+        let parts = colour.entities().into_iter().chain(rules.entities());
+        for entity in owned.into_iter().chain(parts) {
             home.own(entity);
         }
         window
@@ -141,17 +146,20 @@ impl Render for SettingsWindow {
                     .child(div().grow().child(Element::view(&shared.scroll))),
             )
             .child(shared.colour.element())
+            .children(shared.rules.sheet.element(cx, &shared))
     }
 }
 
 /// The window's keys: Cmd or Ctrl+F and `/` search, Escape clears it,
-/// Cmd or Ctrl+[ and ] go back and forward, and Option held shows the keys.
+/// Cmd or Ctrl+[ and ] go back and forward, and Option held shows the keys;
+/// none while a sheet is open.
 fn key(shared: &Shared, ev: &KeyEvent, cx: &mut EventCx<'_>) {
     if ev.key == Key::Unnamed {
         shared.show_keys(cx, ev.pressed && ev.modifiers.alt);
         return;
     }
-    if !ev.pressed {
+    // The sheet over the window takes its keys for itself.
+    if !ev.pressed || shared.rules.sheet.is_open(cx) {
         return;
     }
     let m = ev.modifiers;

@@ -430,8 +430,8 @@ design in `specs/desk.md`, reviewed by the owner once.
   refresh), pointer and keyboard, appearance and motion, sound, network,
   Bluetooth, power, users and accounts. Built: the schema and checked writer (A128),
   the kit's controls (A129), and the app in every host, started from the
-  launcher, the dock and the manta's menu (A130); next the lists and
-  previews (A131), then About's export, import and reset (A132).
+  launcher, the dock and the manta's menu (A130); next the lists (A131),
+  About's export, import and reset (A132) and the previews (A134).
 - F14.6 Accounts and logging in: a login manager, the lock screen (it
   stays locked when the shell fails), log out, restart and power off;
   users added and removed, each with a password and a picture. A

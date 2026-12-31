@@ -205,8 +205,8 @@ pub enum Kind {
     },
     /// The accent: neutral (no colour set), or one colour for both schemes.
     Accent,
-    /// A list edited in its own sheet (window rules, shortcuts; A131).
-    List,
+    /// A list, each entry changed on its own (window rules, shortcuts).
+    List(ListOf),
     /// A fact to read, not to change.
     Info,
     /// A button that starts something.
@@ -214,6 +214,15 @@ pub enum Kind {
         /// The button's words.
         label: &'static str,
     },
+}
+
+/// What a list's entries are in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListOf {
+    /// The tables of an array (`[[rule]]`), in order: its value is a [`Value::List`] of [`Value::Table`]s.
+    Tables,
+    /// The keys of one table (`[bindings]`), each an entry: its value is a [`Value::Table`].
+    Keys,
 }
 
 /// One of a choice's values, as its file writes it.
@@ -345,7 +354,7 @@ impl Setting {
     ) -> Setting;
     /// Whether the host Livspeil runs as applies this setting: a setting it does not apply is shown, dimmed, and does not change.
     pub fn applies_in(&self, host: impl Into<Host>) -> bool;
-    /// Its value unless changed; `None` for a list, a fact or an action.
+    /// Its value unless changed: an empty list for a list; `None` for a fact or an action.
     pub fn default_value(&self) -> Option<Value>;
 }
 
@@ -379,6 +388,14 @@ pub enum Value {
     Text(String),
     /// The accent's: a colour as the theme writes one (`#a776e8`, `oklch(0.70 0.15 300)`), or `None` for neutral.
     Color(Option<String>),
+    /// A list of tables' (the window rules), each entry a [`Value::Table`]; inside an entry, an array (a size).
+    List(Vec<Value>),
+    /// A table's, its keys in the file's order: a list of keys' (the keymap's bindings), or one entry of a list of tables (a rule).
+    Table(Vec<(String, Value)>),
+}
+impl Value {
+    /// The value of `key`, if this is a table that has it.
+    pub fn get(&self, key: &str) -> Option<&Value>;
 }
 // impl Display
 ```

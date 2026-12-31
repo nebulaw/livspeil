@@ -60,7 +60,7 @@ fn values(setting: &Setting) -> Vec<Value> {
             Value::Color(Some("oklch(0.70 0.15 300)".to_owned())),
             Value::Color(None),
         ]),
-        Kind::List | Kind::Info | Kind::Action { .. } => {}
+        Kind::List(_) | Kind::Info | Kind::Action { .. } => {}
     }
     values
 }
@@ -103,6 +103,7 @@ fn literal(path: &[&str], value: &Value) -> String {
         Value::Number(n) => format!("{n:?}"),
         Value::Text(t) | Value::Color(Some(t)) => format!("\"{t}\""),
         Value::Color(None) => return String::new(),
+        Value::List(_) | Value::Table(_) => value.to_string(),
     };
     match path.split_last() {
         Some((last, [])) => format!("{last} = {shown}\n"),
@@ -263,13 +264,11 @@ fn s16_what_no_file_stores_is_refused_and_no_file_is_made() {
         store.write(dnd, &Value::Bool(true)),
         Err(StoreError::Edit(EditError::NotStored { key: dnd.key }))
     );
-    let shortcuts = key("keys.shortcuts");
-    assert_eq!(
-        store.reset(shortcuts),
-        Err(StoreError::Edit(EditError::NotEditable {
-            key: shortcuts.key
-        }))
-    );
+    let rules = key("rules.rule");
+    assert!(matches!(
+        store.write(rules, &Value::Number(1.0)),
+        Err(StoreError::Edit(EditError::WrongValue { .. }))
+    ));
     assert_eq!(
         std::fs::read_dir(dir.path()).expect("the folder").count(),
         0
@@ -330,4 +329,80 @@ fn s20_a_file_that_is_not_there_reads_as_the_defaults() {
             setting.key
         );
     }
+}
+
+/// A rule for windows whose app id is `app`, with `more` keys.
+fn rule(app: &str, more: &[(&str, Value)]) -> Value {
+    let matcher = Value::Table(vec![("app_id".to_owned(), Value::Text(app.to_owned()))]);
+    let mut pairs = vec![("match".to_owned(), matcher)];
+    pairs.extend(more.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
+    Value::Table(pairs)
+}
+
+fn rules_of(store: &SettingsStore) -> Vec<Value> {
+    match store.read(key("rules.rule")) {
+        Ok(Value::List(rules)) => rules,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn s39_adding_changing_and_removing_a_rule_writes_rules_toml_and_keeps_its_comments() {
+    let (_dir, store) = store();
+    let rules = key("rules.rule");
+    let mine = "# where windows open\nremember_size = false # mine\n\n# terminals\n[[rule]]\nmatch = { app_id = \"term\" }\nstate = \"tiled\" # tiles\n";
+    write(&store, rules, mine);
+    let mut list = rules_of(&store);
+    list.push(rule("player", &[("workspace", Value::Number(3.0))]));
+    store
+        .write(rules, &Value::List(list.clone()))
+        .expect("added");
+    assert!(
+        text(&store, rules).starts_with(mine),
+        "{}",
+        text(&store, rules)
+    );
+    assert_eq!(rules_of(&store), list);
+    list[0] = rule("term", &[("state", Value::Text("filled".to_owned()))]);
+    store
+        .write(rules, &Value::List(list.clone()))
+        .expect("changed");
+    let after = text(&store, rules);
+    assert!(after.contains("state = \"filled\" # tiles"), "{after}");
+    assert!(after.contains("remember_size = false # mine"), "{after}");
+    assert_eq!(Rules::parse(&after).expect("good").rules.len(), 2);
+    list.remove(0);
+    store
+        .write(rules, &Value::List(list.clone()))
+        .expect("removed");
+    let after = text(&store, rules);
+    assert!(!after.contains("term"), "{after}");
+    assert!(
+        after.starts_with("# where windows open\nremember_size = false # mine\n"),
+        "{after}"
+    );
+    assert_eq!(
+        rules_of(&store),
+        vec![rule("player", &[("workspace", Value::Number(3.0))])]
+    );
+}
+
+#[test]
+fn s40_a_rule_rules_toml_refuses_writes_nothing() {
+    let (_dir, store) = store();
+    let rules = key("rules.rule");
+    let mine = "# mine\n[[rule]]\nmatch = { title = \"*\" }\n";
+    write(&store, rules, mine);
+    let mut list = rules_of(&store);
+    list.push(rule("player", &[("workspace", Value::Number(40.0))]));
+    match store.write(rules, &Value::List(list)) {
+        Err(StoreError::Refused(words)) => {
+            assert!(
+                words.contains("workspaces are numbered from 1 to 32"),
+                "{words}"
+            );
+        }
+        other => panic!("{other:?}"),
+    }
+    assert_eq!(text(&store, rules), mine);
 }

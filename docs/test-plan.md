@@ -978,11 +978,11 @@ windows' tiles too. The desktop needed no change for it.
 ## S. Settings (F14.5)
 
 The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
-edit's unit tests S08) and the checked writer with the files' real parsers
-(`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S18 a unit test
-in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. The app
-(`tests/settings_app.rs` S21 to S29 and S33 to S36, `tests/goldens.rs` S30 to
-S32 and S37), `specs/desk.md` 5d, 4. Files are in
+edit's unit tests S08 and S38) and the checked writer with the files' real
+parsers (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S39 and
+S40, S18 a unit test in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to
+3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36 and S41,
+`tests/goldens.rs` S30 to S32, S37 and S42), `specs/desk.md` 5d, 4. Files are in
 temporary folders, never the owner's.
 
 | Id | Case | Expected |
@@ -1001,7 +1001,7 @@ temporary folders, never the owner's.
 | S13 | A change to a file with a mistake (`theme.toml`, `seat.toml`) | Refused with the mistake's words, the file named once, as its notice says it; the file is not touched |
 | S14 | A value inside the slider's range, then one outside the file's, then one the setting does not hold | The first is written; the second refused with the parser's words, the file as it was and no staging file left; the third never reaches a file |
 | S15 | An accent colour, then neutral | Written to both schemes and read back; neutral removes both |
-| S16 | A setting not built, and a list | Refused; no file is made |
+| S16 | A setting not built, and a list given one value | Refused; no file is made |
 | S17 | "Most changes" set to finish, then to its default continue | The key is removed, not written, so switching workspaces still reads and does finish |
 | S18 | The schema's file names | The parsers' own |
 | S19 | Live mounted for each host | `Live::host` is that host; a seat setting applies only in the session |
@@ -1016,13 +1016,18 @@ temporary folders, never the owner's.
 | S28 | Settings from the launcher in the demo; Cmd+F and a word; minimized, then asked for again | It opens focused and has the keyboard; the same window comes back focused, no second |
 | S29 | Motion chosen; Settings started again over the same state folder | It opens on Motion |
 | S30 | Golden: Appearance, dark and light | As the owner's reference renders (`settings-appearance-{dark,light}.png`) |
-| S31 | Golden: Displays in the demo | Locked with its note, the rows dimmed; no preview yet (A131) (`settings-displays-demo.png`) |
+| S31 | Golden: Displays in the demo | Locked with its note, the rows dimmed; no preview yet (A134) (`settings-displays-demo.png`) |
 | S32 | Golden: the results of "scale" | Grouped by pane, the seat's marked (`settings-search.png`) |
 | S33 | "Settings…" in the manta's menu | Settings opens |
 | S34 | The board on the seat and in the demo; Blank started twice from the launcher in the demo | On the seat it lists Settings and no Blank; in the demo it lists Blank, and each start opens a new window, "Window 2", then "Window 3" |
 | S35 | Settings placed in a window far smaller than it wants (520 x 240) | The title bar is 36 px high, the body is the rest of the window, and the app's content and sidebar are laid out inside the body (D125) |
 | S36 | Settings in a short window (620 x 360); the sidebar scrolled over its list | The search stays at the top, the list is under it inside the window, and About scrolls into view and opens |
 | S37 | Golden: Keyboard on the seat in a narrow window (620 x 520) | The head's description wraps beside its tile, the title bar is whole, the sidebar is cut by the window (`settings-keyboard-narrow.png`) |
+| S38 | A list of tables (rules) with comments: a rule added, one changed, one removed, then the last; a table of keys (bindings) with one key changed; a list of another shape | Only the entry that differs changes: the others and the changed entry's kept keys keep their comments; the last removed takes the key; the other shape is refused |
+| S39 | `rules.toml` with comments and a setting: a rule added, then changed, then removed, through the writer | Each is written, read back as written and accepted by `Rules::parse`; the comments and the setting stay |
+| S40 | A rule `rules.toml` refuses (workspace 40) | Refused with the parser's words; the file is as it was |
+| S41 | In Desktop & Windows: +, a pattern, Tiled, Return; a double-click on the rule, Floating at 0 by 0, Return; then 480 by 270 and Done; then - | The rule is written and the sheet closes; the refused size keeps the sheet open with the parser's words and the file as it was; the size is written; - removes the rule and the list says there are none |
+| S42 | Golden: the window rules, the second selected; its sheet open, dark and light | The list's columns, the selected row lit, + - and Edit…; the sheet over the window, dimmed behind it, its size fields enabled for a floating rule (`settings-rules.png`, `settings-rule-sheet-{dark,light}.png`) |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

@@ -4,7 +4,9 @@
 //! The devices: the screen, the pointer and the keyboard.
 
 use super::{factor, menu, pick, segments, slider, switch};
-use crate::schema::{ChoiceStyle, File, Group, Kind, Lit, Pane, Pick, Row, Section, Setting, Unit};
+use crate::schema::{
+    ChoiceStyle, File, Group, Kind, ListOf, Lit, Pane, Pick, Row, Section, Setting, Unit,
+};
 
 pub(super) const DISPLAYS: Pane = Pane {
     id: "displays",
@@ -243,7 +245,7 @@ pub(super) const KEYBOARD: Pane = Pane {
                 "keys.shortcuts",
                 &["bindings"],
                 "Shortcuts",
-                Kind::List,
+                Kind::List(ListOf::Keys),
             ))],
             footnote: Some(
                 "Holding keys repeats only focus moves, moves, resizes and workspace steps. Everything else happens once per press.",

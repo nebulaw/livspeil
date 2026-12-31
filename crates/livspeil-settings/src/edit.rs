@@ -8,12 +8,17 @@
 //! that is replaced keeps the comment beside it. Whether the new text is a
 //! good file is the file's own parser's to say; the caller checks it
 //! before writing (`specs/desk.md` 5d, 3).
+//!
+//! A list ([`Kind::List`]) is set as a whole, and only the entries that
+//! differ change: adding, changing or removing one entry touches that
+//! entry, so the other entries keep their comments, and a changed entry
+//! keeps its keys that stay and the comments beside them.
 
 use std::fmt;
 
-use toml_edit::{Decor, DocumentMut, Item, Table, TableLike};
+use toml_edit::{ArrayOfTables, Decor, DocumentMut, InlineTable, Item, Table, TableLike};
 
-use crate::schema::{Kind, Setting};
+use crate::schema::{Kind, ListOf, Setting};
 use crate::value::Value;
 
 /// Why a setting could not be read or changed in a file's text.
@@ -96,10 +101,14 @@ pub fn set(text: &str, setting: &Setting, value: &Value) -> Result<String, EditE
     if *value == default {
         return reset(text, setting);
     }
+    let mut document = parse(text)?;
+    if let Kind::List(of) = setting.kind {
+        put_list(document.as_table_mut(), setting, of, value)?;
+        return Ok(document.to_string());
+    }
     let Some(new) = toml_value(value) else {
         return reset(text, setting);
     };
-    let mut document = parse(text)?;
     for path in paths(setting) {
         put(document.as_table_mut(), setting.key, path, new.clone())?;
     }
@@ -156,7 +165,9 @@ fn expected(setting: &Setting) -> String {
                 None => "nothing".to_owned(),
             }
         }
-        Kind::List | Kind::Info | Kind::Action { .. } => "no value".to_owned(),
+        Kind::List(ListOf::Tables) => "a list of tables".to_owned(),
+        Kind::List(ListOf::Keys) => "a table".to_owned(),
+        Kind::Info | Kind::Action { .. } => "no value".to_owned(),
     }
 }
 
@@ -166,6 +177,10 @@ fn check(setting: &Setting, value: &Value) -> Result<(), EditError> {
         (Kind::Switch { .. }, Value::Bool(_)) | (Kind::Accent, Value::Color(_)) => true,
         (Kind::Number { .. }, Value::Number(n)) => n.is_finite(),
         (Kind::Choice { options, .. }, value) => options.iter().any(|p| p.value.value() == *value),
+        (Kind::List(ListOf::Tables), Value::List(entries)) => entries
+            .iter()
+            .all(|e| matches!(e, Value::Table(_)) && writable(e)),
+        (Kind::List(ListOf::Keys), table @ Value::Table(_)) => writable(table),
         _ => false,
     };
     if fits {
@@ -178,9 +193,40 @@ fn check(setting: &Setting, value: &Value) -> Result<(), EditError> {
     }
 }
 
+/// Whether a file can hold `value`: finite numbers, and no neutral accent
+/// inside a list.
+fn writable(value: &Value) -> bool {
+    match value {
+        Value::Number(n) => n.is_finite(),
+        Value::Color(color) => color.is_some(),
+        Value::Bool(_) | Value::Text(_) => true,
+        Value::List(items) => items.iter().all(writable),
+        Value::Table(pairs) => pairs.iter().all(|(_, v)| writable(v)),
+    }
+}
+
 /// The file's value for the setting, read as the setting's kind.
 fn value_of(setting: &Setting, item: &Item) -> Result<Value, EditError> {
     use toml_edit::Value as Toml;
+    let wrong = || EditError::WrongValue {
+        key: setting.key,
+        expected: expected(setting),
+    };
+    match (setting.kind, item) {
+        (Kind::List(ListOf::Tables), Item::ArrayOfTables(array)) => {
+            let entries = array.iter().map(|t| table_value(t));
+            return entries
+                .collect::<Option<_>>()
+                .map(Value::List)
+                .ok_or_else(wrong);
+        }
+        (Kind::List(ListOf::Keys), item) => {
+            let table = item.as_table_like().ok_or_else(wrong)?;
+            return table_value(table).ok_or_else(wrong);
+        }
+        (Kind::List(_), _) => return Err(wrong()),
+        _ => {}
+    }
     let value = match (setting.kind, item.as_value()) {
         (Kind::Switch { .. }, Some(Toml::Boolean(b))) => Some(Value::Bool(*b.value())),
         (Kind::Number { .. } | Kind::Choice { .. }, Some(Toml::Integer(n))) => {
@@ -199,6 +245,40 @@ fn value_of(setting: &Setting, item: &Item) -> Result<Value, EditError> {
     })
 }
 
+/// A table of the file as a [`Value::Table`]; `None` if it holds a value no
+/// setting holds (a date).
+fn table_value(table: &dyn TableLike) -> Option<Value> {
+    let pairs = table.iter().map(|(key, item)| {
+        let value = match item {
+            Item::Value(value) => plain_value(value)?,
+            Item::Table(table) => table_value(table)?,
+            Item::ArrayOfTables(array) => Value::List(
+                array
+                    .iter()
+                    .map(|t| table_value(t))
+                    .collect::<Option<_>>()?,
+            ),
+            Item::None => return None,
+        };
+        Some((key.to_owned(), value))
+    });
+    pairs.collect::<Option<_>>().map(Value::Table)
+}
+
+/// A value of the file as a [`Value`]; `None` for a date.
+fn plain_value(value: &toml_edit::Value) -> Option<Value> {
+    use toml_edit::Value as Toml;
+    Some(match value {
+        Toml::String(s) => Value::Text(s.value().clone()),
+        Toml::Integer(n) => Value::Number(*n.value() as f64),
+        Toml::Float(n) => Value::Number(*n.value()),
+        Toml::Boolean(b) => Value::Bool(*b.value()),
+        Toml::Datetime(_) => return None,
+        Toml::Array(items) => Value::List(items.iter().map(plain_value).collect::<Option<_>>()?),
+        Toml::InlineTable(table) => table_value(table)?,
+    })
+}
+
 /// The value as its file writes it; `None` for neutral, which is no value.
 /// A whole number is written as an integer, which every parser reads as a
 /// number too, and a count must be.
@@ -211,7 +291,170 @@ fn toml_value(value: &Value) -> Option<toml_edit::Value> {
         Value::Number(n) => (*n).into(),
         Value::Text(text) | Value::Color(Some(text)) => text.as_str().into(),
         Value::Color(None) => return None,
+        Value::List(items) => {
+            let items = items.iter().map(toml_value).collect::<Option<Vec<_>>>()?;
+            toml_edit::Value::Array(items.into_iter().collect())
+        }
+        Value::Table(pairs) => {
+            let mut table = InlineTable::new();
+            for (key, value) in pairs {
+                table.insert(key, toml_value(value)?);
+            }
+            toml_edit::Value::InlineTable(table)
+        }
     })
+}
+
+/// Set the list `setting` (of `of`) to `value`, changing only the entries
+/// that differ.
+fn put_list(
+    root: &mut Table,
+    setting: &Setting,
+    of: ListOf,
+    value: &Value,
+) -> Result<(), EditError> {
+    let key = setting.key;
+    let path = setting.path;
+    let wrong = || EditError::WrongValue {
+        key,
+        expected: expected(setting),
+    };
+    let misplaced = |depth: usize| EditError::Misplaced {
+        key,
+        at: path[..=depth].join("."),
+    };
+    let Some((last, parents)) = path.split_last() else {
+        return Ok(());
+    };
+    let table = parent_table(root, parents, misplaced)?;
+    match (of, value, table.get_mut(last)) {
+        (ListOf::Tables, Value::List(entries), None) => {
+            let mut array = ArrayOfTables::new();
+            for entry in entries {
+                array.push(new_table(entry).ok_or_else(wrong)?);
+            }
+            table.insert(last, Item::ArrayOfTables(array));
+        }
+        (ListOf::Tables, Value::List(entries), Some(Item::ArrayOfTables(array))) => {
+            change_tables(array, entries).ok_or_else(wrong)?;
+        }
+        (ListOf::Keys, pairs @ Value::Table(_), None) => {
+            table.insert(last, Item::Table(new_table(pairs).ok_or_else(wrong)?));
+        }
+        (ListOf::Keys, Value::Table(pairs), Some(item)) => {
+            let keys = item
+                .as_table_like_mut()
+                .ok_or_else(|| misplaced(parents.len()))?;
+            change_keys(keys, pairs).ok_or_else(wrong)?;
+        }
+        (_, _, Some(_)) => return Err(misplaced(parents.len())),
+        _ => return Err(wrong()),
+    }
+    Ok(())
+}
+
+/// The table at `parents`, made where it is missing.
+fn parent_table<'d>(
+    root: &'d mut Table,
+    parents: &[&str],
+    misplaced: impl Fn(usize) -> EditError,
+) -> Result<&'d mut dyn TableLike, EditError> {
+    let mut table: &mut dyn TableLike = root;
+    for (depth, part) in parents.iter().enumerate() {
+        if !table.contains_key(part) {
+            let mut new = Table::new();
+            new.set_implicit(true);
+            table.insert(part, Item::Table(new));
+        }
+        table = table
+            .get_mut(part)
+            .and_then(Item::as_table_like_mut)
+            .ok_or_else(|| misplaced(depth))?;
+    }
+    Ok(table)
+}
+
+/// A new table holding `entry`'s keys, in its order; `None` if `entry` is
+/// not a table or holds what a file cannot.
+fn new_table(entry: &Value) -> Option<Table> {
+    let Value::Table(pairs) = entry else {
+        return None;
+    };
+    let mut table = Table::new();
+    for (key, value) in pairs {
+        table.insert(key, Item::Value(toml_value(value)?));
+    }
+    Some(table)
+}
+
+/// Make `array` hold `entries`: the entries alike at its start and its end
+/// stay as they are, those between are changed in place, and the rest are
+/// added or removed there.
+fn change_tables(array: &mut ArrayOfTables, entries: &[Value]) -> Option<()> {
+    let old: Vec<Option<Value>> = array.iter().map(|t| table_value(t)).collect();
+    let alike = |o: &Option<Value>, n: &Value| o.as_ref() == Some(n);
+    let start = old
+        .iter()
+        .zip(entries)
+        .take_while(|(o, n)| alike(o, n))
+        .count();
+    let most = old.len().min(entries.len()) - start;
+    let end = old
+        .iter()
+        .rev()
+        .zip(entries.iter().rev())
+        .take(most)
+        .take_while(|(o, n)| alike(o, n))
+        .count();
+    let (old_middle, new_middle) = (old.len() - start - end, entries.len() - start - end);
+    for (offset, entry) in entries[start..start + new_middle].iter().enumerate() {
+        let at = start + offset;
+        if offset < old_middle {
+            let Value::Table(pairs) = entry else {
+                return None;
+            };
+            change_keys(array.get_mut(at)?, pairs)?;
+        } else {
+            array.insert(at, new_table(entry)?);
+        }
+    }
+    for _ in new_middle..old_middle {
+        array.remove(start + new_middle);
+    }
+    Some(())
+}
+
+/// Make `table` hold `pairs`: keys it does not hold go, values that differ
+/// are replaced keeping the comments beside them, new keys are added.
+fn change_keys(table: &mut dyn TableLike, pairs: &[(String, Value)]) -> Option<()> {
+    let gone: Vec<String> = table
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| !pairs.iter().any(|(k, _)| k == key))
+        .collect();
+    for key in gone {
+        table.remove(&key);
+    }
+    for (key, value) in pairs {
+        match table.get_mut(key) {
+            Some(Item::Value(old)) => {
+                if plain_value(old).as_ref() != Some(value) {
+                    let decor = old.decor().clone();
+                    *old = toml_value(value)?;
+                    *old.decor_mut() = decor;
+                }
+            }
+            Some(Item::Table(old)) => match value {
+                Value::Table(pairs) => change_keys(old, pairs)?,
+                _ => *table.get_mut(key)? = Item::Value(toml_value(value)?),
+            },
+            Some(item) => *item = Item::Value(toml_value(value)?),
+            None => {
+                table.insert(key, Item::Value(toml_value(value)?));
+            }
+        }
+    }
+    Some(())
 }
 
 fn lookup<'d>(root: &'d Table, path: &[&str]) -> Option<&'d Item> {
@@ -237,18 +480,7 @@ fn put(
     let Some((last, parents)) = path.split_last() else {
         return Ok(());
     };
-    let mut table: &mut dyn TableLike = root;
-    for (depth, part) in parents.iter().enumerate() {
-        if !table.contains_key(part) {
-            let mut new = Table::new();
-            new.set_implicit(true);
-            table.insert(part, Item::Table(new));
-        }
-        table = table
-            .get_mut(part)
-            .and_then(Item::as_table_like_mut)
-            .ok_or_else(|| misplaced(depth))?;
-    }
+    let table = parent_table(root, parents, misplaced)?;
     match table.get_mut(last) {
         None => {
             table.insert(last, Item::Value(value));
@@ -306,7 +538,7 @@ fn commented(item: &Item) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::{Control, File, Scale, Unit};
+    use crate::schema::{Control, File, ListOf, Scale, Unit};
 
     const SPEED: Setting = Setting::stored(
         File::Motion,
@@ -366,6 +598,121 @@ mod tests {
             reset(text, &SPEED).unwrap(),
             "# mine\n[overrides.windows]\n"
         );
+    }
+
+    const RULES: Setting = Setting::stored(
+        File::Rules,
+        "rules.rule",
+        &["rule"],
+        "Window rules",
+        Kind::List(ListOf::Tables),
+    );
+
+    const BINDINGS: Setting = Setting::stored(
+        File::Keymap,
+        "keys.shortcuts",
+        &["bindings"],
+        "Shortcuts",
+        Kind::List(ListOf::Keys),
+    );
+
+    /// A rule for windows whose app id is `app`, opening as `state`.
+    fn rule(app: &str, state: &str) -> Value {
+        Value::Table(vec![
+            (
+                "match".to_owned(),
+                Value::Table(vec![("app_id".to_owned(), Value::Text(app.to_owned()))]),
+            ),
+            ("state".to_owned(), Value::Text(state.to_owned())),
+        ])
+    }
+
+    fn rules(text: &str) -> Vec<Value> {
+        match read(text, &RULES) {
+            Ok(Value::List(entries)) => entries,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    const MINE: &str = "# my rules\ndelay = 1\n\n# terminals\n[[rule]]\nmatch = { app_id = \"term\" } # mine\nstate = \"tiled\" # tiles\n\n# players\n[[rule]]\nmatch = { app_id = \"player\" }\nstate = \"floating\"\n";
+
+    #[test]
+    fn s38_a_rule_added_is_written_after_the_others_which_keep_their_comments() {
+        let mut entries = rules(MINE);
+        assert_eq!(entries.len(), 2);
+        entries.push(rule("editor", "filled"));
+        let text = set(MINE, &RULES, &Value::List(entries.clone())).unwrap();
+        assert!(text.starts_with(MINE), "{text}");
+        assert!(
+            text.ends_with("[[rule]]\nmatch = { app_id = \"editor\" }\nstate = \"filled\"\n"),
+            "{text}"
+        );
+        assert_eq!(rules(&text), entries);
+    }
+
+    #[test]
+    fn s38_a_rule_changed_keeps_its_keys_that_stay_and_their_comments() {
+        let mut entries = rules(MINE);
+        entries[0] = rule("term", "floating");
+        let text = set(MINE, &RULES, &Value::List(entries.clone())).unwrap();
+        assert!(text.contains("# terminals\n[[rule]]\nmatch = { app_id = \"term\" } # mine\nstate = \"floating\" # tiles\n"), "{text}");
+        assert!(text.contains("# players\n[[rule]]"), "{text}");
+        assert_eq!(rules(&text), entries);
+    }
+
+    #[test]
+    fn s38_a_rule_removed_takes_only_itself_and_the_last_removes_the_key() {
+        let mut entries = rules(MINE);
+        entries.remove(0);
+        let text = set(MINE, &RULES, &Value::List(entries.clone())).unwrap();
+        assert!(!text.contains("term"), "{text}");
+        assert!(text.starts_with("# my rules\ndelay = 1\n"), "{text}");
+        assert!(
+            text.contains("# players\n[[rule]]\nmatch = { app_id = \"player\" }"),
+            "{text}"
+        );
+        let text = set(&text, &RULES, &Value::List(Vec::new())).unwrap();
+        assert_eq!(text, "# my rules\ndelay = 1\n");
+    }
+
+    #[test]
+    fn s38_a_key_of_a_table_changes_alone() {
+        let mine = "[bindings]\n\"ctrl-z\" = \"edit.undo\" # mine\n\"alt-f\" = \"desk.fill\"\n";
+        let Ok(Value::Table(mut pairs)) = read(mine, &BINDINGS) else {
+            panic!("a table");
+        };
+        pairs[1].0 = "alt-g".to_owned();
+        pairs.push(("alt-f".to_owned(), Value::Text("none".to_owned())));
+        let text = set(mine, &BINDINGS, &Value::Table(pairs)).unwrap();
+        assert_eq!(
+            text,
+            "[bindings]\n\"ctrl-z\" = \"edit.undo\" # mine\n\"alt-f\" = \"none\"\nalt-g = \"desk.fill\"\n"
+        );
+        let empty = set(
+            "",
+            &BINDINGS,
+            &Value::Table(vec![(
+                "alt-k".to_owned(),
+                Value::Text("desk.close".to_owned()),
+            )]),
+        );
+        assert_eq!(empty.unwrap(), "[bindings]\nalt-k = \"desk.close\"\n");
+    }
+
+    #[test]
+    fn s38_a_list_of_another_shape_is_refused() {
+        assert!(matches!(
+            set("", &RULES, &Value::List(vec![Value::Number(1.0)])),
+            Err(EditError::WrongValue { .. })
+        ));
+        assert!(matches!(
+            set("", &BINDINGS, &Value::List(Vec::new())),
+            Err(EditError::WrongValue { .. })
+        ));
+        assert!(matches!(
+            set("rule = 3\n", &RULES, &Value::List(vec![rule("a", "tiled")])),
+            Err(EditError::Misplaced { .. })
+        ));
     }
 
     #[test]

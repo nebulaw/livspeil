@@ -4,7 +4,7 @@
 //! The desktop: windows, the dock and the launcher, notifications.
 
 use super::{menu, pick, slider, stepper, switch};
-use crate::schema::{File, Group, Kind, Pane, Row, Section, Setting, Unit};
+use crate::schema::{File, Group, Kind, ListOf, Pane, Row, Section, Setting, Unit};
 
 pub(super) const WINDOWS: Pane = Pane {
     id: "windows",
@@ -75,7 +75,7 @@ pub(super) const WINDOWS: Pane = Pane {
                 "rules.rule",
                 &["rule"],
                 "Window rules",
-                Kind::List,
+                Kind::List(ListOf::Tables),
             ))],
             footnote: Some(
                 "Every rule that matches applies, top to bottom, a later one winning. Use * for any text and ? for one character.",

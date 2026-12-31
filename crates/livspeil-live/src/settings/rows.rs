@@ -29,7 +29,7 @@ pub(super) struct RowCx<'a> {
 
 /// The row of `setting`: a list fills its row with its items.
 pub(super) fn setting_row(cx: &RowCx<'_>, setting: &'static Setting) -> Element {
-    if matches!(setting.kind, Kind::List) {
+    if matches!(setting.kind, Kind::List(_)) {
         return lists::list(cx, setting);
     }
     let host = cx.shared.host;

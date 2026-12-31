@@ -176,7 +176,11 @@ fn s05_every_kind_offers_its_default_inside_its_range() {
                     assert!(ticks.iter().all(|t| (min..=max).contains(t)), "{}", s.key);
                 }
             }
-            Kind::Switch { .. } | Kind::Accent | Kind::List | Kind::Info | Kind::Action { .. } => {}
+            Kind::Switch { .. }
+            | Kind::Accent
+            | Kind::List(_)
+            | Kind::Info
+            | Kind::Action { .. } => {}
         }
         assert!(!s.label.is_empty(), "{}", s.key);
     }

@@ -170,6 +170,17 @@ pub enum Control {
     Stepper,
 }
 
+/// What a list's entries are in its file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListOf {
+    /// The tables of an array (`[[rule]]`), in order: its value is a
+    /// [`Value::List`] of [`Value::Table`]s.
+    Tables,
+    /// The keys of one table (`[bindings]`), each an entry: its value is a
+    /// [`Value::Table`].
+    Keys,
+}
+
 /// What a setting holds, its default, and how it is changed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
@@ -207,8 +218,8 @@ pub enum Kind {
     },
     /// The accent: neutral (no colour set), or one colour for both schemes.
     Accent,
-    /// A list edited in its own sheet (window rules, shortcuts; A131).
-    List,
+    /// A list, each entry changed on its own (window rules, shortcuts).
+    List(ListOf),
     /// A fact to read, not to change.
     Info,
     /// A button that starts something.
@@ -322,7 +333,8 @@ impl Setting {
         self.hosts.contains(host.into())
     }
 
-    /// Its value unless changed; `None` for a list, a fact or an action.
+    /// Its value unless changed: an empty list for a list; `None` for a
+    /// fact or an action.
     #[must_use]
     pub fn default_value(&self) -> Option<Value> {
         match self.kind {
@@ -330,7 +342,9 @@ impl Setting {
             Kind::Choice { default, .. } => Some(default.value()),
             Kind::Number { default, .. } => Some(Value::Number(default)),
             Kind::Accent => Some(Value::Color(None)),
-            Kind::List | Kind::Info | Kind::Action { .. } => None,
+            Kind::List(ListOf::Tables) => Some(Value::List(Vec::new())),
+            Kind::List(ListOf::Keys) => Some(Value::Table(Vec::new())),
+            Kind::Info | Kind::Action { .. } => None,
         }
     }
 }

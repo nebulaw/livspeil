@@ -353,7 +353,7 @@ it stands on, `launcher` its other setup.
 F14.5, the Settings app of D27. Its experience is the owner's approved
 prototype (`prototype-settings.html`, kept outside git, December 31); this
 section is what is built from it. To build in this order (board A128 to
-A132); the cases are section S of `docs/test-plan.md`.
+A134); the cases are section S of `docs/test-plan.md`.
 
 **What a person meets.**
 
@@ -414,7 +414,11 @@ A132); the cases are section S of `docs/test-plan.md`.
    file and applies it through the one path of D100. The app never applies a
    value itself, so a change from the app, a text editor or the command is
    the same change. A file with a mistake refuses edits with the notice's
-   words until it is right. Choosing a setting's default removes its key,
+   words until it is right. A list (the window rules, an array of tables;
+   the keymap's bindings, the keys of a table) is written as a whole value,
+   and only the entries that differ change in the text: one rule added,
+   changed or removed touches that rule, so the others keep their
+   comments, and a changed rule keeps its kept keys' comments. Choosing a setting's default removes its key,
    as reset does: a default is never written, so a default that depends
    on another key stays right (a top-level `interrupt` in `motion.toml`
    also sets the kinds whose built-in default differs, `workspace`). The
@@ -453,8 +457,18 @@ A132); the cases are section S of `docs/test-plan.md`.
    own colour is typed in a popover and checked by the theme's colour
    parser before it is written; "Your colour" is shown while one is set.
    The window's keys: Cmd or Ctrl+F and `/` search, Escape clears it, Cmd
-   or Ctrl+[ and ] go back and forward, Option held shows keys. The lists
-   show the rules and the desktop's shortcuts read only until A131; About
+   or Ctrl+[ and ] go back and forward, Option held shows keys (none while a
+   sheet is open). The window rules' list has a column each for what a rule
+   matches, how the window opens, its workspace and its layer; a press
+   selects a row, a double-click, Return or Edit… opens the rule's sheet,
+   + an empty one and - removes the selected rule. The sheet is drawn over
+   the Settings window, which it dims and holds inert, not over the
+   desktop; Escape cancels and Return is Done. It keeps a rule's keys it
+   does not show (a second pattern), offers "Not set" for how a window
+   opens only when the rule does not say, and writes a size only for a
+   floating window. A rule the parser refuses keeps the sheet open with its
+   words; an empty pattern, or a size that is not two numbers, is refused
+   before. The shortcuts are read only until A131; About
    shows the version, the host and the settings folder until A132. The
    manta's menu has "Settings…" above Log out.
 5. **New widgets in the kit**, each with its sizes as a component style:

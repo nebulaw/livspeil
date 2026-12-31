@@ -6,7 +6,7 @@
 //! the seat only once built.
 
 use super::{menu, pick, segments, slider, switch};
-use crate::schema::{Group, Kind, Pane, Row, Section, Setting, Unit};
+use crate::schema::{Group, Kind, ListOf, Pane, Row, Section, Setting, Unit};
 
 /// Why the services cannot change in a window.
 const SERVICES: &str = "These come from the machine's own services on Linux, so they can't change in a window on macOS.";
@@ -142,7 +142,7 @@ pub(super) const BLUETOOTH: Pane = Pane {
                 STATUS,
                 "bluetooth.devices",
                 "Devices",
-                Kind::List,
+                Kind::List(ListOf::Tables),
             )),
         ],
         footnote: None,

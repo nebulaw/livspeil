@@ -1,9 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The lists, read only until their sheets are built (A131): the window
-//! rules as `rules.toml` writes them, and the desktop's shortcuts as the
-//! keymap binds them now.
+//! The lists: the window rules, edited in their sheet ([`super::rules`]),
+//! and the desktop's shortcuts as the keymap binds them now.
 
 use livspeil_settings::{File, Setting};
 use livspeil_ui_core::{Element, div, text};
@@ -12,14 +11,15 @@ use livspeil_ui_widgets::format_keystroke_as;
 
 use super::look::{body, group, note};
 use super::rows::{RowCx, row_frame};
+use super::rules::rules_list;
 
 /// The prefix of the desktop's own actions in the keymap.
 const DESKTOP_ACTIONS: &str = "desk.";
 
-/// The items of the list `setting`, each a row, in a group of their own.
+/// The list `setting`, in a group of its own.
 pub(super) fn list(cx: &RowCx<'_>, setting: &'static Setting) -> Element {
     let rows = match setting.file {
-        Some(File::Rules) => rules(cx),
+        Some(File::Rules) => return rules_list(cx, setting),
         Some(File::Keymap) => shortcuts(cx),
         _ => Vec::new(),
     };
@@ -37,29 +37,6 @@ pub(super) fn list(cx: &RowCx<'_>, setting: &'static Setting) -> Element {
         rows
     };
     group(rows, cx.theme).key(format!("list:{}", setting.key))
-}
-
-/// A row per `[[rule]]` of `rules.toml`: what it says, as it says it.
-fn rules(cx: &RowCx<'_>) -> Vec<Element> {
-    let values = cx.shared.values.read(cx.app);
-    let Some(table) = values
-        .text(File::Rules)
-        .and_then(|t| t.parse::<toml::Table>().ok())
-    else {
-        return Vec::new();
-    };
-    let Some(rules) = table.get("rule").and_then(toml::Value::as_array) else {
-        return Vec::new();
-    };
-    rules
-        .iter()
-        .filter_map(toml::Value::as_table)
-        .enumerate()
-        .map(|(index, rule)| {
-            let words: Vec<String> = rule.iter().map(|(k, v)| format!("{k} = {v}")).collect();
-            row_frame(&format!("rule-{index}"), cx.theme).child(body(words.join(", "), cx.theme))
-        })
-        .collect()
 }
 
 /// A row per binding of the desktop's actions: the action and its keys.

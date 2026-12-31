@@ -924,6 +924,44 @@ fn s37_settings_in_a_narrow_window() {
     f.golden("settings-keyboard-narrow");
 }
 
+/// Two rules, as the owner's prototype shows them.
+const RULES: &str = "[[rule]]\nmatch = { app_id = \"terminal\" }\nstate = \"tiled\"\nworkspace = 2\n\n[[rule]]\nmatch = { title = \"Picture in picture*\" }\nstate = \"floating\"\nsize = [480, 270]\nlayer = \"pinned\"\n";
+
+/// Settings on Desktop & Windows over `RULES`, the second rule's sheet
+/// open; in light when `light`, and in dark the list with the second rule
+/// selected first.
+fn rule_sheet(dir: &std::path::Path, light: bool) -> Fx {
+    std::fs::create_dir_all(dir.join("desk")).unwrap();
+    std::fs::write(dir.join("desk/rules.toml"), RULES).unwrap();
+    let theme = if light { "scheme = \"light\"\n" } else { "" };
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    std::fs::write(dir.join("ui/theme.toml"), theme).unwrap();
+    let mut f = settings(dir, "windows");
+    if light {
+        f.h.app.set_theme(Theme::parse(theme).unwrap());
+        f.h.run_until_idle(2000);
+    }
+    let row = f.h.app.find("rule:1").expect("the second rule");
+    let at = f.h.app.visual_bounds(row).expect("drawn").center();
+    f.h.click(at.x, at.y);
+    f.h.run_until_idle(2000);
+    if !light {
+        f.golden("settings-rules");
+    }
+    f.h.key("enter");
+    f.h.run_until_idle(2000);
+    assert!(f.h.app.find("rule-sheet").is_some(), "the sheet is open");
+    f
+}
+
+#[test]
+fn s42_settings_window_rules_and_a_rules_sheet_dark_and_light() {
+    let dir = tempfile::tempdir().unwrap();
+    rule_sheet(dir.path(), false).golden("settings-rule-sheet-dark");
+    let dir = tempfile::tempdir().unwrap();
+    rule_sheet(dir.path(), true).golden("settings-rule-sheet-light");
+}
+
 #[test]
 fn s32_settings_search_results() {
     let dir = tempfile::tempdir().unwrap();

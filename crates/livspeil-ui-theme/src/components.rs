@@ -465,6 +465,10 @@ component_styles! {
         titled_after: f32 = 56.0, 0.0 to 400.0;
         /// How far a row's text starts in from its group's edge.
         row_inset: f32 = 14.0, 0.0 to 100.0;
+        /// Width of a sheet (a window rule's).
+        sheet_width: f32 = 440.0, 200.0 to 1200.0;
+        /// Width of the labels before a sheet's fields.
+        sheet_label_width: f32 = 110.0, 0.0 to 400.0;
     }
 }
 
