@@ -427,7 +427,12 @@ A132); the cases are section S of `docs/test-plan.md`.
    views and models under one owner, released when its last window closes.
    It stays a `Client` behind the same messages; its window's content is a
    view (`Client::content_view`), which gets the keyboard when the desktop
-   focuses the window. Asking for one that runs focuses its window. Its views send
+   focuses the window. Asking for one that runs focuses its window. Each
+   built-in app is one entry of one list: its id, name and picture, the
+   hosts it exists in, and how it starts. Settings is in every host; the
+   sample window (`Blank`, `livspeil.blank.desktop`) only where sample
+   clients exist (not on the seat), and each start opens a new one, titled
+   with the launch key's count ("Window 3"). Its views send
    requests (the window's title) as any client does, from `Client::poll`,
    after they `Poke` it.
 

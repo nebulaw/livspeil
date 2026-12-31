@@ -102,7 +102,7 @@ use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
 pub use builtin::{Builtin, Home, Poke};
-pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
+pub use client::{Blank, Client, ClientEvent, Configure, Outbox, SAMPLE_APP};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;
 pub use live::{Live, OverlayLayer};
@@ -128,7 +128,7 @@ impl HostMode {
 
     /// mod+Enter opens a sample window: in augmented and nested Live, not
     /// on the real seat.
-    fn has_sample(self) -> bool {
+    pub(crate) fn has_sample(self) -> bool {
         !matches!(self, HostMode::Session)
     }
 }
@@ -199,6 +199,10 @@ pub fn mount_for_mode(
     mode: HostMode,
 ) -> Mounted {
     live.set_host(mode);
+    // The sample window is an app where sample clients exist; the launch
+    // key and the catalog count its windows together.
+    let launched = Rc::new(Cell::new(1));
+    live.add_builtin(client::sample_app(Rc::clone(&launched)));
     let mut keymap = app.keymap().clone();
     keymap.extend(&livspeil_ui_widgets::keymap());
     keymap.extend(&keys::keymap(
@@ -220,7 +224,8 @@ pub fn mount_for_mode(
     let shell = Shell::mount(app, env, end, toasts, Clock::system(), lights);
     let drawing = app.new_model(drawing::Drawing::default());
     let repeat = Rc::new(Cell::new(false));
-    let desktop = view::DesktopView::new(live, env.clone(), inset, drawing, repeat.clone());
+    let desktop =
+        view::DesktopView::new(live, env.clone(), inset, drawing, repeat.clone(), launched);
     let desktop = app.new_view(desktop);
     // The modes draw the desktop, whole or shrunk beside their panels; the
     // widget root above adds the overlay layer menus open in.

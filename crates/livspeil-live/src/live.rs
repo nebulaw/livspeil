@@ -470,6 +470,7 @@ impl Live {
 
     pub(crate) fn set_host(&mut self, host: HostMode) {
         self.host = host;
+        self.offer_builtins();
     }
 
     /// The seat's cursor plane shows the pointer: Live draws no arrow.

@@ -23,6 +23,7 @@ Also here, listed in their own module below:
 - `client::ClientEvent`
 - `client::Configure`
 - `client::Outbox`
+- `client::SAMPLE_APP`
 - `live::Live`
 - `live::OverlayLayer`
 
@@ -128,17 +129,23 @@ impl Poke {
 }
 // impl Debug
 
-/// An app built into Live: its entry in the catalog, and how it starts.
+/// An app built into Live: its entry in the catalog (id, name, picture), the hosts it exists in, and how it starts.
 #[derive(Clone)]
 pub struct Builtin { /* private fields */ }
 impl Builtin {
-    /// The app of `entry` (its `exec` is not used), started by `start`.
+    /// The app of `entry` (its `exec` is not used), in every host, started by `start`; asked for again while it runs, its window is focused.
     pub fn new(
         entry: AppEntry,
         start: impl Fn(&mut Home<'_>) -> Box<dyn Client> + 'static,
     ) -> Self;
+    /// It exists only where `exists` says.
+    pub fn only_where(mut self, exists: impl Fn(HostMode) -> bool) -> Self;
+    /// Each start opens a new window, even while one runs.
+    pub fn anew_each_start(mut self) -> Self;
     /// Its entry in the catalog.
     pub fn entry(&self) -> &AppEntry;
+    /// Whether it exists in `host`.
+    pub fn exists_in(&self, host: HostMode) -> bool;
 }
 // impl Debug
 ```
@@ -226,6 +233,9 @@ pub trait Client {
     /// While the host holds the pointer (a client of the focused window `surface` locked or confined it): raw motion, or the end of the hold.
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent);
 }
+
+/// The id of the sample window's app in the catalog.
+pub const SAMPLE_APP: &str = "livspeil.blank.desktop";
 
 /// A client with one empty window, which closes when asked.
 #[derive(Debug)]

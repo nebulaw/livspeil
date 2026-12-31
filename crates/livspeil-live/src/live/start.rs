@@ -14,6 +14,7 @@ use livspeil_ui_widgets::Env;
 
 use super::Live;
 use super::shell::all_windows;
+use crate::HostMode;
 use crate::builtin::{Builtin, Home, Poke};
 use crate::log_text::command_for_log;
 
@@ -58,8 +59,10 @@ impl Starter {
         self.start.is_some()
     }
 
-    fn builtin(&self, id: &str) -> Option<&Builtin> {
-        self.builtins.iter().find(|b| b.entry().id == id)
+    /// The built-in app `id`, if it exists in `host`.
+    fn builtin(&self, id: &str, host: HostMode) -> Option<&Builtin> {
+        let mut here = self.builtins.iter().filter(|b| b.exists_in(host));
+        here.find(|b| b.entry().id == id)
     }
 
     /// Start the installed app `id`.
@@ -100,14 +103,23 @@ impl Live {
         let builtins = &mut self.starter.builtins;
         builtins.retain(|b| b.entry().id != builtin.entry().id);
         builtins.push(builtin);
-        let apps = std::mem::take(&mut self.starter.apps);
-        self.set_apps(apps);
+        self.offer_builtins();
     }
 
-    /// The entries of the apps built into Live.
+    /// The entries of the apps built into Live that exist in its host.
     fn builtin_apps(&self) -> Vec<AppEntry> {
-        let builtins = self.starter.builtins.iter();
+        let builtins = self
+            .starter
+            .builtins
+            .iter()
+            .filter(|b| b.exists_in(self.host));
         builtins.map(|b| b.entry().clone()).collect()
+    }
+
+    /// The built-in apps of `host` are offered from now on.
+    pub(super) fn offer_builtins(&mut self) {
+        let apps = std::mem::take(&mut self.starter.apps);
+        self.set_apps(apps);
     }
 
     /// Start apps with `start`, given the program and its arguments. Before
@@ -118,15 +130,17 @@ impl Live {
     }
 
     /// Start the app `id`. A built-in one starts once Live has the app to
-    /// make it in ([`Live::run_builtins`]); one that runs is focused.
+    /// make it in ([`Live::run_builtins`]); one that runs is focused, unless
+    /// it starts anew each time.
     pub(super) fn start_app(&mut self, id: &str) -> Result<(), Refusal> {
-        if self.starter.builtin(id).is_none() {
+        let Some(builtin) = self.starter.builtin(id, self.host) else {
             return self.starter.start(id);
-        }
-        if let Some(window) = self.builtin_window(id) {
+        };
+        let anew = builtin.starts_anew();
+        if !anew && let Some(window) = self.builtin_window(id) {
             return self.command(Command::Focus(window)).map_err(Refusal::Desk);
         }
-        if !self.starter.asked.iter().any(|a| a == id) {
+        if anew || !self.starter.asked.iter().any(|a| a == id) {
             self.starter.asked.push(id.to_owned());
         }
         Ok(())
@@ -159,7 +173,7 @@ impl Live {
     }
 
     fn start_builtin(&mut self, app: &mut App, env: &Env, live: Model<Live>, id: &str) {
-        let Some(builtin) = self.starter.builtin(id).cloned() else {
+        let Some(builtin) = self.starter.builtin(id, self.host).cloned() else {
             return;
         };
         let owner = app.new_model(()).id();

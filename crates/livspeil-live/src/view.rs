@@ -24,7 +24,6 @@ use livspeil_ui_layout::Vec2;
 use livspeil_ui_theme::{Color, MotionClass};
 use livspeil_ui_widgets::{Env, Toast, Toasts};
 
-use crate::client::Blank;
 use crate::fade::fade;
 use crate::frame::{self, DROP, Hover, Layers, MARKER, Shared, command};
 use crate::keys::{self, Act};
@@ -137,6 +136,7 @@ impl DesktopView {
         inset: f32,
         drawing: Model<Drawing>,
         repeat: Rc<Cell<bool>>,
+        launched: Rc<Cell<u32>>,
     ) -> Self {
         DesktopView {
             live,
@@ -153,7 +153,7 @@ impl DesktopView {
             closing: BTreeMap::new(),
             focus: None,
             started: false,
-            launched: Rc::new(Cell::new(1)),
+            launched,
             repeat,
             target: Rc::default(),
             toasts: None,
@@ -391,11 +391,10 @@ fn run(keys: &Keys, app: &mut App, act: Act) {
 
 /// Open another blank window.
 fn launch(live: Model<Live>, app: &mut App, count: &Cell<u32>) {
-    let n = count.get() + 1;
-    count.set(n);
+    let window = crate::client::sample_window(count);
     live.update(app, |l, cx| {
         // A refusal is printed, and told when it needs words.
-        let _ = l.launch(Launch::User, Box::new(Blank::new(format!("Window {n}"))));
+        let _ = l.launch(Launch::User, window);
         cx.notify();
     });
 }

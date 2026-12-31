@@ -12,7 +12,7 @@ use livspeil_desk::{Command, Rect, SurfaceId};
 use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::settings::{APP_ID, STATE_FILE, builtin};
 use livspeil_live::settings_store::SettingsStore;
-use livspeil_live::{HostMode, Live, MOD, Mounted, mount_for_mode};
+use livspeil_live::{HostMode, Live, MOD, Mounted, SAMPLE_APP, mount_for_mode};
 use livspeil_settings::{Kind, PANES, Row, setting};
 use livspeil_ui_core::{App, ElementId, Key, Modifiers, TestHost};
 use livspeil_ui_layout::Size as ViewSize;
@@ -144,6 +144,15 @@ impl Fx {
         let row = self.find(&format!("setting:{key}"))?;
         let control = row.child("trailing").child("control");
         self.h.app.visual_bounds(control).map(|_| control)
+    }
+
+    /// Open the board from the dock's icon.
+    fn expand_dock(&mut self) {
+        let icon = self.find("dock-expand").expect("the dock's icon");
+        let at = self.h.app.visual_bounds(icon).expect("drawn");
+        self.h.click(at.center().x, at.y + 20.0);
+        self.settle();
+        assert!(self.m.shell.shows_board(&self.h.app));
     }
 
     fn says(&self, words: &str) -> bool {
@@ -371,4 +380,39 @@ fn s33_the_mantas_menu_opens_settings() {
     f.click("menuitem:Settings\u{2026}");
     assert_eq!(f.settings_windows().len(), 1);
     assert_eq!(f.title(), "Appearance");
+}
+
+#[test]
+fn s34_the_sample_window_is_an_app_of_the_demo_and_each_start_opens_one() {
+    let blanks = |f: &Fx| {
+        let desktop = f.m.live.read(&f.h.app).desktop();
+        desktop
+            .stack()
+            .filter(|s| s.app_id() == "livspeil.blank")
+            .count()
+    };
+    // On the seat there is no sample window, in the catalog or on the board.
+    let mut f = fx(HostMode::Session);
+    assert!(f.m.live.read(&f.h.app).apps().get(SAMPLE_APP).is_none());
+    f.expand_dock();
+    assert!(f.find("dock-apps:Settings").is_some());
+    assert!(f.find("dock-apps:Blank").is_none());
+    // In the demo the board lists it, and each start opens a new window,
+    // titled as the launch key titles them.
+    let mut f = fx(HostMode::Augmented);
+    f.expand_dock();
+    assert!(f.find("dock-apps:Blank").is_some(), "the board lists it");
+    f.key("escape");
+    for n in [2, 3] {
+        f.key(&format!("{MOD}-space"));
+        f.type_text("blank");
+        f.key("enter");
+        assert_eq!(blanks(&f), n - 1);
+        let desktop = f.m.live.read(&f.h.app).desktop();
+        let focused = desktop.focus().and_then(|id| desktop.surface(id));
+        assert_eq!(
+            focused.map(|s| s.title().to_owned()),
+            Some(format!("Window {n}"))
+        );
+    }
 }

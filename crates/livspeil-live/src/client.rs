@@ -148,6 +148,37 @@ pub trait Client {
     fn grab(&mut self, _surface: SurfaceId, _event: &GrabEvent) {}
 }
 
+/// The id of the sample window's app in the catalog.
+pub const SAMPLE_APP: &str = "livspeil.blank.desktop";
+
+/// The sample window as a built-in app, where sample clients exist: each
+/// start opens a new [`Blank`], titled from `count` as the launch key
+/// titles them ([`sample_window`]).
+pub(crate) fn sample_app(count: std::rc::Rc<std::cell::Cell<u32>>) -> crate::builtin::Builtin {
+    let entry = livspeil_apps::AppEntry {
+        id: SAMPLE_APP.to_owned(),
+        name: "Blank".to_owned(),
+        generic_name: "Sample window".to_owned(),
+        keywords: vec!["window".to_owned(), "sample".to_owned()],
+        categories: Vec::new(),
+        icon: None,
+        exec: Vec::new(),
+        terminal: false,
+        try_exec: None,
+        window_class: None,
+    };
+    crate::builtin::Builtin::new(entry, move |_| sample_window(&count))
+        .only_where(crate::HostMode::has_sample)
+        .anew_each_start()
+}
+
+/// A new sample window, the next of `count`: "Window 2", "Window 3".
+pub(crate) fn sample_window(count: &std::cell::Cell<u32>) -> Box<dyn Client> {
+    let n = count.get() + 1;
+    count.set(n);
+    Box::new(Blank::new(format!("Window {n}")))
+}
+
 /// A client with one empty window, which closes when asked.
 #[derive(Debug)]
 pub struct Blank {

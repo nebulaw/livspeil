@@ -14,7 +14,11 @@
 //! - **Who owns what.** Live owns the client; the app owns its views and
 //!   models, under one entity for each run ([`Home::own`]), released when
 //!   the run ends: when its last window has closed.
-//! - **One copy.** Asking for a built-in app that runs focuses its window.
+//! - **Where.** Each says the hosts it exists in: Settings in every host,
+//!   the sample window only where sample clients exist (not on the seat).
+//! - **One copy, or one each time.** Asking for a built-in app that runs
+//!   focuses its window; one that opens a new window each time (the sample
+//!   window) starts anew.
 //! - **Keys.** When the desktop focuses its window, the keyboard goes into
 //!   the window's view, as it goes to an app's own window elsewhere.
 //! - **Requests.** Its views send requests (a new title) as any client
@@ -138,29 +142,62 @@ impl fmt::Debug for Home<'_> {
 
 type StartFn = Rc<dyn Fn(&mut Home<'_>) -> Box<dyn Client>>;
 
-/// An app built into Live: its entry in the catalog, and how it starts.
+/// The hosts there are.
+const EVERY_HOST: [HostMode; 3] = [HostMode::Augmented, HostMode::Nested, HostMode::Session];
+
+/// An app built into Live: its entry in the catalog (id, name, picture),
+/// the hosts it exists in, and how it starts.
 #[derive(Clone)]
 pub struct Builtin {
     entry: AppEntry,
+    hosts: Vec<HostMode>,
+    anew: bool,
     start: StartFn,
 }
 
 impl Builtin {
-    /// The app of `entry` (its `exec` is not used), started by `start`.
+    /// The app of `entry` (its `exec` is not used), in every host, started
+    /// by `start`; asked for again while it runs, its window is focused.
     pub fn new(
         entry: AppEntry,
         start: impl Fn(&mut Home<'_>) -> Box<dyn Client> + 'static,
     ) -> Self {
         Builtin {
             entry,
+            hosts: EVERY_HOST.to_vec(),
+            anew: false,
             start: Rc::new(start),
         }
+    }
+
+    /// It exists only where `exists` says.
+    #[must_use]
+    pub fn only_where(mut self, exists: impl Fn(HostMode) -> bool) -> Self {
+        self.hosts.retain(|host| exists(*host));
+        self
+    }
+
+    /// Each start opens a new window, even while one runs.
+    #[must_use]
+    pub fn anew_each_start(mut self) -> Self {
+        self.anew = true;
+        self
     }
 
     /// Its entry in the catalog.
     #[must_use]
     pub fn entry(&self) -> &AppEntry {
         &self.entry
+    }
+
+    /// Whether it exists in `host`.
+    #[must_use]
+    pub fn exists_in(&self, host: HostMode) -> bool {
+        self.hosts.contains(&host)
+    }
+
+    pub(crate) fn starts_anew(&self) -> bool {
+        self.anew
     }
 
     pub(crate) fn start(&self, home: &mut Home<'_>) -> Box<dyn Client> {

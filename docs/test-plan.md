@@ -981,7 +981,7 @@ The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
 edit's unit tests S08) and the checked writer with the files' real parsers
 (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S18 a unit test
 in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. The app
-(`tests/settings_app.rs` S21 to S29 and S33, `tests/goldens.rs` S30 to
+(`tests/settings_app.rs` S21 to S29, S33 and S34, `tests/goldens.rs` S30 to
 S32), `specs/desk.md` 5d, 4. Files are in
 temporary folders, never the owner's.
 
@@ -1019,6 +1019,7 @@ temporary folders, never the owner's.
 | S31 | Golden: Displays in the demo | Locked with its note, the rows dimmed; no preview yet (A131) (`settings-displays-demo.png`) |
 | S32 | Golden: the results of "scale" | Grouped by pane, the seat's marked (`settings-search.png`) |
 | S33 | "Settings…" in the manta's menu | Settings opens |
+| S34 | The board on the seat and in the demo; Blank started twice from the launcher in the demo | On the seat it lists Settings and no Blank; in the demo it lists Blank, and each start opens a new window, "Window 2", then "Window 3" |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

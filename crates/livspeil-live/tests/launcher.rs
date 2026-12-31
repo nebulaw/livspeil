@@ -307,6 +307,8 @@ fn k03_arrows_and_enter_launch_the_selected_app() {
     let mut f = fx(Hook::Records, &[]);
     f.chord("space");
     assert_eq!(f.rows(), ["Alacritty", "Firefox", "Foot", "htop"]);
+    // The demo's sample window, Blank, is second.
+    f.key("down");
     f.key("down");
     f.key("down");
     f.key("up");
@@ -701,6 +703,7 @@ fn k33_an_app_removed_meanwhile_is_told() {
     let catalog = Catalog::read(Installed::new(vec![folder], None));
     f.m.set_apps(&mut f.h.app, catalog);
     f.chord("space");
+    f.type_text("foot");
     assert_eq!(f.rows(), ["Foot"]);
     std::fs::remove_file(file).unwrap();
     f.key_briefly("enter");
