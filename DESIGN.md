@@ -54,6 +54,12 @@ components.
   comes up by itself (a toast, the menu under a resting pointer) does not
   take it from the app being typed in.
   Why: a shortcut that works only sometimes cannot be relied on.
+  The one exception is a field that records a shortcut (the key recorder):
+  while it records, it claims every key (`Element::claims_keys`) and the
+  desktop lets them through, so the keys that open the launcher or show a
+  workspace are what it records.
+  Why: a shortcut field must be able to take any shortcut, the desktop's
+  own too; it lets go with the next key, or Escape.
   <!-- 2026-12-26: "when I focused on the context menu of the menubar, I could not use keybindings as it made its own focus" -->
 
 ## Icons

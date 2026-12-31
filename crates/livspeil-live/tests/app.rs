@@ -3727,3 +3727,68 @@ fn j96_desktop_keys_act_from_the_debug_controls() {
     f.key("1");
     assert_eq!(f.desktop().shown_workspace(), 1, "locked");
 }
+
+/// A window with a field that records a shortcut: it claims every key while
+/// it has the keyboard, and hears each one pressed.
+struct Shortcuts(Rc<std::cell::RefCell<Vec<String>>>);
+
+impl Client for Shortcuts {
+    fn start(&mut self, out: &mut Outbox) {
+        out.send(Request::OpenWindow {
+            title: "Shortcuts".to_owned(),
+            app_id: "livspeil.test.shortcuts".to_owned(),
+            size: Size::new(400.0, 300.0),
+        });
+    }
+
+    fn event(&mut self, _: ClientEvent, _: &mut Outbox) {}
+
+    fn content(&mut self, _: SurfaceId, _: &Theme) -> Element {
+        let heard = self.0.clone();
+        div().w_full().h_full().child(
+            div()
+                .name("shortcut-field")
+                .size(160.0, 30.0)
+                .focusable()
+                .claims_keys(true)
+                .on_key(livspeil_ui_core::Phase::Bubble, move |ev, cx| {
+                    if ev.pressed {
+                        heard.borrow_mut().push(ev.keystroke().to_string());
+                        cx.stop_propagation();
+                    }
+                }),
+        )
+    }
+}
+
+/// The desktop's keys reach a field that records a shortcut, and act again
+/// once it lets the keyboard go.
+#[test]
+fn s50_a_shortcut_field_takes_the_desktops_keys() {
+    let heard = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let theirs = heard.clone();
+    let mut f = fx_with(|live| {
+        live.launch(Launch::User, Box::new(Shortcuts(theirs)))
+            .unwrap();
+    });
+    f.key("n");
+    f.key("1");
+    let field = f.el("shortcut-field");
+    f.h.app.focus(field);
+    f.key("2");
+    f.key("space");
+    assert_eq!(
+        *heard.borrow(),
+        [format!("{MOD}-2"), format!("{MOD}-space")]
+    );
+    assert_eq!(
+        f.desktop().shown_workspace(),
+        0,
+        "the field's, not the desktop's"
+    );
+    assert!(!f.m.shell.shows_launcher(&f.h.app));
+    f.h.app.focus(f.el("desktop"));
+    f.key("2");
+    assert_eq!(f.desktop().shown_workspace(), 1);
+    assert_eq!(heard.borrow().len(), 2);
+}

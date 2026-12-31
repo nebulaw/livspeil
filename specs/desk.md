@@ -679,6 +679,11 @@ own menus: `Client::close_menus`), the desktop has the keyboard again, and the
 key acts. With the launcher open, its own key and `desk.close` close only the
 launcher. While the Debug mode locks the keys or the input, only its own are
 taken, wherever the keyboard is.
+What has the keyboard can claim every key (`Element::claims_keys`, asked
+with `App::keys_claimed`): the root then takes none, and the key goes where
+the keyboard is. Only a field recording a shortcut does (the kit's
+`KeyRecorder`, while it records), since it must be able to take any shortcut,
+the desktop's own too.
 
 The Debug mode's tools (mod+0, mod+equal, mod+minus) are its keys only while
 it is shown.

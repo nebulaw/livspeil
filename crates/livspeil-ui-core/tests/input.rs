@@ -923,3 +923,62 @@ fn an_observer_hears_where_keys_go_now() {
     h.app.blur();
     assert_eq!(log.borrow().len(), 2);
 }
+
+/// A field that claims the keys gets the shortcuts a handler above would
+/// take, while it has the focus and claims them; others do not.
+#[test]
+fn a_field_that_claims_the_keys_gets_the_shortcuts_above_it() {
+    let log: Rc<RefCell<Vec<String>>> = Rc::default();
+    let claims = Rc::new(std::cell::Cell::new(true));
+    let (l, c) = (log.clone(), claims.clone());
+    let mut app = App::new();
+    let view = app.new_view(Fn0(Box::new(move || {
+        let (above, field) = (l.clone(), l.clone());
+        let recorder = div()
+            .name("recorder")
+            .size(100.0, 40.0)
+            .focusable()
+            .claims_keys(c.get())
+            .on_key(Phase::Bubble, move |ev, cx| {
+                if ev.pressed {
+                    field.borrow_mut().push(format!("field {}", ev.keystroke()));
+                    cx.stop_propagation();
+                }
+            });
+        let other = div().name("other").size(100.0, 40.0).focusable();
+        div()
+            .size(400.0, 400.0)
+            .on_key(Phase::Capture, move |ev, cx| {
+                if ev.pressed && ev.modifiers.cmd && !cx.keys_claimed() {
+                    above
+                        .borrow_mut()
+                        .push(format!("desktop {}", ev.keystroke()));
+                    cx.stop_propagation();
+                }
+            })
+            .child(recorder)
+            .child(other)
+    })));
+    app.set_root(view);
+    let mut h = TestHost::new(app, Size::new(400.0, 400.0));
+    h.step();
+    let (recorder, other) = (
+        h.app.find("recorder").unwrap(),
+        h.app.find("other").unwrap(),
+    );
+    h.app.focus(recorder);
+    assert!(h.app.keys_claimed());
+    h.key("cmd-q");
+    h.app.focus(other);
+    assert!(!h.app.keys_claimed(), "only while it has the focus");
+    h.key("cmd-q");
+    claims.set(false);
+    h.app.focus(recorder);
+    h.app.notify(view.id());
+    h.step();
+    h.key("cmd-q");
+    assert_eq!(
+        *log.borrow(),
+        ["field cmd-q", "desktop cmd-q", "desktop cmd-q"]
+    );
+}

@@ -238,6 +238,8 @@ impl App {
     pub fn observe_focus(&mut self, owner: EntityId, f: impl Fn(&mut App) + 'static);
     /// Whether `element` hears the keys pressed now, unless one it is in takes them: it has the focus, or is around what has it, or around the window's home for keys when they start there.
     pub fn keys_reach(&self, element: ElementId) -> bool;
+    /// Whether the keys pressed now are claimed ([`Element::claims_keys`]): what has the focus, or something around it, takes every key, so a handler above that takes keys for itself lets them through.
+    pub fn keys_claimed(&self) -> bool;
     /// [`App::keys_reach`], if `focused` had the focus, or nothing had.
     pub fn keys_would_reach(
         &self,
@@ -601,6 +603,8 @@ impl Element {
     pub fn focus_home(mut self) -> Self;
     /// A press here leaves the focus where it is: for a menubar or a tool bar, which act on what has it.
     pub fn keeps_focus(mut self) -> Self;
+    /// While `claims` and this element has the focus, or is around what has it, every key is its own, the shortcuts of what is around it too: a key handler above that takes keys for itself (a desktop's shortcuts, in the capture phase) asks [`App::...
+    pub fn claims_keys(mut self, claims: bool) -> Self;
     /// Key context for keymap bindings (`[contexts.<name>]`).
     pub fn key_context(mut self, name: impl Into<SharedString>) -> Self;
     /// Pointer handler for `filter` events in `phase`.

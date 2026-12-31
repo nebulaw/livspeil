@@ -307,6 +307,7 @@ pub struct Element {
     pub(crate) focus_scope: bool,
     pub(crate) focus_home: bool,
     pub(crate) keeps_focus: bool,
+    pub(crate) claims_keys: bool,
     pub(crate) key_context: Option<SharedString>,
     pub(crate) layer: Option<Layer>,
     pub(crate) cull: bool,
@@ -401,6 +402,7 @@ impl Element {
             focus_scope: false,
             focus_home: false,
             keeps_focus: false,
+            claims_keys: false,
             key_context: None,
             layer: None,
             cull: false,
@@ -898,6 +900,18 @@ impl Element {
     #[must_use]
     pub fn keeps_focus(mut self) -> Self {
         self.keeps_focus = true;
+        self
+    }
+
+    /// While `claims` and this element has the focus, or is around what has
+    /// it, every key is its own, the shortcuts of what is around it too: a
+    /// key handler above that takes keys for itself (a desktop's shortcuts,
+    /// in the capture phase) asks [`App::keys_claimed`] and lets the key
+    /// through. For a field that records a shortcut, which must be able to
+    /// take any.
+    #[must_use]
+    pub fn claims_keys(mut self, claims: bool) -> Self {
+        self.claims_keys = claims;
         self
     }
 

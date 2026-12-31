@@ -1396,6 +1396,16 @@ impl App {
         self.focus_path().contains(&element)
     }
 
+    /// Whether the keys pressed now are claimed ([`Element::claims_keys`]):
+    /// what has the focus, or something around it, takes every key, so a
+    /// handler above that takes keys for itself lets them through.
+    #[must_use]
+    pub fn keys_claimed(&self) -> bool {
+        self.focus_path()
+            .iter()
+            .any(|id| self.tree.nodes.get(id).is_some_and(|n| n.claims_keys))
+    }
+
     /// [`App::keys_reach`], if `focused` had the focus, or nothing had.
     #[must_use]
     pub fn keys_would_reach(&self, element: ElementId, focused: Option<ElementId>) -> bool {

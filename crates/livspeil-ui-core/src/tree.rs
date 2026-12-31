@@ -254,6 +254,9 @@ pub(crate) struct Node {
     pub(crate) focus_home: bool,
     /// A press leaves the focus alone (see `Element::keeps_focus`).
     pub(crate) keeps_focus: bool,
+    /// Every key is its own while it is on the focus path (see
+    /// `Element::claims_keys`).
+    pub(crate) claims_keys: bool,
     pub(crate) key_context: Option<SharedString>,
     /// Compositor properties applied to this element and its subtree.
     pub(crate) layer: Option<Layer>,
@@ -435,6 +438,7 @@ pub(crate) fn reconcile(
         focus_scope,
         focus_home,
         keeps_focus,
+        claims_keys,
         key_context,
         layer,
         cull,
@@ -521,6 +525,7 @@ pub(crate) fn reconcile(
         node.focus_scope = focus_scope;
         node.focus_home = focus_home;
         node.keeps_focus = keeps_focus;
+        node.claims_keys = claims_keys;
         node.key_context = key_context;
         let old_layer = std::mem::replace(&mut node.layer, layer);
         node.cull = cull;
@@ -554,6 +559,7 @@ pub(crate) fn reconcile(
                 focus_scope,
                 focus_home,
                 keeps_focus,
+                claims_keys,
                 key_context,
                 layer,
                 cull,

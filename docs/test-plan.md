@@ -926,6 +926,14 @@ The stage: down toward the dock with a fade, back from there, turned round
 halfway, with its workspace, and under Reduce Motion only the fade
 (`stage/tests.rs`); Z01 and the stage's hostile orders have it too.
 
+## S. Settings (F14.5)
+
+`crates/livspeil-live/tests/app.rs` (S50).
+
+| Id | Do | Expect |
+|---|---|---|
+| S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
+
 ## Z. Guarantees under random use
 
 `z01`: random sequences (400 per run, 1 to 80 steps) of connecting,

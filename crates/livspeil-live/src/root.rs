@@ -7,6 +7,9 @@
 //! - **A key of the desktop's is taken here**, before a menu, the launcher or
 //!   a text field sees it: what is open closes as for a press beside it, the
 //!   desktop has the keyboard again, and the key does what it does.
+//! - **Unless what has the keyboard claims every key**
+//!   (`Element::claims_keys`): a field recording a shortcut must be able to
+//!   take any, the desktop's own too.
 //! - **A key let go is told to the apps' side**, whoever has the keyboard: a
 //!   key down when an app loses it must not be down when it has it again.
 //! - Any other key goes where the keyboard is.
@@ -61,6 +64,9 @@ impl Keys {
             return;
         }
         self.repeat.set(ev.repeat);
+        if cx.keys_claimed() {
+            return;
+        }
         let Some(action) = keys::live_action(cx, ev) else {
             return;
         };
