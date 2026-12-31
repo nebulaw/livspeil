@@ -553,10 +553,11 @@ the top. Type to filter, Up and Down to choose, Enter to launch; or
 click an app. Escape (or
 mod+Space, or a click outside) closes it. With nothing typed the apps you
 opened last come first; they are kept in
-`~/.local/state/livspeil/launcher.toml`. Apps start only in nested Live
-(`make try`, Linux), on the shown workspace; terminal apps (htop) open in
-Alacritty. In augmented Live the launcher lists your apps but starts none: they
-would open on the desktop Live runs in.
+`~/.local/state/livspeil/launcher.toml`. Installed apps start only in nested
+Live (`make try`, Linux), on the shown workspace; terminal apps (htop) open in
+Alacritty. In augmented Live the launcher lists your apps but starts none of
+the installed ones (they would open on the desktop Live runs in), and says so;
+the apps built into Livspeil (Settings, the sample window) start everywhere.
 
 ### The dock
 

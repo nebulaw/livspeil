@@ -393,11 +393,11 @@ fn k06_without_a_hook_it_lists_apps_and_launches_nothing() {
     f.chord("space");
     assert_eq!(f.rows(), ["Alacritty", "Firefox", "Foot", "htop"]);
     assert!(f.shows("launcher-note"));
-    assert!(f.says("Apps start only in nested Live"));
+    assert!(f.says("Installed apps start only in nested Live"));
     f.key_briefly("enter");
     assert!(!f.open());
     assert!(f.m.shell.recents(&f.h.app).is_empty());
-    assert!(f.says("Apps start only in nested Live (make nested)"));
+    assert!(f.says("Installed apps start only in nested Live (make nested)"));
     let windows = f.m.live.read(&f.h.app).desktop().stack().count();
     assert_eq!(windows, 2);
 }

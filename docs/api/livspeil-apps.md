@@ -30,6 +30,8 @@ impl Catalog {
     pub fn entries(&self) -> &[AppEntry];
     /// The app with the desktop file id `id`.
     pub fn get(&self, id: &str) -> Option<&AppEntry>;
+    /// Whether the app `id` is built into the desktop: it starts without a program, wherever the desktop runs.
+    pub fn is_builtin(&self, id: &str) -> bool;
     /// Whether [`Catalog::refresh`] can find anything new.
     pub fn follows_the_disk(&self) -> bool;
     /// The data folders the apps are in, which hold their icons too.

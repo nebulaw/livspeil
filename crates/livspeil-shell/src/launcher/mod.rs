@@ -110,7 +110,14 @@ impl Launcher {
         }
         if open {
             refresh(app);
-            let note = if starts_apps { "" } else { NOT_HERE };
+            // Built-in apps start in every host: the note is for installed
+            // ones, where they cannot start.
+            let installed = self.core.read(app).apps.borrow().any_installed();
+            let note = if starts_apps || !installed {
+                ""
+            } else {
+                NOT_HERE
+            };
             self.board.set_note(app, note);
             self.board.open(app);
         } else {

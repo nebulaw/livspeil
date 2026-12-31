@@ -16,8 +16,9 @@ use livspeil_ui_widgets::{Toast, ToastTone, Toasts};
 use crate::launcher::Recents;
 use crate::{Core, ask};
 
-/// What is said where no app can be started.
-pub(crate) const NOT_HERE: &str = "Apps start only in nested Live";
+/// What is said where installed apps cannot be started: the apps built
+/// into the desktop (Settings) start in every host.
+pub(crate) const NOT_HERE: &str = "Installed apps start only in nested Live";
 
 /// What its toasts are about.
 const SUBJECT: &str = "starting an app";

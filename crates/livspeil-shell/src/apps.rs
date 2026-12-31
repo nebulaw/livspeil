@@ -98,6 +98,15 @@ impl Apps {
         self.catalog.entries()
     }
 
+    /// Whether an app is installed, not built into the desktop: one that
+    /// needs a program started.
+    pub(crate) fn any_installed(&self) -> bool {
+        self.catalog
+            .entries()
+            .iter()
+            .any(|e| !self.catalog.is_builtin(&e.id))
+    }
+
     /// What the app whose windows say `app_id` is called. It reads nothing
     /// from the disk: it is asked while the desktop is drawn.
     pub(crate) fn name_of(&mut self, app_id: &str) -> String {

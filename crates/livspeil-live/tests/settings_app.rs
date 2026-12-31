@@ -728,3 +728,23 @@ fn s65_about_names_the_release_as_the_release_commands_do() {
     let shown = format!("\"{product}\"");
     assert!(f.says(&shown), "About shows {shown}");
 }
+
+#[test]
+fn k56_the_launcher_says_only_installed_apps_cannot_start_in_the_demo() {
+    // The demo starts no programs; its only apps are built in.
+    let mut f = fx(HostMode::Augmented);
+    f.key(&format!("{MOD}-space"));
+    f.type_text("settings");
+    assert!(!f.says("start only in nested"), "built-in apps start here");
+    f.key("enter");
+    assert_eq!(f.settings_windows().len(), 1, "and Settings does");
+    // With an installed app among them, the note is for those.
+    let foot = livspeil_apps::parse(
+        "foot.desktop",
+        "[Desktop Entry]\nType=Application\nName=Foot\nExec=foot\n",
+    )
+    .expect("an entry");
+    f.m.set_apps(&mut f.h.app, Catalog::fixed(vec![foot]));
+    f.key(&format!("{MOD}-space"));
+    assert!(f.says("Installed apps start only in nested Live"));
+}

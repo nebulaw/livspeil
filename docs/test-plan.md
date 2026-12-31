@@ -339,7 +339,7 @@ and htop (`Terminal=true`).
 | K03 | Down, Down, Up, Enter; then mod+Space, type "htop", Enter | The hook is given `firefox --new-window` (field code gone) and it closes; Firefox is first next time; htop is given as `alacritty -e htop`; the recents are htop, Firefox |
 | K04 | Type, Down, Escape; then a key | It closes, nothing starts, the keyboard is back where it was, the same window focused; the window got none of the launcher's keys and gets the next one; opening again starts with an empty query |
 | K05 | mod+Space twice; then open and press on another window | Toggles closed; the press closes it and does not reach the window (the focus stays); desktop keys work again |
-| K06 | No hook (augmented Live): open, Enter | Lists the apps with the note "Apps start only in nested Live"; Enter closes, starts nothing, remembers nothing, and a notice says "Apps start only in nested Live (make nested)" |
+| K06 | No hook (augmented Live): open, Enter | Lists the apps with the note "Installed apps start only in nested Live"; Enter closes, starts nothing, remembers nothing, and a notice says "Installed apps start only in nested Live (make nested)" |
 | K07 | The hook fails | A notice "App not started", "Foot: <the error>"; nothing remembered |
 | K08 | Open, then Escape, frame by frame | Grows from 97% and fades in over about 150 ms, never above 100%; fades out (to 97%) in about 100 ms, faster than it came; gone after the leave time |
 | K09 | Type and Enter two frames after mod+Space, while it still fades in; Reduce Motion on | The app starts with the next picture; under Reduce Motion it is seen only at its full size, fading |
@@ -377,6 +377,7 @@ and htop (`Terminal=true`).
 | K53 | The board closes without motion, and with something else drawn anew in any of its frames | The dock is drawn in every frame |
 | K54 | A press on the closing board, let go when it is gone; then assistive technology presses the same app | The app is shown |
 | K55 | A built-in app chosen in the launcher of the demo, where no program starts; chosen again from another window; its window closed, then chosen again | It starts in process and its window has the keyboard; the one that runs is focused, no second; it ends and what it made is released, and it starts anew |
+| K56 | The demo with only the apps built in: the launcher, "settings", Enter; then an installed app among them (`tests/settings_app.rs`) | No note, and Settings starts; with the installed app the note says "Installed apps start only in nested Live" |
 | K35 | Enter on an app | The core is asked to close the launcher and to start `two.desktop`; it is remembered once it started |
 | K36 | The start is refused in each way; the core takes no more requests | A toast with the app and the reason; nothing remembered |
 | K37 | Another app is installed, and read, while the list is up; Enter | The app of the row that is lit starts |

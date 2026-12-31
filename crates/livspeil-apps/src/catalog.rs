@@ -84,6 +84,13 @@ impl Catalog {
         self.entries.iter().find(|app| app.id == id)
     }
 
+    /// Whether the app `id` is built into the desktop: it starts without a
+    /// program, wherever the desktop runs.
+    #[must_use]
+    pub fn is_builtin(&self, id: &str) -> bool {
+        self.builtin.iter().any(|app| app.id == id)
+    }
+
     /// Whether [`Catalog::refresh`] can find anything new.
     #[must_use]
     pub fn follows_the_disk(&self) -> bool {
