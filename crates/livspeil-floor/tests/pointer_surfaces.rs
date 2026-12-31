@@ -1,5 +1,6 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
+#![cfg(target_os = "linux")]
 
 //! Which surface of a window has the pointer: the topmost one there that
 //! takes it (A120).

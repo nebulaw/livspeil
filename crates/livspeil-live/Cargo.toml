@@ -13,6 +13,9 @@ authors.workspace = true
 publish.workspace = true
 
 [dependencies]
+# The retained scene every platform's stage is built on (D104); headless
+# and cross-platform.
+livspeil-ui-compositor = { path = "../livspeil-ui-compositor" }
 livspeil-app-menus = { path = "../livspeil-app-menus" }
 livspeil-apps = { path = "../livspeil-apps" }
 livspeil-inspect = { path = "../livspeil-inspect" }
@@ -43,8 +46,6 @@ tracing = "0.1"
 # through the Floor, which is Linux only.
 [target.'cfg(target_os = "linux")'.dependencies]
 livspeil-floor = { path = "../livspeil-floor", features = ["session"] }
-# Headless scene, presentation policy and exact output identity ledger.
-livspeil-ui-compositor = { path = "../livspeil-ui-compositor" }
 # Client DMA-BUFs imported into the UI's GPU device (D88).
 livspeil-gpu-interop = { path = "../livspeil-gpu-interop" }
 livspeil-ui-render = { path = "../livspeil-ui-render" }

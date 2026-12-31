@@ -225,8 +225,9 @@ impl Offers {
         );
     }
 
-    /// What "Restart now" does once the release is current.
-    #[cfg(test)]
+    /// What "Restart now" does once the release is current (for the
+    /// session host's tests, which are Linux only).
+    #[cfg(all(test, target_os = "linux"))]
     pub(crate) fn restart(&self, app: &mut App) {
         (self.restart)(app);
     }

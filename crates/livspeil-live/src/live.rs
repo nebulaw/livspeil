@@ -194,6 +194,8 @@ pub(crate) enum Topic {
     /// A settings file (named) could not be applied (D100).
     Settings(&'static str),
     /// There is no room for a window in the memory apps may have (A77, A93).
+    /// Only the Floor, which is Linux only, tells it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     Memory,
 }
 
