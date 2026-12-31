@@ -443,8 +443,13 @@ design in `specs/desk.md`, reviewed by the owner once.
   and the menubar and the launcher are on them; the apps' own menus are in the
   bar (D122, `specs/desk.md` 5b); all seat-verified in Eden 0.1.16. The dock
   (F14.2, D123, `specs/desk.md` 5c), with minimized windows, is seat-verified
-  in Eden 0.1.17 candidate 2, and gets more rounds later; next: status and
-  controls (F14.3). Livspeil's own icons have their foundation (D124,
+  in Eden 0.1.17 candidate 2, and gets more rounds later; next: Settings
+  (F14.5), then status and controls (F14.3). While the owner works on macOS,
+  F14 shapes what is seen first and leaves the system services for Linux
+  (owner, December 31): Settings opens with its experience as a prototype,
+  and in the demo (`livspeil try --demo`) it shows every pane but changes
+  only what a window on macOS can apply; what the seat or Linux's services
+  own is shown and not changed there. Livspeil's own icons have their foundation (D124,
   December 28: the tile's values, Smoked Glass's first six apps, the manta
   and the Pad, A126); the shell draws the tile in the dock, the board and the
   launcher, and the manta opens Livspeil's menu at the left of the menubar
@@ -534,7 +539,7 @@ Now, in this order (2026-12-18):
    and workspaces in 0.1.15 (seat-verified).
 5. Under way: the messages between core and shell (D121) and the menubar are
    done (Eden 0.1.16), and the dock (0.1.17); next the rest of the everyday
-   desktop (F14): status and controls, notifications, Settings and the settings store, accounts and logging in,
+   desktop (F14): Settings and the settings store, status and controls, notifications, accounts and logging in,
    built against the core and shell messages of D112 in one process.
 6. Then the output thread (stage 3: F2.6, F5.1), transactions (stage 4:
    F6.3) and the core, shell and services as processes (stage 5: F7.5,
