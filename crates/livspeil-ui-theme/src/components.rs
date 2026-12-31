@@ -7,7 +7,8 @@
 //! Each setting is written once, in the `component_styles!` table below:
 //! its name, default, range and description. The style structs widgets read,
 //! their tables in `theme.toml` and the list of settings
-//! ([`Components::settings`]) all come from it.
+//! ([`Components::settings`]) all come from it, and each component is
+//! named once in the `components!` list at the end.
 //! Widgets read their style from the theme at every render and keep no copy,
 //! so a changed theme reaches one that is open.
 
@@ -377,71 +378,57 @@ component_styles! {
     }
 }
 
-/// The style of every component that has one.
-#[derive(Clone, Copy, Debug, PartialEq, Default)]
-pub struct Components {
+/// `Components`, its table as written and its list of settings, from one
+/// list of the components that have a style.
+macro_rules! components {
+    ($($(#[doc = $about:literal])* $field:ident: $style:ident, $raw:ident;)*) => {
+        /// The style of every component that has one.
+        #[derive(Clone, Copy, Debug, PartialEq, Default)]
+        pub struct Components {
+            $($(#[doc = $about])* pub $field: $style,)*
+        }
+
+        /// `[components]` in `theme.toml`.
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        pub(crate) struct RawComponents {
+            $($field: Option<$raw>,)*
+        }
+
+        impl RawComponents {
+            pub(crate) fn apply(
+                self,
+                styles: &mut Components,
+                err: &ErrFn<'_>,
+            ) -> Result<(), ConfigError> {
+                $(if let Some(raw) = self.$field {
+                    raw.apply(&mut styles.$field, err)?;
+                })*
+                Ok(())
+            }
+        }
+
+        impl Components {
+            /// Every component setting, table by table.
+            #[must_use]
+            pub fn settings() -> Vec<StyleSetting> {
+                [$($style::settings(),)*].concat()
+            }
+        }
+    };
+}
+
+components! {
     /// Every button.
-    pub button: ButtonStyle,
+    button: ButtonStyle, RawButton;
     /// The rows of every picker.
-    pub picker: PickerStyle,
+    picker: PickerStyle, RawPicker;
     /// The launcher's panel.
-    pub launcher: LauncherStyle,
+    launcher: LauncherStyle, RawLauncher;
     /// The dock.
-    pub dock: DockStyle,
+    dock: DockStyle, RawDock;
     /// The tile under an app's picture.
-    pub tile: TileStyle,
+    tile: TileStyle, RawTile;
     /// Toasts.
-    pub toast: ToastStyle,
-}
-
-/// `[components]` in `theme.toml`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RawComponents {
-    button: Option<RawButton>,
-    picker: Option<RawPicker>,
-    launcher: Option<RawLauncher>,
-    dock: Option<RawDock>,
-    tile: Option<RawTile>,
-    toast: Option<RawToast>,
-}
-
-impl RawComponents {
-    pub(crate) fn apply(self, styles: &mut Components, err: &ErrFn<'_>) -> Result<(), ConfigError> {
-        if let Some(raw) = self.button {
-            raw.apply(&mut styles.button, err)?;
-        }
-        if let Some(raw) = self.picker {
-            raw.apply(&mut styles.picker, err)?;
-        }
-        if let Some(raw) = self.launcher {
-            raw.apply(&mut styles.launcher, err)?;
-        }
-        if let Some(raw) = self.dock {
-            raw.apply(&mut styles.dock, err)?;
-        }
-        if let Some(raw) = self.tile {
-            raw.apply(&mut styles.tile, err)?;
-        }
-        if let Some(raw) = self.toast {
-            raw.apply(&mut styles.toast, err)?;
-        }
-        Ok(())
-    }
-}
-
-impl Components {
-    /// Every component setting, table by table.
-    #[must_use]
-    pub fn settings() -> Vec<StyleSetting> {
-        [
-            ButtonStyle::settings(),
-            PickerStyle::settings(),
-            LauncherStyle::settings(),
-            DockStyle::settings(),
-            TileStyle::settings(),
-            ToastStyle::settings(),
-        ]
-        .concat()
-    }
+    toast: ToastStyle, RawToast;
 }
