@@ -348,6 +348,81 @@ it stands on, `launcher` its other setup.
   dragging out of the launcher; badges with a count (F14.4); several screens. In
   the Debug mode the expanded board is not in the emulated screen.
 
+## 5d. Settings
+
+F14.5, the Settings app of D27. Its experience is the owner's approved
+prototype (`prototype-settings.html`, kept outside git, December 31); this
+section is what is built from it. To build in this order (board A128 to
+A132); the cases are section S of `docs/test-plan.md`.
+
+**What a person meets.**
+
+- One window, `Settings`, opened from the launcher, the dock or the
+  manta's menu; opening it again brings the open one forward. It opens on the
+  pane seen last.
+- The sidebar: search at its top, the account (F14.6), then the panes in
+  groups: the devices (Displays, Mouse & Trackpad, Keyboard), look and feel
+  (Appearance, Motion, Accessibility), the desktop (Desktop & Windows,
+  Dock & Launcher, Notifications), the services (Sound, Wi-Fi & Network,
+  Bluetooth, Battery & Power, Users & Accounts), and About. The selected row
+  is lit with `highlight.row`; a pane's icon lies on a small app tile (D124).
+- A pane: its icon, name and one line of what it is for; the toolbar's
+  back and forward, and its name once that heading has scrolled away. Its
+  settings stand in groups, each row its label and a line of what it does
+  (what "on" does), the control at the trailing side, and a reset button when
+  it is not the default. A change applies as it is made; there is no Apply.
+- Holding Option shows each row's key, default and plan id, for
+  `livspeil settings` (D113).
+- Search starts as you type, over every setting's label, description, key
+  and the other words people use for it, and opens the pane with the row lit.
+- What the running host cannot apply is shown, dimmed, with a note that says
+  why, and does not change: in the demo (`try --demo`, a window on macOS) the
+  screen, the pointer and the machine's services are the host system's; what
+  is not built yet says which part brings it (F14.3, F14.4, F14.6).
+- Lists: window rules with + and - and a sheet to add or change one (a size
+  only for a floating window); the desktop's shortcuts, each changed by
+  pressing the new keys, a taken combination saying which action has it.
+  Previews show what a setting changes as it changes: the screen's size, the
+  motion of windows and workspaces, the dock, the launcher, a notification.
+- About: the release, where settings live, export, import, and resetting
+  everything after a confirmation.
+
+**How it is built.**
+
+1. **One schema** (crate `livspeil-settings`, headless, depending on no UI
+   crate, like Desk). Every setting is a constant entry: its dotted key
+   (`display.vrr`), its file and path in it, its kind (switch, choice,
+   number with range, step and linear or logarithmic scale, colour, list),
+   default, label, description, other words, the hosts that apply it, and a
+   plan id while it is not built; and the panes and groups in order. The app,
+   its search, the configuration page's test and later `livspeil settings`
+   read this one list. It is D113's schema; until D113's store exists, its
+   store is today's files (D100).
+2. **Where a setting applies** is data, not code in a pane: `Hosts`, a set
+   of the host modes (`HostMode::Augmented`, `Nested`, `Session`). `seat.toml`
+   is the session's only. Live keeps the mode it runs in, so a client can ask
+   (`Live::host`).
+3. **Writing.** A change edits one key in its file's text with `toml_edit`,
+   keeping the person's other keys and comments; the file's own parser checks
+   the new text (`Theme::parse`, `MotionConfig::parse`, `Keymap::parse`,
+   `Rules::parse`, `parse_seat`, given to the writer by Live), and only text
+   it accepts is written, atomically (`livspeil_state_file::write_atomically`).
+   Reset removes the key. Applying stays where it is: the watcher sees the
+   file and applies it through the one path of D100. The app never applies a
+   value itself, so a change from the app, a text editor or the command is
+   the same change. A file with a mistake refuses edits with the notice's
+   words until it is right.
+4. **The app** is an in-process client (`livspeil_live::settings`, app id
+   `livspeil.settings`) in every host, and a built-in entry of the catalog:
+   the launcher and the dock start it without a program.
+5. **New widgets in the kit**, each with its sizes as a component style:
+   a slider's tick marks and end labels, a stepper, colour swatches, a key
+   recorder, and the sidebar's list of panes with search.
+
+Per change: one small file written; nothing runs per frame. When D113's
+store is built, the writer targets it and the TOML files become export and
+import.
+
 ## 6. Layouts
 
 A layout is a policy over one workspace: given its area, its windows and

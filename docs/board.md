@@ -85,6 +85,11 @@ Priorities: P0 crash, ownership violation or unusable path; P1 visible correctne
 
 | ID | Priority · state | Finding | Next / evidence |
 |---|---|---|---|
+| A128 | P1 · Open (December 31) | F14.5: nothing describes the settings as data and no file has a writer, so no app or command can change a setting. | The schema crate, the writer that checks with each file's parser, and `Live::host` (`specs/desk.md` 5d, 1 to 3). |
+| A129 | P1 · Open (December 31) | F14.5: the kit has no slider ticks or end labels, stepper, colour swatches, key recorder or sidebar list of panes. | The five widgets, each with its component style (`specs/desk.md` 5d, 5). |
+| A130 | P1 · Open (December 31), after A128 and A129 | F14.5: the Settings app: its window, sidebar, panes from the schema, rows, reset, search, and what the host cannot apply locked with its reason. | `specs/desk.md` 5d, 4; started from the launcher and the dock as a built-in app. |
+| A131 | P2 · Open (December 31), after A130 | F14.5: the lists (window rules, shortcuts) and the previews (screen, motion, dock, launcher, notification). | `specs/desk.md` 5d. |
+| A132 | P2 · Open (December 31), after A130 | F14.5: About: export, import and resetting everything. | `specs/desk.md` 5d. |
 
 ### F10 Updates and releases
 
