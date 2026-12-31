@@ -427,7 +427,28 @@ A132); the cases are section S of `docs/test-plan.md`.
    views and models under one owner, released when its last window closes.
    It stays a `Client` behind the same messages; its window's content is a
    view (`Client::content_view`), which gets the keyboard when the desktop
-   focuses the window. Asking for one that runs focuses its window.
+   focuses the window. Asking for one that runs focuses its window. Its views send
+   requests (the window's title) as any client does, from `Client::poll`,
+   after they `Poke` it.
+
+   What the app decided where the prototype left it open: the window opens
+   at 940 by 680, on Appearance the first time and then on the pane seen
+   last (`settings.toml` in the state folder). A pane with a host note
+   (the seat's and the services') is locked in every host but the session:
+   a lock in the sidebar, its note at its top, its rows dimmed; a row that
+   cannot apply in a pane that is not locked says why under its words
+   (what is not built names its part). The rows read the files again when
+   the watcher reports a change, and after each change of their own; a
+   control that is a view (a slider, a stepper, a pop-up menu) is made
+   once when the app starts and follows the files, writing only what the
+   file does not hold yet, so a refused value springs back. The accent's
+   own colour is typed in a popover and checked by the theme's colour
+   parser before it is written; "Your colour" is shown while one is set.
+   The window's keys: Cmd or Ctrl+F and `/` search, Escape clears it, Cmd
+   or Ctrl+[ and ] go back and forward, Option held shows keys. The lists
+   show the rules and the desktop's shortcuts read only until A131; About
+   shows the version, the host and the settings folder until A132. The
+   manta's menu has "Settings…" above Log out.
 5. **New widgets in the kit**, each with its sizes as a component style:
    a slider's tick marks and end labels, a stepper, colour swatches, a key
    recorder, and the sidebar's list of panes with search.

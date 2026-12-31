@@ -84,6 +84,7 @@ pub mod session_gpu;
 pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
+pub mod settings;
 pub mod settings_store;
 mod stage;
 #[cfg(target_os = "linux")]
@@ -100,7 +101,7 @@ use livspeil_ui_core::{App, Model};
 use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
-pub use builtin::{Builtin, Home};
+pub use builtin::{Builtin, Home, Poke};
 pub use client::{Blank, Client, ClientEvent, Configure, Outbox};
 pub use frame::TITLE_BAR;
 pub use keys::MOD;

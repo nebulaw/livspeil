@@ -980,7 +980,9 @@ windows' tiles too. The desktop needed no change for it.
 The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
 edit's unit tests S08) and the checked writer with the files' real parsers
 (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S18 a unit test
-in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. Files are in
+in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. The app
+(`tests/settings_app.rs` S21 to S29 and S33, `tests/goldens.rs` S30 to
+S32), `specs/desk.md` 5d, 4. Files are in
 temporary folders, never the owner's.
 
 | Id | Case | Expected |
@@ -1004,6 +1006,19 @@ temporary folders, never the owner's.
 | S18 | The schema's file names | The parsers' own |
 | S19 | Live mounted for each host | `Live::host` is that host; a seat setting applies only in the session |
 | S20 | No files | Every setting reads as its default |
+| S21 | Settings on the seat; every pane chosen from the sidebar | The window says the pane's name; every setting of the schema has its row, every list its group, every link its row, and every built setting its control |
+| S22 | Light chosen in Appearance; the watcher's change applied; then `theme.toml` replaced by hand | The file says `scheme = "light"` and the app's theme is light; then the rows follow the file (dark again, density changed with its reset button) |
+| S23 | Reset on a row the person changed in a file of their own | Only its key is removed; their other keys stay; the reset button is gone |
+| S24 | A change while `theme.toml` has a mistake | The file is as it was; the row shows the file's words |
+| S25 | The natural scroll switch in the demo, then on the seat; the Sound pane in the demo | In the demo nothing is written and the pane says why (on Sound too); on the seat `seat.toml` has it |
+| S26 | Option held, then let go | Each row shows its key and default (and plan id); then they are gone |
+| S27 | `/`, "hidpi" (another word for the scale), the result; then a search and Escape | Search's results; the Displays pane with the scale's row in view; Escape clears the search |
+| S28 | Settings from the launcher in the demo; Cmd+F and a word; minimized, then asked for again | It opens focused and has the keyboard; the same window comes back focused, no second |
+| S29 | Motion chosen; Settings started again over the same state folder | It opens on Motion |
+| S30 | Golden: Appearance, dark and light | As the owner's reference renders (`settings-appearance-{dark,light}.png`) |
+| S31 | Golden: Displays in the demo | Locked with its note, the rows dimmed; no preview yet (A131) (`settings-displays-demo.png`) |
+| S32 | Golden: the results of "scale" | Grouped by pane, the seat's marked (`settings-search.png`) |
+| S33 | "Settings…" in the manta's menu | Settings opens |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window
@@ -1067,6 +1082,10 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M51 | A game or video player goes fullscreen (F11 or its own button), then leaves; then mod+Shift+F on any window | Edge to edge over the whole Live window, menubar and frame gone, no bounce; it comes back where it was; the key does the same |
 | M52 | `make nested SPAWN=xterm` (or `xeyes`, any X11 app; Minecraft's launcher later) | It opens as a Live window with its title, takes typing and the pointer, resizes and closes from Live's frame; its menus and tooltips open at their place |  |
 | M53 | Firefox/GTK/Qt browser-like client: tiled and floating pointer landmarks, context menu, focus switch to Alacritty and back, rapid resize, fullscreen and repeated fractional-scale changes | Pointer coordinates and popup menus stay aligned; no focus/resize flicker, blank or cropped intermediate content; after scaling the picture remains sharp and frame pacing stays stable | Requires a client with nonzero `xdg_surface.set_window_geometry`; record wire log, output scale, backend, GPU/import counters and exact revision. A temporary flicker reduction with blurry output is a failure |
+| M54 | `livspeil try --demo`: Settings from the launcher, the dock (keep it) and the manta's menu; ask again while it is open | One window, at about the prototype's size; asked again it comes forward |
+| M55 | In Settings: change the scheme, the accent (and a colour of your own), density, a slider while dragging | Each applies as it is made, with no Apply; a refused colour says why under the field |
+| M56 | Type in search, choose a result; Cmd+[ and Cmd+]; up and down in the sidebar; Tab through a pane; hold Option | The row is lit briefly; back and forward; the focus ring is always visible; keys, defaults and plan ids show while Option is held |
+| M57 | Displays and Mouse & Trackpad in the demo; Sound | Dimmed, locked in the sidebar, and the note says why; nothing changes |
 
 Follow-up to the notes above (2026-12-03):
 

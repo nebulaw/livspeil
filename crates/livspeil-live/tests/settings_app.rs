@@ -1,0 +1,374 @@
+// SPDX-FileCopyrightText: 2026 Livspeil contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+//! The Settings app in Live's window, headless (`docs/test-plan.md`,
+//! section S, S21 to S29; `specs/desk.md` 5d). Every file is in a
+//! temporary folder, never the owner's.
+
+use std::path::PathBuf;
+
+use livspeil_apps::Catalog;
+use livspeil_desk::{Command, Rect, SurfaceId};
+use livspeil_live::config::{ConfigFiles, settings_changed};
+use livspeil_live::settings::{APP_ID, STATE_FILE, builtin};
+use livspeil_live::settings_store::SettingsStore;
+use livspeil_live::{HostMode, Live, MOD, Mounted, mount_for_mode};
+use livspeil_settings::{Kind, PANES, Row, setting};
+use livspeil_ui_core::{App, ElementId, Key, Modifiers, TestHost};
+use livspeil_ui_layout::Size as ViewSize;
+use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_text::FontSystem;
+use livspeil_ui_theme::{ConfigWatcher, Scheme};
+use livspeil_ui_widgets::Env;
+
+const W: f32 = 1280.0;
+const H: f32 = 860.0;
+
+struct Fx {
+    h: TestHost,
+    mode: HostMode,
+    m: Mounted,
+    dir: tempfile::TempDir,
+    watcher: ConfigWatcher,
+    _bridge: PaintBridge,
+}
+
+/// The files of `dir`.
+fn files(dir: &std::path::Path) -> ConfigFiles {
+    ConfigFiles {
+        ui: Some(dir.join("ui")),
+        rules: Some(dir.join("desk/rules.toml")),
+        seat: Some(dir.join("desk/seat.toml")),
+    }
+}
+
+/// Live in `mode` with Settings over the files of a new folder.
+fn fx(mode: HostMode) -> Fx {
+    fx_in(mode, tempfile::tempdir().expect("a temporary folder"))
+}
+
+/// The same over the files of `dir`, kept from another run.
+fn fx_in(mode: HostMode, dir: tempfile::TempDir) -> Fx {
+    let bridge = PaintBridge::new(PaintFonts::test());
+    let mut app = App::new();
+    app.set_text_measurer(bridge.text.measurer());
+    let env = Env::new(&mut app, FontSystem::test());
+    let mut live = Live::new(Rect::new(0.0, 0.0, W, H));
+    let store = SettingsStore::new(files(dir.path()));
+    live.add_builtin(builtin(store, Some(dir.path().join(STATE_FILE))));
+    // On the seat the cursor plane draws the pointer, not a picture under it.
+    live.set_hardware_pointer(true);
+    let m = mount_for_mode(&mut app, &env, live, 0.0, mode);
+    m.set_apps(&mut app, Catalog::fixed(Vec::new()));
+    let mut watcher = files(dir.path()).watcher();
+    let _ = watcher.poll_now();
+    let mut h = TestHost::new(app, ViewSize::new(W, H));
+    h.run_until_idle(1000);
+    Fx {
+        h,
+        mode,
+        m,
+        dir,
+        watcher,
+        _bridge: bridge,
+    }
+}
+
+impl Fx {
+    fn settle(&mut self) {
+        self.h.run_until_idle(2000);
+    }
+
+    fn key(&mut self, key: &str) {
+        self.h.key(key);
+        self.settle();
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.h.type_text(text);
+        self.settle();
+    }
+
+    /// Start Settings from the launcher.
+    fn open_settings(&mut self) {
+        // The seat's desktop key is Super; a window's is Option.
+        let desktop = if self.mode == HostMode::Session {
+            "super"
+        } else {
+            MOD
+        };
+        self.key(&format!("{desktop}-space"));
+        self.type_text("settings");
+        self.key("enter");
+    }
+
+    /// The windows of Settings.
+    fn settings_windows(&self) -> Vec<SurfaceId> {
+        let desktop = self.m.live.read(&self.h.app).desktop();
+        let windows = desktop.stack().filter(|s| s.app_id() == APP_ID);
+        windows.map(|s| s.id()).collect()
+    }
+
+    fn title(&self) -> String {
+        let window = self.settings_windows()[0];
+        let desktop = self.m.live.read(&self.h.app).desktop();
+        desktop
+            .surface(window)
+            .expect("its window")
+            .title()
+            .to_owned()
+    }
+
+    fn find(&self, name: &str) -> Option<ElementId> {
+        self.h.app.find(name)
+    }
+
+    fn click_on(&mut self, id: ElementId) {
+        let r = self.h.app.visual_bounds(id).expect("it is drawn");
+        self.h.click(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        self.settle();
+    }
+
+    fn click(&mut self, name: &str) {
+        let id = self.find(name).unwrap_or_else(|| panic!("no {name}"));
+        self.click_on(id);
+    }
+
+    /// Show the pane `id` from the sidebar.
+    fn pane(&mut self, id: &str) {
+        self.click(&format!("nav:{id}"));
+    }
+
+    /// The control of the setting `key`'s row.
+    fn control(&self, key: &str) -> Option<ElementId> {
+        let row = self.find(&format!("setting:{key}"))?;
+        let control = row.child("trailing").child("control");
+        self.h.app.visual_bounds(control).map(|_| control)
+    }
+
+    fn says(&self, words: &str) -> bool {
+        self.h
+            .app
+            .dump_scene(self.h.scene().expect("a frame"))
+            .contains(words)
+    }
+
+    fn path(&self, file: &str) -> PathBuf {
+        self.dir.path().join(file)
+    }
+
+    fn file(&self, file: &str) -> String {
+        std::fs::read_to_string(self.path(file)).unwrap_or_default()
+    }
+
+    /// What the host does when the files change: apply each change, the
+    /// desktop's part and the app's.
+    fn watch(&mut self) {
+        for event in self.watcher.poll_now() {
+            settings_changed(&mut self.h.app, self.m.live, &event);
+            let _ = self.h.app.apply_config_event(event);
+        }
+        self.settle();
+    }
+}
+
+#[test]
+fn s21_every_row_is_drawn_from_the_schema_each_built_setting_with_its_control() {
+    let mut f = fx(HostMode::Session);
+    f.open_settings();
+    let mut rows = 0;
+    for pane in PANES.iter().filter(|p| !p.sections.is_empty()) {
+        f.pane(pane.id);
+        assert_eq!(f.title(), pane.label);
+        for section in pane.sections {
+            for row in section.rows {
+                match row {
+                    Row::Setting(s) if matches!(s.kind, Kind::List) => {
+                        assert!(f.find(&format!("list:{}", s.key)).is_some(), "{}", s.key);
+                    }
+                    Row::Setting(s) => {
+                        let drawn = f.find(&format!("setting:{}", s.key));
+                        assert!(drawn.is_some(), "no row for {}", s.key);
+                        if s.plan.is_none() && !matches!(s.kind, Kind::Info) {
+                            // Below the fold it is laid out, if not seen.
+                            let row = drawn.expect("a row");
+                            let control = row.child("trailing").child("control");
+                            assert!(
+                                f.h.app.bounds(control).is_some(),
+                                "no control for {}",
+                                s.key
+                            );
+                        }
+                    }
+                    Row::Link { key, .. } => {
+                        assert!(f.find(&format!("setting:link:{key}")).is_some(), "{key}");
+                    }
+                }
+                rows += 1;
+            }
+        }
+    }
+    assert!(rows > 40, "{rows} rows");
+}
+
+#[test]
+fn s22_a_change_writes_its_file_and_the_watchers_apply_follows() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    assert_eq!(f.title(), "Appearance");
+    assert_eq!(f.h.app.theme().scheme, Scheme::Dark);
+    f.click("scheme:Light");
+    assert!(f.file("ui/theme.toml").contains("scheme = \"light\""));
+    // Live applies it, as the file was saved by anyone.
+    f.watch();
+    assert_eq!(f.h.app.theme().scheme, Scheme::Light);
+    // A change made in the file by someone else is shown.
+    std::fs::write(f.path("ui/theme.toml"), "density = \"pro\"\n").unwrap();
+    f.watch();
+    assert_eq!(f.h.app.theme().scheme, Scheme::Dark);
+    let reset = f
+        .find("setting:theme.density")
+        .map(|r| r.child("trailing").child("reset"));
+    assert!(reset.is_some_and(|r| f.h.app.visual_bounds(r).is_some()));
+}
+
+#[test]
+fn s23_reset_removes_the_key() {
+    let mut f = fx(HostMode::Augmented);
+    std::fs::create_dir_all(f.path("ui")).unwrap();
+    let mine = "radii = { sm = 6.0 }\n\nscheme = \"light\"\n";
+    std::fs::write(f.path("ui/theme.toml"), mine).unwrap();
+    f.open_settings();
+    let row = f.find("setting:theme.scheme").expect("its row");
+    f.click_on(row.child("trailing").child("reset"));
+    assert_eq!(f.file("ui/theme.toml").trim(), "radii = { sm = 6.0 }");
+    let reset = row.child("trailing").child("reset");
+    assert!(
+        f.h.app.visual_bounds(reset).is_none(),
+        "the default has no reset"
+    );
+}
+
+#[test]
+fn s24_a_refused_value_shows_its_words_and_leaves_the_file() {
+    let mut f = fx(HostMode::Augmented);
+    std::fs::create_dir_all(f.path("ui")).unwrap();
+    let broken = "scheme = \"dark\"\ndensity = 7\n";
+    std::fs::write(f.path("ui/theme.toml"), broken).unwrap();
+    f.open_settings();
+    f.click("scheme:Light");
+    assert_eq!(f.file("ui/theme.toml"), broken);
+    let row = f.find("setting:theme.scheme").expect("its row");
+    let refused = row.child("words").child("refused");
+    assert!(
+        f.h.app.visual_bounds(refused).is_some(),
+        "its words are shown"
+    );
+    assert!(f.says("theme.toml"));
+}
+
+#[test]
+fn s25_where_the_host_cannot_apply_a_row_it_is_dimmed_and_does_not_change() {
+    // In the demo the seat's and the services' rows do not change.
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("pointer");
+    assert!(f.find("pane-note").is_some());
+    let switch = f.control("mouse.natural_scroll").expect("its switch");
+    f.click_on(switch);
+    assert!(!f.path("desk/seat.toml").exists());
+    f.pane("sound");
+    assert!(f.find("pane-note").is_some());
+    // On the seat they do.
+    let mut f = fx(HostMode::Session);
+    f.open_settings();
+    f.pane("pointer");
+    assert!(f.find("pane-note").is_none());
+    let switch = f.control("mouse.natural_scroll").expect("its switch");
+    f.click_on(switch);
+    assert!(f.file("desk/seat.toml").contains("natural_scroll = true"));
+}
+
+#[test]
+fn s26_holding_option_shows_each_rows_key_default_and_plan() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    assert!(!f.says("theme.scheme"));
+    let alt = Modifiers {
+        alt: true,
+        ..Modifiers::NONE
+    };
+    f.h.key_event(Key::Unnamed, alt, true);
+    f.settle();
+    assert!(f.says("theme.scheme  \u{b7}  default Dark"));
+    f.h.key_event(Key::Unnamed, Modifiers::NONE, false);
+    f.settle();
+    assert!(!f.says("theme.scheme"));
+}
+
+#[test]
+fn s27_search_finds_a_setting_by_another_word_and_opens_its_row() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.key("/");
+    f.type_text("hidpi");
+    assert_eq!(f.title(), "Search");
+    assert!(f.says("Results"));
+    f.click("setting:result:display.scale");
+    assert_eq!(f.title(), "Displays");
+    let row = f.find("setting:display.scale").expect("its row");
+    let window = f.find("settings").expect("the window");
+    let (row, window) = (f.h.app.visual_bounds(row), f.h.app.visual_bounds(window));
+    let (row, window) = (row.expect("drawn"), window.expect("drawn"));
+    assert!(row.y >= window.y && row.y + row.height <= window.y + window.height);
+    // Escape clears a search.
+    f.key("/");
+    f.type_text("scale");
+    f.key("escape");
+    assert_eq!(f.title(), "Displays");
+}
+
+#[test]
+fn s28_the_launcher_starts_settings_in_the_demo_and_asking_again_focuses_it() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let windows = f.settings_windows();
+    assert_eq!(windows.len(), 1);
+    let focus = |f: &Fx| f.m.live.read(&f.h.app).desktop().focus();
+    assert_eq!(focus(&f), Some(windows[0]));
+    // Its window has the keyboard: Cmd+F reaches its search field.
+    f.key("cmd-f");
+    f.type_text("dark");
+    assert_eq!(f.title(), "Search");
+    f.key("escape");
+    f.m.live
+        .update(&mut f.h.app, |l, _| {
+            l.command(Command::Minimize(windows[0]))
+        })
+        .unwrap();
+    f.settle();
+    f.open_settings();
+    assert_eq!(f.settings_windows(), windows);
+    assert_eq!(focus(&f), Some(windows[0]));
+}
+
+#[test]
+fn s29_it_opens_on_the_pane_seen_last() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("motion");
+    let dir = f.dir;
+    let mut f = fx_in(HostMode::Augmented, dir);
+    f.open_settings();
+    assert_eq!(f.title(), "Motion");
+    assert!(setting("motion.speed").is_some());
+}
+
+#[test]
+fn s33_the_mantas_menu_opens_settings() {
+    let mut f = fx(HostMode::Augmented);
+    f.click("menubar:Livspeil");
+    f.click("menuitem:Settings\u{2026}");
+    assert_eq!(f.settings_windows().len(), 1);
+    assert_eq!(f.title(), "Appearance");
+}

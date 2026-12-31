@@ -428,7 +428,10 @@ design in `specs/desk.md`, reviewed by the owner once.
 - F14.4 Notifications: shown, grouped, kept in a list, and do not disturb.
 - F14.5 Settings, an app (D27): displays (scale, mode, refresh, variable
   refresh), pointer and keyboard, appearance and motion, sound, network,
-  Bluetooth, power, users and accounts.
+  Bluetooth, power, users and accounts. Built: the schema and checked writer (A128),
+  the kit's controls (A129), and the app in every host, started from the
+  launcher, the dock and the manta's menu (A130); next the lists and
+  previews (A131), then About's export, import and reset (A132).
 - F14.6 Accounts and logging in: a login manager, the lock screen (it
   stays locked when the shell fails), log out, restart and power off;
   users added and removed, each with a password and a picture. A

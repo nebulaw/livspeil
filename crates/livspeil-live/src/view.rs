@@ -614,7 +614,7 @@ impl DesktopView {
         live.update(cx, |l, _| l.hear_shell());
         // The built-in apps it asked for start, and those with no windows end.
         let env = self.env.clone();
-        live.update(cx, |l, cx| l.run_builtins(cx, &env));
+        live.update(cx, |l, cx| l.run_builtins(cx, &env, live));
         if live.read(cx).quit_requested() {
             // In a window that is the end of the desktop; a session's host
             // reads what Live says.

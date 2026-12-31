@@ -157,6 +157,15 @@ fn main() -> ExitCode {
     if let Some(path) = livspeil_live::live::places_path(|k| std::env::var(k).ok()) {
         live.keep_places(path);
     }
+    // Settings is built in, in every host; it opens on the pane seen last.
+    let settings_state = livspeil_state_file::state_path(
+        |k| std::env::var(k).ok(),
+        livspeil_live::settings::STATE_FILE,
+    );
+    live.add_builtin(livspeil_live::settings::builtin(
+        livspeil_live::settings_store::SettingsStore::new(ConfigFiles::from_env()),
+        settings_state,
+    ));
     // Nested, the desktop starts empty: its windows are the clients'.
     if !args.nested
         && !args.session

@@ -166,13 +166,21 @@ fn titled(window: &Window, name: &str) -> String {
     title
 }
 
-/// Livspeil's menu, under the mark: the session's.
+/// Livspeil's menu, under the mark: its Settings, and the session's.
 fn session_entries() -> Vec<Entry> {
-    vec![Entry::Do(Action {
-        label: "Log out".to_owned(),
-        key: Some("desk.quit".to_owned()),
-        ask: Ask::LogOut,
-    })]
+    vec![
+        Entry::Do(Action {
+            label: "Settings\u{2026}".to_owned(),
+            key: None,
+            ask: Ask::Start(livspeil_apps::SETTINGS.to_owned()),
+        }),
+        Entry::Separator,
+        Entry::Do(Action {
+            label: "Log out".to_owned(),
+            key: Some("desk.quit".to_owned()),
+            ask: Ask::LogOut,
+        }),
+    ]
 }
 
 /// The bar.

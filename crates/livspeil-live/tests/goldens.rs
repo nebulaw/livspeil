@@ -844,3 +844,59 @@ fn a28_debug_mode() {
     choose(&mut f, "Window labels");
     f.golden("debug-content-labelled");
 }
+
+/// The demo, the size of the owner's reference renders, with Settings
+/// opened from the launcher on `pane`, over the files of `dir`.
+fn settings(dir: &std::path::Path, pane: &str) -> Fx {
+    use livspeil_live::config::ConfigFiles;
+    use livspeil_live::settings::{STATE_FILE, builtin};
+    use livspeil_live::settings_store::SettingsStore;
+    let files = ConfigFiles {
+        ui: Some(dir.join("ui")),
+        rules: Some(dir.join("desk/rules.toml")),
+        seat: Some(dir.join("desk/seat.toml")),
+    };
+    let state = dir.join(STATE_FILE);
+    std::fs::write(&state, format!("pane = \"{pane}\"\n")).unwrap();
+    let store = SettingsStore::new(files);
+    let mut f = fx(1280.0, 820.0, 0.0, |live| {
+        live.add_builtin(builtin(store, Some(state)));
+    });
+    f.m.set_apps(&mut f.h.app, Catalog::fixed(Vec::new()));
+    f.h.key(&format!("{MOD}-space"));
+    f.h.run_until_idle(2000);
+    f.h.type_text("settings");
+    f.h.key("enter");
+    f.h.run_until_idle(2000);
+    f
+}
+
+#[test]
+fn s30_settings_appearance_dark_and_light() {
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), "appearance").golden("settings-appearance-dark");
+    // Light, as its file says and as Live applies it.
+    std::fs::create_dir_all(dir.path().join("ui")).unwrap();
+    let light = "scheme = \"light\"\n";
+    std::fs::write(dir.path().join("ui/theme.toml"), light).unwrap();
+    let mut f = settings(dir.path(), "appearance");
+    f.h.app.set_theme(Theme::parse(light).unwrap());
+    f.h.run_until_idle(2000);
+    f.golden("settings-appearance-light");
+}
+
+#[test]
+fn s31_settings_displays_locked_in_the_demo() {
+    let dir = tempfile::tempdir().unwrap();
+    settings(dir.path(), "displays").golden("settings-displays-demo");
+}
+
+#[test]
+fn s32_settings_search_results() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = settings(dir.path(), "appearance");
+    f.h.key("/");
+    f.h.type_text("scale");
+    f.h.run_until_idle(2000);
+    f.golden("settings-search");
+}

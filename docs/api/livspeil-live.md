@@ -17,6 +17,7 @@ Also here, listed in their own module below:
 
 - `builtin::Builtin`
 - `builtin::Home`
+- `builtin::Poke`
 - `client::Blank`
 - `client::Client`
 - `client::ClientEvent`
@@ -109,10 +110,21 @@ pub struct Home<'a> {
 }
 // (and private fields)
 impl<'a> Home<'a> {
+    /// What tells its client that its views left it something to send.
+    pub fn poke(&self) -> Poke;
     /// Release `entity`, a view or model the app made, when this run ends.
     pub fn own(&mut self, entity: EntityId);
     /// Notified each time the settings files were read again after a change (by anyone: the app, a text editor, the command), once Live applied it: a view that shows settings watches it.
     pub fn settings_read(&self) -> EntityId;
+}
+// impl Debug
+
+/// Tells a built-in app's client, from its views, that they left it something to send: Live polls it ([`Client::poll`]) and carries what it sends.
+#[derive(Clone)]
+pub struct Poke { /* private fields */ }
+impl Poke {
+    /// Have the client send what was left for it.
+    pub fn poke(&self, app: &mut App);
 }
 // impl Debug
 
@@ -1353,6 +1365,7 @@ pub struct Settings {
     /// Offers of the releases installed meanwhile (`None`: a development build, which is no release).
     pub releases: Option<Offers>,
 }
+// impl Client
 
 /// Run Live on the session's screen, serving real apps: the Floor's Wayland server (as nested Live does, through [`crate::nested::serve`]), `spawn` started once the GPU is known, the launcher starting apps.
 pub fn run<R: SceneRenderer>(
@@ -1414,6 +1427,19 @@ impl SessionInput {
     /// The repeats due at `now`.
     pub fn repeats(&mut self, now: Duration) -> Vec<InputEvent>;
 }
+```
+
+## `settings`
+
+```rust
+/// The application id of its window.
+pub const APP_ID: &str = "livspeil.settings";
+
+/// The name of the state file that keeps the pane seen last.
+pub const STATE_FILE: &str = "settings.toml";
+
+/// The Settings app, built into Live: the settings of `store`, the pane seen last kept in the file at `state`.
+pub fn builtin(store: SettingsStore, state: Option<PathBuf>) -> Builtin;
 ```
 
 ## `settings_store`

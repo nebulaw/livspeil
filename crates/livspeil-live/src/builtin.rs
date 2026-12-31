@@ -17,16 +17,22 @@
 //! - **One copy.** Asking for a built-in app that runs focuses its window.
 //! - **Keys.** When the desktop focuses its window, the keyboard goes into
 //!   the window's view, as it goes to an app's own window elsewhere.
+//! - **Requests.** Its views send requests (a new title) as any client
+//!   does, from [`Client::poll`]: they leave them where the client finds
+//!   them and [`Poke`] it.
 
+use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
 use livspeil_apps::AppEntry;
-use livspeil_ui_core::{App, EntityId};
+use livspeil_desk::ClientId;
+use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_widgets::Env;
 
 use crate::HostMode;
 use crate::client::Client;
+use crate::live::Live;
 
 /// What a built-in app is given when it starts.
 pub struct Home<'a> {
@@ -38,6 +44,7 @@ pub struct Home<'a> {
     pub host: HostMode,
     owner: EntityId,
     settings_read: EntityId,
+    poke: Poke,
 }
 
 impl<'a> Home<'a> {
@@ -47,6 +54,7 @@ impl<'a> Home<'a> {
         host: HostMode,
         owner: EntityId,
         settings_read: EntityId,
+        poke: Poke,
     ) -> Self {
         Home {
             app,
@@ -54,7 +62,14 @@ impl<'a> Home<'a> {
             host,
             owner,
             settings_read,
+            poke,
         }
+    }
+
+    /// What tells its client that its views left it something to send.
+    #[must_use]
+    pub fn poke(&self) -> Poke {
+        self.poke.clone()
     }
 
     /// Release `entity`, a view or model the app made, when this run ends.
@@ -68,6 +83,48 @@ impl<'a> Home<'a> {
     #[must_use]
     pub fn settings_read(&self) -> EntityId {
         self.settings_read
+    }
+}
+
+/// Tells a built-in app's client, from its views, that they left it
+/// something to send: Live polls it ([`Client::poll`]) and carries what it
+/// sends. Not from inside Live, which is busy then (while it draws a window,
+/// or tells the client of an event).
+#[derive(Clone)]
+pub struct Poke {
+    live: Model<Live>,
+    client: Rc<Cell<Option<ClientId>>>,
+}
+
+impl Poke {
+    pub(crate) fn new(live: Model<Live>) -> Self {
+        Poke {
+            live,
+            client: Rc::default(),
+        }
+    }
+
+    /// The client it pokes, once it is connected.
+    pub(crate) fn connected(&self, client: ClientId) {
+        self.client.set(Some(client));
+    }
+
+    /// Have the client send what was left for it.
+    pub fn poke(&self, app: &mut App) {
+        if let Some(client) = self.client.get() {
+            self.live.update(app, |l, cx| {
+                l.poll(client);
+                cx.notify();
+            });
+        }
+    }
+}
+
+impl fmt::Debug for Poke {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Poke")
+            .field("client", &self.client.get())
+            .finish_non_exhaustive()
     }
 }
 

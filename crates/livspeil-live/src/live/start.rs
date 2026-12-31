@@ -9,12 +9,12 @@ use std::rc::Rc;
 use livspeil_apps::{AppEntry, Catalog};
 use livspeil_desk::{ClientId, Command, Launch, SurfaceId};
 use livspeil_shell_messages::Refusal;
-use livspeil_ui_core::{App, EntityId};
+use livspeil_ui_core::{App, EntityId, Model};
 use livspeil_ui_widgets::Env;
 
 use super::Live;
 use super::shell::all_windows;
-use crate::builtin::{Builtin, Home};
+use crate::builtin::{Builtin, Home, Poke};
 use crate::log_text::command_for_log;
 
 /// The terminal a `Terminal=true` app runs in, with its argument before
@@ -140,9 +140,9 @@ impl Live {
     }
 
     /// End the built-in apps whose last window has closed, releasing what
-    /// they made, and start those asked for, in `app`. Live's view calls it
-    /// whenever it brings itself up to date.
-    pub(crate) fn run_builtins(&mut self, app: &mut App, env: &Env) {
+    /// they made, and start those asked for, in `app`; `live` is this. Live's
+    /// view calls it whenever it brings itself up to date.
+    pub(crate) fn run_builtins(&mut self, app: &mut App, env: &Env, live: Model<Live>) {
         let desktop = &self.desktop;
         let (ended, running): (Vec<Running>, Vec<Running>) =
             std::mem::take(&mut self.starter.running)
@@ -154,11 +154,11 @@ impl Live {
             app.release(run.owner);
         }
         for id in std::mem::take(&mut self.starter.asked) {
-            self.start_builtin(app, env, &id);
+            self.start_builtin(app, env, live, &id);
         }
     }
 
-    fn start_builtin(&mut self, app: &mut App, env: &Env, id: &str) {
+    fn start_builtin(&mut self, app: &mut App, env: &Env, live: Model<Live>, id: &str) {
         let Some(builtin) = self.starter.builtin(id).cloned() else {
             return;
         };
@@ -167,14 +167,18 @@ impl Live {
             .starter
             .settings_read
             .get_or_insert_with(|| app.new_model(()).id());
-        let mut home = Home::new(app, env, self.host, owner, settings_read);
+        let poke = Poke::new(live);
+        let mut home = Home::new(app, env, self.host, owner, settings_read, poke.clone());
         let client = builtin.start(&mut home);
         match self.launch(Launch::User, client) {
-            Ok(client) => self.starter.running.push(Running {
-                id: id.to_owned(),
-                client,
-                owner,
-            }),
+            Ok(client) => {
+                poke.connected(client);
+                self.starter.running.push(Running {
+                    id: id.to_owned(),
+                    client,
+                    owner,
+                });
+            }
             Err(_) => app.release(owner),
         }
     }
