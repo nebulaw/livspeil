@@ -753,9 +753,42 @@ under Reduce Motion, and not when the refusal is told in words.
 Drawn by the desktop, never by the client, so a client cannot imitate
 another's frame and every window looks alike.
 
+**Who draws the bar (D126).** A window has one of three styles:
+
+- *Framed* (the default): Live's title bar and buttons, as below.
+- *Unified*: the app's content fills the window and its own toolbar is the
+  bar. Live draws its buttons over the toolbar's end, at the place the
+  setting `window.buttons` names (trailing by default, or leading), and
+  tells the app that rectangle so it keeps it free. What the app marks with
+  `window_handle()` moves the window: a press-drag on its empty space
+  (not on a control inside it) starts the title bar's own drag, with the
+  same tile swap, drop target and look, and a double-click toggles fill as
+  Arrange does. The edges and corners resize as on any frame; the title is
+  not drawn but stays the window's name. Fullscreen hides the bar as
+  before. Settings is the first: its search, back and forward and the
+  pane's name share one band with Live's buttons.
+- *Client*: an app that draws its own bar and buttons (Firefox, GTK and
+  libadwaita apps) gets no title bar and no buttons from Live, only its
+  corners, shadow and resize edges, so nothing is drawn twice. A Wayland
+  client is *Client* when it asks for client-side decorations
+  (xdg-decoration) or does not use the protocol; the Floor then honours
+  `xdg_toplevel.move`, `resize` and `show_window_menu` through Live's own
+  drag, resize and arrange menu, sends `wm_capabilities` (window menu,
+  maximize as fill, fullscreen; no minimize while Live has none), and takes
+  the window's size from `set_window_geometry`, so a client's own shadow
+  is not part of it.
+
+How it is built: the style is part of opening a window (`Request::OpenWindow`)
+and of a Floor surface's state; `frame::window` draws each style from the
+one place, and the content size is the window less a bar of `title_bar`,
+which is 0 for Unified and Client. A press inside a handle that no control
+inside takes is given to the frame's drag, decided once, on the press:
+nothing runs per frame.
+
 - macOS-like: continuous rounded corners, shadow, a title bar with the
   title at the leading edge.
-- **Two buttons, on the right**: arrange, then close.
+- **Two buttons, at the trailing end by default** (`window.buttons`,
+  D126): arrange, then close.
   - **Arrange**: a click fills the window, a second click restores it.
     Resting on it for 0.7 s (configurable; 0.4 s until the owner found it
     too eager, 2026-12-03) opens the arrange menu under it, trailing edges
