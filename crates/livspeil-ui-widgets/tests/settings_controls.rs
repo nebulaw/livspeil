@@ -383,6 +383,17 @@ fn a_nav_list_moves_its_selection_with_the_keys_and_a_click() {
 }
 
 #[test]
+fn a_nav_list_row_does_not_light_under_the_pointer() {
+    let (mut h, _) = nav_host("");
+    let row = find(&h, "nav:about");
+    let before = h.app.background(row);
+    let at = h.app.visual_bounds(row).expect("drawn").center();
+    h.pointer_move(at.x, at.y);
+    h.run_until_idle(100);
+    assert_eq!(h.app.background(row), before);
+}
+
+#[test]
 fn a_searching_nav_list_shows_only_what_matches_and_selects_nothing() {
     let (mut h, selected) = nav_host("o");
     let tree = h.app.dump_tree();

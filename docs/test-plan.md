@@ -981,8 +981,8 @@ The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
 edit's unit tests S08) and the checked writer with the files' real parsers
 (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S18 a unit test
 in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to 3. The app
-(`tests/settings_app.rs` S21 to S29 and S33 to S35, `tests/goldens.rs` S30 to
-S32), `specs/desk.md` 5d, 4. Files are in
+(`tests/settings_app.rs` S21 to S29 and S33 to S36, `tests/goldens.rs` S30 to
+S32 and S37), `specs/desk.md` 5d, 4. Files are in
 temporary folders, never the owner's.
 
 | Id | Case | Expected |
@@ -1021,6 +1021,8 @@ temporary folders, never the owner's.
 | S33 | "Settings…" in the manta's menu | Settings opens |
 | S34 | The board on the seat and in the demo; Blank started twice from the launcher in the demo | On the seat it lists Settings and no Blank; in the demo it lists Blank, and each start opens a new window, "Window 2", then "Window 3" |
 | S35 | Settings placed in a window far smaller than it wants (520 x 240) | The title bar is 36 px high, the body is the rest of the window, and the app's content and sidebar are laid out inside the body (D125) |
+| S36 | Settings in a short window (620 x 360); the sidebar scrolled over its list | The search stays at the top, the list is under it inside the window, and About scrolls into view and opens |
+| S37 | Golden: Keyboard on the seat in a narrow window (620 x 520) | The head's description wraps beside its tile, the title bar is whole, the sidebar is cut by the window (`settings-keyboard-narrow.png`) |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

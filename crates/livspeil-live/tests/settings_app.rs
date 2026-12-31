@@ -459,3 +459,41 @@ fn s35_a_window_smaller_than_its_content_keeps_its_title_bar_and_body() {
         assert!(shown.right() <= body.right() + 0.5, "{name} {shown:?}");
     }
 }
+
+#[test]
+fn s36_in_a_short_window_the_sidebar_scrolls_under_its_search() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let window = f.settings_windows()[0];
+    f.command(Command::Place {
+        surface: window,
+        rect: Rect::new(100.0, 100.0, 620.0, 360.0),
+    });
+    let seen = |f: &Fx, name: &str| f.h.app.visual_bounds(f.find(name).expect(name));
+    let frame = f.find(&format!("window:{}", f.title())).expect("its frame");
+    let body = f.h.app.bounds(frame.child("content")).expect("its body");
+    let search = seen(&f, "settings-search").expect("the search");
+    let list = seen(&f, "settings-sidebar-scroll").expect("the list");
+    assert!(list.y >= search.bottom(), "the list is under the search");
+    assert!(list.bottom() <= body.bottom() + 0.5, "{list:?} in {body:?}");
+    let about = seen(&f, "nav:about").expect("About");
+    assert!(about.y > list.bottom(), "About is below the fold");
+    let at = list.center();
+    for _ in 0..20 {
+        f.h.scroll(at.x, at.y, livspeil_ui_layout::Vec2::new(0.0, -40.0));
+        f.h.step();
+    }
+    f.settle();
+    let about = seen(&f, "nav:about").expect("About");
+    assert!(
+        about.bottom() <= list.bottom() + 0.5,
+        "About scrolled into view"
+    );
+    assert_eq!(
+        seen(&f, "settings-search"),
+        Some(search),
+        "the search stays"
+    );
+    f.pane("about");
+    assert_eq!(f.title(), "About");
+}

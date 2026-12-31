@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 //! The Settings window's content: the sidebar beside the toolbar and the
-//! pane, and the window's keys. Made once, when the app starts.
+//! pane, each scrolling on its own, and the window's keys. Made once, when
+//! the app starts.
 
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -18,7 +19,7 @@ use super::controls::Controls;
 use super::nav::Nav;
 use super::pane::column;
 use super::shared::Shared;
-use super::sidebar::{search_field, sidebar};
+use super::sidebar::{list, list_view, search_field, sidebar};
 use super::toolbar::Toolbar;
 use super::values::Values;
 use crate::builtin::Home;
@@ -28,6 +29,8 @@ use crate::settings_store::SettingsStore;
 pub(super) struct SettingsWindow {
     shared: Shared,
     toolbar: View<Toolbar>,
+    /// The sidebar's account and panes, which scroll under its search.
+    list: View<ScrollView>,
 }
 
 impl SettingsWindow {
@@ -45,6 +48,7 @@ impl SettingsWindow {
         let colour = Colour::make(app, home.env, values);
         let search = app.new_view(search_field(home.env));
         let scroll = app.new_view(ScrollView::new(home.env, |_, _| div()).name("settings-scroll"));
+        let sidebar_list = app.new_view(list_view(home.env));
         let controls = Controls::make(home, values);
         let shared = Shared {
             nav,
@@ -69,10 +73,18 @@ impl SettingsWindow {
         scroll.update(home.app, |view, _| {
             view.set_content(move |app, _| column(app, &columns));
         });
+        let listed = shared.clone();
+        sidebar_list.update(home.app, |view, _| {
+            view.set_content(move |app, _| list(app, &listed));
+        });
         let toolbar = home.app.new_view(Toolbar {
             shared: shared.clone(),
         });
-        let window = home.app.new_view(SettingsWindow { shared, toolbar });
+        let window = home.app.new_view(SettingsWindow {
+            shared,
+            toolbar,
+            list: sidebar_list,
+        });
         // A file changed, whoever changed it: read the values again.
         let read = home.settings_read();
         window.update(home.app, |_, cx| {
@@ -88,6 +100,7 @@ impl SettingsWindow {
             values.id(),
             search.id(),
             scroll.id(),
+            sidebar_list.id(),
             toolbar.id(),
             window.id(),
         ];
@@ -118,7 +131,7 @@ impl Render for SettingsWindow {
             .bg(surface)
             .focusable()
             .on_key(Phase::Bubble, move |ev, cx| key(&keys, ev, cx))
-            .child(sidebar(cx, &shared))
+            .child(sidebar(cx, &shared, &self.list))
             .child(
                 div()
                     .flex_col()

@@ -64,8 +64,9 @@ fn shown(cx: &RowCx<'_>) -> Vec<Element> {
 /// A pane's icon on a large tile, its name and one line of what it is for.
 pub(super) fn head(theme: &Theme, icon: &str, name: &str, intro: Option<&str>) -> Element {
     let c = theme.colors();
-    let mut words = div().flex_col().gap(3.0).child(
+    let mut words = div().key("words").flex_col().gap(3.0).child(
         text(name.to_owned())
+            .key("title")
             .heading()
             .font_size(22.0)
             .font_weight(600.0)
@@ -74,6 +75,7 @@ pub(super) fn head(theme: &Theme, icon: &str, name: &str, intro: Option<&str>) -
     if let Some(intro) = intro {
         words = words.child(
             text(intro.to_owned())
+                .key("intro")
                 .font_size(theme.metrics().body)
                 .text_color(c.text_secondary),
         );

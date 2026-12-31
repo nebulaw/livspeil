@@ -848,6 +848,11 @@ fn a28_debug_mode() {
 /// The demo, the size of the owner's reference renders, with Settings
 /// opened from the launcher on `pane`, over the files of `dir`.
 fn settings(dir: &std::path::Path, pane: &str) -> Fx {
+    settings_in(HostMode::Augmented, dir, pane)
+}
+
+/// The same, mounted for `mode`.
+fn settings_in(mode: HostMode, dir: &std::path::Path, pane: &str) -> Fx {
     use livspeil_live::config::ConfigFiles;
     use livspeil_live::settings::{STATE_FILE, builtin};
     use livspeil_live::settings_store::SettingsStore;
@@ -859,11 +864,17 @@ fn settings(dir: &std::path::Path, pane: &str) -> Fx {
     let state = dir.join(STATE_FILE);
     std::fs::write(&state, format!("pane = \"{pane}\"\n")).unwrap();
     let store = SettingsStore::new(files);
-    let mut f = fx(1280.0, 820.0, 0.0, |live| {
+    let mut f = fx_in(mode, 1280.0, 820.0, 0.0, |live| {
         live.add_builtin(builtin(store, Some(state)));
     });
     f.m.set_apps(&mut f.h.app, Catalog::fixed(Vec::new()));
-    f.h.key(&format!("{MOD}-space"));
+    // The seat's desktop key is Super; a window's is Option.
+    let desktop = if mode == HostMode::Session {
+        "super"
+    } else {
+        MOD
+    };
+    f.h.key(&format!("{desktop}-space"));
     f.h.run_until_idle(2000);
     f.h.type_text("settings");
     f.h.key("enter");
@@ -889,6 +900,28 @@ fn s30_settings_appearance_dark_and_light() {
 fn s31_settings_displays_locked_in_the_demo() {
     let dir = tempfile::tempdir().unwrap();
     settings(dir.path(), "displays").golden("settings-displays-demo");
+}
+
+#[test]
+fn s37_settings_in_a_narrow_window() {
+    let dir = tempfile::tempdir().unwrap();
+    // On the seat, which names the desktop key alike on every system.
+    let mut f = settings_in(HostMode::Session, dir.path(), "keyboard");
+    f.place("Keyboard", Rect::new(40.0, 60.0, 620.0, 520.0));
+    // The pane's head: its title beside its tile, its intro wrapped
+    // inside the window.
+    let at = |f: &Fx, id: livspeil_ui_core::ElementId| f.h.app.bounds(id).expect("laid out");
+    let head = f.h.app.find("pane-head").expect("the head");
+    let (tile, title, intro) = (
+        at(&f, head.child("icon")),
+        at(&f, head.child("words").child("title")),
+        at(&f, head.child("words").child("intro")),
+    );
+    assert_eq!(tile.width, 56.0, "the tile keeps its side");
+    assert!(title.x >= tile.right(), "{title:?} beside {tile:?}");
+    assert!(intro.right() <= 660.0, "{intro:?} inside the window");
+    assert!(intro.height > title.height, "the intro wraps: {intro:?}");
+    f.golden("settings-keyboard-narrow");
 }
 
 #[test]

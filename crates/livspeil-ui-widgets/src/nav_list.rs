@@ -254,11 +254,10 @@ impl NavList {
                     .hit_test(false),
             );
         }
+        // Only the selection is lit: a sidebar does not react to the
+        // pointer passing over it (DESIGN.md, Color).
         if selected {
             row = row.bg(style::row_highlight(theme));
-        } else {
-            let lit = c.row_highlight;
-            row = row.hover(move |r| r.bg(lit.with_alpha(lit.alpha * 0.6)));
         }
         match self.on_select.clone() {
             Some(f) => {

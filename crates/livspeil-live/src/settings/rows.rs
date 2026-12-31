@@ -216,6 +216,7 @@ fn control(cx: &RowCx<'_>, setting: &'static Setting, applies: bool) -> Element 
         } => scheme::thumbnails(cx, setting, options, now.as_ref()),
         Kind::Accent => accent::swatches(cx, setting, now.as_ref(), applies),
         Kind::Info => text(info(setting, cx.shared.host))
+            .nowrap()
             .font_size(cx.theme.metrics().body)
             .text_color(cx.theme.colors().text_secondary),
         Kind::Action { label } => Button::new(label)

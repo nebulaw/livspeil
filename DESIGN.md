@@ -34,6 +34,13 @@ components.
   <!-- 2026-12-24: "accent color on the selected item in the launcher / no hover bg change or other events / double click opens, a single click selects" -->
   <!-- 2026-12-28: the owner took back the double click; an app opens with one click wherever it is shown -->
 
+- **A sidebar's rows do not react to the pointer passing over it: no hover
+  background. The selected row is lit with `row_highlight`.**
+  Why: a sidebar is always there, beside the work; lighting rows as the
+  pointer crosses it on its way to the content is noise (owner,
+  2027-01-01).
+  <!-- 2027-01-01: the owner wants no hover background on the Settings sidebar rows -->
+
 - **A menubar behaves as the Mac's. Its titles do not react to the pointer
   passing over them; one is lit while its menu is open. The menu is there with
   the press, not faded in; moving to another title changes it; an item can be

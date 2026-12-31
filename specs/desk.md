@@ -364,8 +364,11 @@ A132); the cases are section S of `docs/test-plan.md`.
   groups: the devices (Displays, Mouse & Trackpad, Keyboard), look and feel
   (Appearance, Motion, Accessibility), the desktop (Desktop & Windows,
   Dock & Launcher, Notifications), the services (Sound, Wi-Fi & Network,
-  Bluetooth, Battery & Power, Users & Accounts), and About. The selected row
-  is lit with `highlight.row`; a pane's icon lies on a small app tile (D124).
+  Bluetooth, Battery & Power, Users & Accounts), and About. The search
+  stays at the top; the account and the panes scroll below it, so every
+  pane can be reached in a short window. The selected row is lit with
+  `highlight.row`, and no row reacts to the pointer passing over it; a
+  pane's icon lies on a small app tile (D124).
 - A pane: its icon, name and one line of what it is for; the toolbar's
   back and forward, and its name once that heading has scrolled away. Its
   settings stand in groups, each row its label and a line of what it does

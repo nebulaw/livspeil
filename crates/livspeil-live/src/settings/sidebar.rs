@@ -1,12 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The sidebar: search at its top, the account, then the panes in the
-//! schema's groups and order, a lock on those this host cannot apply.
+//! The sidebar: search fixed at its top, and below it, scrolling, the
+//! account, then the panes in the schema's groups and order, a lock on
+//! those this host cannot apply.
 
 use livspeil_settings::{Group, PANES, pane};
-use livspeil_ui_core::{App, Element, div, text};
-use livspeil_ui_widgets::{IconButton, IconSize, NavGroup, NavItem, NavList, TextField};
+use livspeil_ui_core::{App, Element, View, div, text};
+use livspeil_ui_widgets::{
+    Env, IconButton, IconSize, NavGroup, NavItem, NavList, ScrollView, TextField,
+};
 
 use super::locked;
 use super::look::{SIDEBAR, body, glyph, hair, margins, note};
@@ -17,8 +20,8 @@ const FIELD: f32 = 28.0;
 /// The account's picture.
 const AVATAR: f32 = 34.0;
 
-/// The sidebar.
-pub(super) fn sidebar(app: &App, shared: &Shared) -> Element {
+/// The sidebar, with `list` (a [`list`] in a scroll view) under the search.
+pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> Element {
     let theme = app.theme();
     let c = theme.colors();
     div()
@@ -29,15 +32,7 @@ pub(super) fn sidebar(app: &App, shared: &Shared) -> Element {
         .h_full()
         .bg(c.surface[0])
         .child(search_box(app, shared))
-        .child(
-            div()
-                .flex_col()
-                .grow()
-                .px(8.0)
-                .gap(2.0)
-                .child(account(app, shared))
-                .child(panes(app, shared)),
-        )
+        .child(div().key("list").grow().child(Element::view(list)))
         .child(
             div()
                 .absolute(livspeil_ui_layout::Rect::new(
@@ -48,6 +43,29 @@ pub(super) fn sidebar(app: &App, shared: &Shared) -> Element {
                 ))
                 .bg(hair(theme)),
         )
+}
+
+/// The scroll view of the sidebar's list; its content is set when what it
+/// shows is made.
+pub(super) fn list_view(env: &Env) -> ScrollView {
+    ScrollView::new(env, |_, _| div())
+        .name("settings-sidebar-scroll")
+        .label("Panes")
+        .focusable(false)
+}
+
+/// What scrolls in the sidebar: the account and the panes.
+pub(super) fn list(app: &App, shared: &Shared) -> Element {
+    div()
+        .key("sidebar-list")
+        .name("settings-sidebar-list")
+        .flex_col()
+        .w_full()
+        .px(8.0)
+        .gap(2.0)
+        .style(|s| s.padding.bottom = livspeil_ui_layout::style::LengthPercentage::length(10.0))
+        .child(account(app, shared))
+        .child(panes(app, shared))
 }
 
 /// The search field, with its glyph and, while something is typed, a
@@ -108,7 +126,6 @@ fn account(app: &App, shared: &Shared) -> Element {
                 .font_weight(600.0)
                 .text_color(c.text_primary),
         );
-    let lit = c.row_highlight;
     margins(div(), 2.0, 8.0)
         .key("account")
         .name("account")
@@ -117,7 +134,6 @@ fn account(app: &App, shared: &Shared) -> Element {
         .gap(10.0)
         .p(8.0)
         .rounded(theme.tokens.radii.md)
-        .hover(move |r| r.bg(lit.with_alpha(lit.alpha * 0.6)))
         .on_click(move |_, cx| {
             if let Some(users) = users {
                 shared.go(cx, users, None);
