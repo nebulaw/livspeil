@@ -51,7 +51,7 @@ impl IconSize {
 
 /// The edge length of a button whose icon is `icon` px: 5 px more on every
 /// side.
-fn button_side(icon: f32) -> f32 {
+pub(crate) fn button_side(icon: f32) -> f32 {
     icon + 10.0
 }
 

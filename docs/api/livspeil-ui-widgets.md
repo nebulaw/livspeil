@@ -1540,6 +1540,10 @@ impl TextField {
     pub fn tracking(mut self, em: f32) -> Self;
     /// No frame of its own: transparent, no border, no hover, no inner padding.
     pub fn bare(mut self) -> Self;
+    /// Lead with the icon `name` (a Boxicons name), inside the frame, in the tertiary text color: what the field is for (a search).
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
+    /// End with a button named `label` while there is text: it empties the field (one undo step) and tells [`TextField::on_change`].
+    pub fn clearable(mut self, label: impl Into<SharedString>) -> Self;
     /// Disable.
     pub fn disabled(mut self, d: bool) -> Self;
     /// Element name (must be unique; default `textfield:<entity>`).

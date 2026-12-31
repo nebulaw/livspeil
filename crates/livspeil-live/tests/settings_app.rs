@@ -763,3 +763,26 @@ fn s68_the_dock_shows_settings_by_its_picture() {
         .any(|c| matches!(c, livspeil_ui_core::PaintCmd::Image(i) if at.contains(i.rect.center())));
     assert!(pictured, "a picture, not the window's glyph");
 }
+
+#[test]
+fn s69_the_search_field_shows_it_has_the_keyboard() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let field = |f: &Fx| {
+        let dump = f.h.app.dump_scene(f.h.scene().expect("a frame"));
+        let line = dump
+            .lines()
+            .find(|l| l.trim_start().starts_with("quad settings-search"));
+        line.expect("the field's frame").trim().to_owned()
+    };
+    let resting = field(&f);
+    // Cmd or Ctrl+F gives it the keyboard, not from Tab: its frame says so.
+    f.key("cmd-f");
+    let focused = field(&f);
+    assert_ne!(resting, focused, "its frame changes");
+    // Typed, it has a button that empties it, which searches for nothing.
+    f.type_text("scale");
+    f.click("icon-button:Clear the search");
+    assert!(!f.says("\"scale\""), "emptied");
+    assert!(f.find("nav:appearance").is_some(), "the panes again");
+}

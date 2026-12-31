@@ -7,12 +7,14 @@ use std::rc::Rc;
 
 use livspeil_ui_core::{
     App, DragPhase, Element, EventCx, Render, SharedString, ValueRequest, View, ViewContext,
-    actions as core, div,
+    actions as core, div, icon,
 };
-use livspeil_ui_layout::Point;
+use livspeil_ui_layout::style::{JustifyContent, LengthPercentage};
+use livspeil_ui_layout::{Point, Rect};
 use livspeil_ui_theme::{MotionClass, Theme};
 
 use crate::env::Env;
+use crate::icon_button::{IconButton, button_side};
 use crate::keymap::actions;
 use crate::semantics::{Role, SemanticAction, Semantics};
 use crate::style::{self, metrics};
@@ -71,10 +73,16 @@ type SizeFn = Rc<dyn Fn(&Theme) -> FieldSize>;
 ///   All are keymap actions (`text.*`, `edit.*`).
 /// - IME: the preedit is shown at the caret with a thin underline (thick
 ///   under the IME's target range); commit inserts it as one undo step.
-/// - Placeholder when empty; focus shows the caret and an accent border
-///   (plus the core focus ring when focused from the keyboard). A [`bare`]
-///   field drops the frame: transparent, no border, no hover, no inner
-///   padding — text sits where its container puts it.
+/// - Placeholder when empty; focus shows the caret and an accent border,
+///   however the field got the keyboard (plus the core focus ring when
+///   focused from the keyboard). A field can lead with an icon
+///   ([`TextField::icon`]) and end with a button that empties it
+///   ([`TextField::clearable`]), both inside its frame, so a search field
+///   is a field like any other and shows its focus the same way. A
+///   [`bare`] field drops the frame: transparent, no border, no hover, no
+///   inner padding, and so no focus of its own: text sits where its
+///   container puts it, for a panel whose only field always has the
+///   keyboard (a launcher's query).
 ///
 /// The focusable element is named [`TextField::element_name`].
 pub struct TextField {
@@ -88,6 +96,10 @@ pub struct TextField {
     size: SizeFn,
     disabled: bool,
     bare: bool,
+    /// The icon before the text.
+    icon: Option<SharedString>,
+    /// The label of the button that empties it, if it has one.
+    clear: Option<SharedString>,
     on_change: Option<TextFn>,
     on_submit: Option<TextFn>,
     name: Option<SharedString>,
@@ -122,6 +134,8 @@ impl TextField {
             }),
             disabled: false,
             bare: false,
+            icon: None,
+            clear: None,
             on_change: None,
             on_submit: None,
             name: None,
@@ -187,6 +201,22 @@ impl TextField {
     #[must_use]
     pub fn bare(mut self) -> Self {
         self.bare = true;
+        self
+    }
+
+    /// Lead with the icon `name` (a Boxicons name), inside the frame, in
+    /// the tertiary text color: what the field is for (a search).
+    #[must_use]
+    pub fn icon(mut self, name: impl Into<SharedString>) -> Self {
+        self.icon = Some(name.into());
+        self
+    }
+
+    /// End with a button named `label` while there is text: it empties the
+    /// field (one undo step) and tells [`TextField::on_change`].
+    #[must_use]
+    pub fn clearable(mut self, label: impl Into<SharedString>) -> Self {
+        self.clear = Some(label.into());
         self
     }
 
@@ -331,8 +361,21 @@ impl Render for TextField {
             let laid_out = cx.bounds(cx.find(&name)?)?;
             Some(laid_out.width)
         });
+        // Its icon and its clear button take room from the text.
+        let clear = self
+            .clear
+            .clone()
+            .filter(|_| !self.disabled && !self.text().is_empty());
+        let button = button_side(m.icon);
+        let lead = if self.icon.is_some() {
+            m.icon + m.gap
+        } else {
+            0.0
+        };
+        let trail = if clear.is_some() { button } else { 0.0 };
+        let text_x = pad + lead;
         if let Some(width) = width {
-            self.tb.keep_caret_visible(width - 2.0 * pad);
+            self.tb.keep_caret_visible(width - text_x - pad - trail);
         }
         let el = div().name(name);
         let el = match self.width {
@@ -351,11 +394,42 @@ impl Render for TextField {
         let mut el = el.transition(MotionClass::Micro).children(self.tb.elements(
             &theme,
             height,
-            pad,
+            text_x,
             focused,
             c.text_primary,
             self.placeholder.as_deref(),
         ));
+        if let Some(name) = self.icon.clone() {
+            let y = ((height - m.icon) / 2.0).round();
+            el = el.child(
+                icon(name)
+                    .key("icon")
+                    .absolute(Rect::new(pad, y, m.icon, m.icon))
+                    .text_color(c.text_tertiary)
+                    .hit_test(false),
+            );
+        }
+        if let Some(label) = clear {
+            // At the end of the field, in its flow: the text is placed
+            // apart from it.
+            let end = (pad - m.gap).max(0.0);
+            el = el.flex_row().items_center().style(|s| {
+                s.justify_content = JustifyContent::FLEX_END;
+                s.padding.right = LengthPercentage::length(end);
+            });
+            let empty = IconButton::new("basic/bx-x-circle", label)
+                .icon_px(m.icon)
+                .quiet()
+                .on_click(move |_, cx| {
+                    edit(view, cx, |tf, _| {
+                        tf.tb.editor.select_all();
+                        tf.tb.editor.insert("");
+                        Outcome::Edited
+                    });
+                })
+                .render(&theme);
+            el = el.child(empty.key("clear"));
+        }
         el = self.semantics().apply(el);
         if self.disabled {
             return style::disabled(el, true);
@@ -370,7 +444,7 @@ impl Render for TextField {
                 env.sync_focus(cx);
                 let p = ev.position;
                 let (shift, time) = (ev.modifiers.shift, ev.time);
-                let l = local(cx, view.read(cx), p, height, pad);
+                let l = local(cx, view.read(cx), p, height, text_x);
                 edit(view, cx, |tf, size| {
                     tf.tb.refresh(&tf.env, size);
                     tf.tb.press(l, p, time, shift);
@@ -382,7 +456,7 @@ impl Render for TextField {
                 if matches!(ev.phase, DragPhase::End | DragPhase::Cancel) {
                     return;
                 }
-                let l = local(cx, view.read(cx), ev.position, height, pad);
+                let l = local(cx, view.read(cx), ev.position, height, text_x);
                 edit(view, cx, |tf, size| {
                     tf.tb.refresh(&tf.env, size);
                     tf.tb.drag(l);

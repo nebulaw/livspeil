@@ -307,6 +307,55 @@ fn focus_caret_scroll_disabled_and_semantics() {
     assert_eq!(f.text(), "set");
 }
 
+#[test]
+fn a_search_field_leads_with_its_icon_empties_and_shows_its_focus() {
+    let mut f = fixture("", 200.0);
+    f.field.update(&mut f.h.app, |tf, cx| {
+        let made = std::mem::replace(tf, TextField::new(&f.env, ""));
+        *tf = made.icon("basic/bx-search").clearable("Clear");
+        cx.notify();
+    });
+    f.h.run_until_idle(50);
+    // The border of the field's own box, as drawn.
+    let frame = |f: &Fx| {
+        let id = find(&f.h, &f.name);
+        let scene = f.h.scene().expect("a frame");
+        scene.commands.iter().find_map(|c| match c {
+            livspeil_ui_core::PaintCmd::Quad(q) if q.element == id => q.border.map(|b| b.color),
+            _ => None,
+        })
+    };
+    let field = f.h.app.bounds(find(&f.h, &f.name)).unwrap();
+    let icon = f.h.app.bounds(find(&f.h, "icon")).unwrap();
+    assert!(
+        icon.x > field.x && icon.right() < field.x + 40.0,
+        "{icon:?} leads"
+    );
+    assert!(!f.has("icon-button:Clear"), "nothing to clear");
+    let resting = frame(&f);
+    // Given the keyboard from code (Cmd+F), not by Tab, it says so.
+    let id = find(&f.h, &f.name);
+    f.env.focus(&mut f.h.app, id);
+    f.h.run_until_idle(50);
+    assert!(!f.h.app.focus_visible(), "no keyboard ring");
+    assert_eq!(
+        frame(&f),
+        Some(f.h.app.theme().accent()),
+        "its frame is lit"
+    );
+    assert_ne!(frame(&f), resting);
+    // The text starts after the icon; its button empties it.
+    f.h.type_text("scale");
+    f.h.run_until_idle(50);
+    let text = f.h.app.bounds(find(&f.h, "text")).unwrap();
+    assert!(text.x >= icon.right(), "{text:?} after {icon:?}");
+    let c = center(&f.h, "icon-button:Clear");
+    f.h.click(c.x, c.y);
+    f.h.run_until_idle(50);
+    assert_eq!(f.text(), "");
+    assert_eq!(f.changes.borrow().last().map(String::as_str), Some(""));
+}
+
 #[derive(Clone, Debug)]
 enum Op {
     Type(String),

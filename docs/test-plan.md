@@ -1046,6 +1046,7 @@ temporary folders, never the owner's.
 | S66 | Export, Import… and a choice, Reset All Settings… and its confirmation; then an export with a refused file | A toast names the export; the import writes the file and its toast says which backup undoes it; the reset keeps the comment and makes another backup; the refused one opens a dialog naming `motion.toml` and writes nothing |
 | S67 | Golden: About, dark and light; the import popover; the reset's confirmation | `settings-about-{dark,light}.png`, `settings-about-import.png`, `settings-about-reset.png` |
 | S68 | Settings opened in the demo, whose catalog reads nothing from the disk | Its window's button in the dock draws Settings' picture, not the window's glyph (and in the shell, `apps::tests`: a built-in app has its picture at once from any catalog) |
+| S69 | Cmd+F in Settings; "scale" typed, then the field's clear button | The search field's frame is lit with the accent though the focus came from code, not Tab; the button empties it and the panes are back (and in the kit, `tests/text_field.rs`: a field with an icon and a clear button) |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

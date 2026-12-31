@@ -7,16 +7,12 @@
 
 use livspeil_settings::{Group, PANES, pane};
 use livspeil_ui_core::{App, Element, View, div, text};
-use livspeil_ui_widgets::{
-    Env, IconButton, IconSize, NavGroup, NavItem, NavList, ScrollView, TextField,
-};
+use livspeil_ui_widgets::{Env, NavGroup, NavItem, NavList, ScrollView, TextField};
 
 use super::locked;
-use super::look::{body, glyph, hair, margins, note, sizes};
+use super::look::{body, hair, margins, note, sizes};
 use super::shared::Shared;
 
-/// The search field's height.
-const FIELD: f32 = 28.0;
 /// The account's picture.
 const AVATAR: f32 = 34.0;
 
@@ -31,7 +27,7 @@ pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> El
         .w(sizes(theme).sidebar_width)
         .h_full()
         .bg(c.surface[0])
-        .child(search_box(app, shared))
+        .child(search_box(shared))
         .child(div().key("list").grow().child(Element::view(list)))
         .child(
             div()
@@ -68,41 +64,9 @@ pub(super) fn list(app: &App, shared: &Shared) -> Element {
         .child(panes(app, shared))
 }
 
-/// The search field, with its glyph and, while something is typed, a
-/// button that clears it.
-fn search_box(app: &App, shared: &Shared) -> Element {
-    let theme = app.theme();
-    let c = theme.colors();
-    let mut field = div()
-        .flex_row()
-        .items_center()
-        .gap(6.0)
-        .w_full()
-        .h(FIELD)
-        .px(8.0)
-        .rounded(theme.tokens.radii.sm)
-        .bg(c.row_highlight.with_alpha(c.row_highlight.alpha * 0.6))
-        .border(1.0, hair(theme))
-        .child(glyph("search", 14.0, c.text_tertiary))
-        .child(div().grow().child(Element::view(&shared.search)));
-    if shared.nav.read(app).searching() {
-        let clear = shared.clone();
-        field = field.child(
-            IconButton::new("basic/bx-x-circle", "Clear the search")
-                .size(IconSize::S14)
-                .quiet()
-                .on_click(move |_, cx| {
-                    clear.search.update(cx, |f, cx| {
-                        f.set_text("");
-                        cx.notify();
-                    });
-                    clear.search_for(cx, "");
-                })
-                .render(theme)
-                .key("clear"),
-        );
-    }
-    margins(div().flex_col().px(10.0), 10.0, 6.0).child(field)
+/// The search field, at the top of the sidebar.
+fn search_box(shared: &Shared) -> Element {
+    margins(div().flex_col().px(10.0), 10.0, 6.0).child(Element::view(&shared.search))
 }
 
 /// The account: it opens Users & Accounts.
@@ -187,7 +151,8 @@ pub(super) fn search_field(env: &livspeil_ui_widgets::Env) -> TextField {
     TextField::new(env, "")
         .placeholder("Search")
         .label("Search settings")
-        .bare()
+        .icon("basic/bx-search")
+        .clearable("Clear the search")
         .fill()
         .name("settings-search")
 }

@@ -360,7 +360,9 @@ A134); the cases are section S of `docs/test-plan.md`.
 - One window, `Settings`, opened from the launcher, the dock or the
   manta's menu; opening it again brings the open one forward. It opens on the
   pane seen last.
-- The sidebar: search at its top, the account (F14.6), then the panes in
+- The sidebar: search at its top (the kit's text field with a search icon
+  and a button that empties it, lit while it has the keyboard), the
+  account (F14.6), then the panes in
   groups: the devices (Displays, Mouse & Trackpad, Keyboard), look and feel
   (Appearance, Motion, Accessibility), the desktop (Desktop & Windows,
   Dock & Launcher, Notifications), the services (Sound, Wi-Fi & Network,
