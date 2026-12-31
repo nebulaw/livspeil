@@ -1065,3 +1065,15 @@ fn s72_settings_with_the_window_buttons_at_the_start() {
     f.h.run_until_idle(2000);
     f.golden("settings-leading");
 }
+
+#[test]
+fn s74_settings_shortcuts_with_the_labels_of_macos() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("ui")).unwrap();
+    let keymap = "[bindings]\nalt-f = \"none\"\nalt-g = \"desk.fill\"\n";
+    std::fs::write(dir.path().join("ui/keymap.toml"), keymap).unwrap();
+    let mut f = settings(dir.path(), "keyboard");
+    f.h.app.set_key_labels(livspeil_ui_core::KeyLabels::Mac);
+    f.h.run_until_idle(2000);
+    f.golden("settings-shortcuts-mac");
+}

@@ -7,7 +7,7 @@
 //! or, while Option is held, its key, default and plan id.
 
 use livspeil_settings::{ChoiceStyle, Kind, Pane, Setting, Value, pane, plan_note};
-use livspeil_ui_core::{App, Element, div, text};
+use livspeil_ui_core::{App, Element, KeyLabels, div, text};
 use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{
     Button, ButtonVariant, DISABLED_OPACITY, IconButton, IconSize, SegmentedControl, Toggle,
@@ -216,7 +216,7 @@ fn control(cx: &RowCx<'_>, setting: &'static Setting, applies: bool) -> Element 
             ..
         } => scheme::thumbnails(cx, setting, options, now.as_ref()),
         Kind::Accent => accent::swatches(cx, setting, now.as_ref(), applies),
-        Kind::Info => text(info(setting, cx.shared.host))
+        Kind::Info => text(info(setting, cx.shared.host, cx.app.key_labels()))
             .nowrap()
             .font_size(cx.theme.metrics().body)
             .text_color(cx.theme.colors().text_secondary),
@@ -229,12 +229,14 @@ fn control(cx: &RowCx<'_>, setting: &'static Setting, applies: bool) -> Element 
     .key("control")
 }
 
-/// What a fact says in `host`.
-fn info(setting: &Setting, host: HostMode) -> String {
-    match setting.key {
-        "keys.desktop" if host == HostMode::Session => "Super".to_owned(),
-        "keys.desktop" if cfg!(target_os = "macos") => "\u{2325} Option".to_owned(),
-        "keys.desktop" => "Alt".to_owned(),
+/// What a fact says in `host`, keys written with `labels`, the app's, as
+/// every keycap is (`App::key_labels`): the platform the host runs on, not
+/// the one the program was built for.
+fn info(setting: &Setting, host: HostMode, labels: KeyLabels) -> String {
+    match (setting.key, labels) {
+        ("keys.desktop", _) if host == HostMode::Session => "Super".to_owned(),
+        ("keys.desktop", KeyLabels::Mac) => "\u{2325} Option".to_owned(),
+        ("keys.desktop", KeyLabels::Words) => "Alt".to_owned(),
         _ => String::new(),
     }
 }

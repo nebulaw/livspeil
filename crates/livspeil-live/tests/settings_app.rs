@@ -877,3 +877,20 @@ fn s71_with_the_buttons_at_the_start_the_search_keeps_their_place_free() {
     assert!((bar.right() - window.right()).abs() < 0.5, "{bar:?}");
     assert_eq!(f.window_rect(), window);
 }
+
+#[test]
+fn s73_every_keycap_and_the_desktop_key_follow_the_app_s_labels() {
+    use livspeil_ui_core::KeyLabels;
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("keyboard");
+    // As the host has it: symbols on macOS, words elsewhere, wherever the
+    // build was made.
+    f.h.app.set_key_labels(KeyLabels::Mac);
+    f.settle();
+    assert!(f.says("\u{2325} Option"), "the desktop key");
+    assert!(f.says("\u{2325}F") && !f.says("Alt+F"), "the keycaps");
+    f.h.app.set_key_labels(KeyLabels::Words);
+    f.settle();
+    assert!(f.says("Alt+F") && !f.says("\u{2325}"), "words throughout");
+}

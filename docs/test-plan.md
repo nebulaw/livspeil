@@ -992,8 +992,8 @@ edit's unit tests S08 and S38) and the checked writer with the files' real
 parsers (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S39 and
 S40, S18 a unit test in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to
 3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36, S41, S44,
-S45, S65, S66, S68 to S71, `tests/goldens.rs` S30 to S32, S37, S42, S46,
-S67 and S72; the key
+S45, S65, S66, S68 to S71, S73, `tests/goldens.rs` S30 to S32, S37, S42, S46,
+S67, S72 and S74; the key
 recorder's S43 in `crates/livspeil-ui-widgets/tests/settings_controls.rs`),
 `specs/desk.md` 5d, 4. Exports, import and resetting everything
 (`tests/settings_exports.rs` S60 to S64). Files are in
@@ -1059,6 +1059,8 @@ temporary folders, never the owner's.
 | S70 | Settings opened; a drag on the toolbar's empty space, then on the search band's; a drag from the search field | It is Unified: one band at its top over both columns, the sidebar its full height, Live's buttons kept free after the badge; both drags move it; the field's does not |
 | S71 | `window.buttons = "leading"` while Settings is open; a click just after Live's buttons | The buttons sit at the start; the search field begins after them and takes the click; the toolbar reaches the window's end |
 | S72 | Settings on Desktop & Windows with the buttons at the start (golden `settings-leading`; Unified in dark and light is `settings-appearance-dark` and `-light`) | As it is |
+| S73 | Keyboard with the app's labels set to macOS's, then to words | The desktop key says "⌥ Option" and the keycaps "⌥F"; then "Alt" and "Alt+F": both follow the labels the host set, not the platform the program was built for |
+| S74 | Keyboard with Fill on Option-G and the labels of macOS (golden `settings-shortcuts-mac`) | As it is |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window
