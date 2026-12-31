@@ -411,7 +411,13 @@ A132); the cases are section S of `docs/test-plan.md`.
    file and applies it through the one path of D100. The app never applies a
    value itself, so a change from the app, a text editor or the command is
    the same change. A file with a mistake refuses edits with the notice's
-   words until it is right.
+   words until it is right. Choosing a setting's default removes its key,
+   as reset does: a default is never written, so a default that depends
+   on another key stays right (a top-level `interrupt` in `motion.toml`
+   also sets the kinds whose built-in default differs, `workspace`). The
+   schema refuses a value of the wrong kind or a choice it does not offer;
+   a number's range is its file's, checked by the parser (the control's
+   range may be narrower).
 4. **The app** is an in-process client (`livspeil_live::settings`, app id
    `livspeil.settings`) in every host, and a built-in entry of the catalog:
    the launcher and the dock start it without a program.

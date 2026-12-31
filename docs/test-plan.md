@@ -974,6 +974,22 @@ found a filled tile restored after the area shrank: the tile was already
 small, hidden under the filled window, so the check now counts filled
 windows' tiles too. The desktop needed no change for it.
 
+## S. Settings (F14.5)
+
+The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
+edit's unit tests S08); `specs/desk.md` 5d, 1 and 2.
+
+| Id | Case | Expected |
+| --- | --- | --- |
+| S01 | Every setting's key, and every place in a file | Each is one setting's |
+| S02 | Every row that links to a setting kept in another pane | The setting is there, in the pane the link names |
+| S03 | The panes | Unique ids, in the sidebar's order and groups; every plan id has its note; a pane not built holds nothing built |
+| S04 | Every key a file stores | Named in its file's section of `docs/configuration.md` |
+| S05 | Every choice and number | The default is offered and inside the range; options are unique; the range is whole steps; ticks are inside it |
+| S06 | Where each setting applies (`Setting::applies_in`) | `seat.toml`'s only in the session; what is not built in no host and in no file; the rest in every host |
+| S07 | Every setting; every pane of the seat or the services | In exactly one pane; the pane says why a window cannot apply it |
+| S08 | Editing one key in a text: a new key, a replaced value with a comment, an inline table, a value in the way, a commented table emptied, a value of another kind | Its tables are made and removed with it; the comment stays; edited in place; refused, naming what is in the way; the table stays; refused |
+
 ## M. For the owner, in a real window
 
 These are about feel and look, which tests cannot judge. Run the release

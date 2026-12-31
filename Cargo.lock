@@ -2513,6 +2513,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "livspeil-settings"
+version = "0.1.20"
+dependencies = [
+ "toml_edit",
+]
+
+[[package]]
 name = "livspeil-shell"
 version = "0.1.20"
 dependencies = [
@@ -4574,6 +4581,7 @@ dependencies = [
  "indexmap",
  "toml_datetime",
  "toml_parser",
+ "toml_writer",
  "winnow 1.0.5",
 ]
 

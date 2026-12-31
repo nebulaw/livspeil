@@ -1,0 +1,21 @@
+# SPDX-FileCopyrightText: 2026 Livspeil contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+[package]
+name = "livspeil-settings"
+description = "Livspeil's settings as data: every setting, its file, kind, default and words, the panes, and editing one key in its file"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "GPL-3.0-or-later"
+repository.workspace = true
+authors.workspace = true
+publish.workspace = true
+
+[dependencies]
+# Edits one key of a settings file and keeps the person's other keys,
+# tables, order and comments.
+toml_edit = { version = "0.25.20", default-features = false, features = ["parse", "display"] }
+
+[lints]
+workspace = true

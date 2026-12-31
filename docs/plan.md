@@ -769,6 +769,9 @@ process (F7.5).
 - **Release** (`livspeil-release`): local releases and updates (D93).
 - **Inspect** (`livspeil-inspect`): what each owner reports to the Debug
   mode (A28).
+- **Settings** (`livspeil-settings`): every setting as data, D113's
+  schema: its key, file, kind, default, words, hosts and pane; editing one
+  key in its file. Live's checked writer stores through it (F14.5).
 - Not built yet: the Shell's services (menubar, settings, notifications),
   the world's layers (L5), a data bus and package manager, hardware tiers.
 
