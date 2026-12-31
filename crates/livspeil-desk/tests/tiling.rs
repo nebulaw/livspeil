@@ -611,6 +611,7 @@ fn g21_tiles_open_until_none_has_room_then_a_window_is_refused() {
             title: "one more".into(),
             app_id: "test".into(),
             size: livspeil_desk::Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     );
     assert_eq!(r, Err(Refused::TilesFull));
@@ -750,6 +751,7 @@ fn g26_a_smaller_area_keeps_every_tile_until_it_grows_back() {
             title: "one more".into(),
             app_id: "test".into(),
             size: livspeil_desk::Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     );
     assert_eq!(r, Err(Refused::TilesFull));

@@ -115,6 +115,7 @@ fn y05_without_room_for_its_tile_it_floats() {
                 title: "more".into(),
                 app_id: String::new(),
                 size: livspeil_desk::Size::new(300.0, 200.0),
+                style: livspeil_desk::WindowStyle::Framed,
             },
         ),
         Ok(Reply::Opened(_))

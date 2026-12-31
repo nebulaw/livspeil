@@ -130,6 +130,7 @@ impl Client for Settings {
             title: self.first_title.clone(),
             app_id: APP_ID.to_owned(),
             size: self.size,
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

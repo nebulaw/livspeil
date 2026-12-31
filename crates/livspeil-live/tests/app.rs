@@ -599,6 +599,7 @@ impl Client for Broken {
             title: "Broken".into(),
             app_id: "test.broken".into(),
             size: Size::new(500.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 
@@ -1454,6 +1455,7 @@ fn j42_a_full_tiling_workspace_says_so_once() {
                     title: "Many".into(),
                     app_id: "test.many".into(),
                     size: Size::new(300.0, 200.0),
+                    style: livspeil_desk::WindowStyle::Framed,
                 });
             }
         }
@@ -1631,6 +1633,7 @@ impl Client for Asker {
                 title: title.into(),
                 app_id: "test.asker".into(),
                 size: Size::new(400.0, 300.0),
+                style: livspeil_desk::WindowStyle::Framed,
             });
         }
     }
@@ -3738,6 +3741,7 @@ impl Client for Shortcuts {
             title: "Shortcuts".to_owned(),
             app_id: "livspeil.test.shortcuts".to_owned(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

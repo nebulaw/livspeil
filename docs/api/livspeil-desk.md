@@ -266,6 +266,8 @@ pub enum Request {
         app_id: String,
         /// The size it would like, frame included.
         size: Size,
+        /// Who draws its bar.
+        style: WindowStyle,
     },
     /// Retitle one of its windows.
     SetTitle {
@@ -657,6 +659,8 @@ pub struct Rules {
     pub remember_size: bool,
     /// Where a window opens when it floats.
     pub open_position: OpenPosition,
+    /// Which end of a window's bar has its buttons.
+    pub window_buttons: WindowButtons,
 }
 impl Rules {
     /// Read `rules.toml` from `source`.
@@ -679,6 +683,15 @@ pub struct RulesError {
     pub message: String,
 }
 // impl Display, Error
+
+/// Which end of a window's bar the desktop's buttons (arrange and close) sit at, for every style that has them (D126).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+pub enum WindowButtons {
+    /// At the end, after the title: the right in a left-to-right script.
+    Trailing,
+    /// At the start, before the title.
+    Leading,
+}
 
 /// Where the menus of a window are to be looked for.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -718,6 +731,8 @@ impl Surface {
     pub fn owner(&self) -> ClientId;
     /// What it is for.
     pub fn role(&self) -> Role;
+    /// Who draws its bar: chosen by its app when it opened.
+    pub fn style(&self) -> WindowStyle;
     /// The layer it is in.
     pub fn layer(&self) -> LayerId;
     /// The workspace it is on.
@@ -775,6 +790,16 @@ pub enum WindowState {
         /// Whether it returns to filling the workspace.
         filled: bool,
     },
+}
+
+/// Who draws a window's bar (D126).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WindowStyle {
+    /// The desktop draws its title bar and buttons.
+    Framed,
+    /// The app's content fills the window and its own toolbar is the bar: the desktop draws only its buttons, over the toolbar's end.
+    Unified,
 }
 
 /// `text` as the desktop keeps it: the characters that reorder text are dropped, each run of control characters becomes one space, and spaces at either end are trimmed.

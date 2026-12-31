@@ -626,8 +626,8 @@ it stays on screen (`place_menu`).
 native titlebar: 28 px tall (the host's macOS inset; 38 px with
 `leading`/`trailing` toolbar items), 78 px kept free for the traffic
 lights, the title centered in the window, optional Frost surface. The bar
-is a window drag region (`Element::window_drag_region` in the core): a
-press on empty space or the title requests `WindowRequest::Drag`, a double
+is a window handle (`Element::window_handle` in the core): a
+press on empty space or the title asks the window it is in for `WindowRequest::Drag` (the host's, or a desktop frame around it, D126), a double
 press `WindowRequest::Zoom`; buttons keep their clicks. Hosts read the
 requests with `App::take_window_requests`; `livspeil-ui-host-winit` applies
 them (`docs/ui-host.md`, "Window chrome and window requests").

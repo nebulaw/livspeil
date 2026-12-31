@@ -370,6 +370,10 @@ impl<'a> EventCx<'a> {
     pub fn stop_propagation(&mut self);
     /// Per-element state of the current element.
     pub fn state<S: Default + 'static>(&mut self) -> &mut S;
+    /// Ask the window the current element is in for `request`: the nearest element around it that is a window ([`Element::on_window_request`], a desktop's frame around an app's content) hears it, else the host does ([`App::request_window`]).
+    pub fn request_window(&mut self, request: crate::WindowRequest);
+    /// While a press is handled, make it the drag of the current element ([`Element::on_drag`], and its [`Element::drag_at_press`]), whatever was pressed: for a window that takes a press on one of its handles ([`WindowRequest::Drag`](crate::Window...
+    pub fn drag_press(&mut self);
 }
 impl EventCx<'_> {
     /// Report the handling element as the focused text input with its caret rectangle (window logical pixels).
@@ -693,8 +697,15 @@ impl Element {
     ) -> Self;
 }
 impl Element {
-    /// Make this element a window drag region (custom titlebars): a primary press on it, or on a descendant that does not handle the pointer itself, requests [`WindowRequest::Drag`]; a double press requests [`WindowRequest::Zoom`].
-    pub fn window_drag_region(self) -> Self;
+    /// Make this element a window handle (a custom title bar, an app's toolbar): a primary press on it, or on a descendant that does not handle the pointer itself, asks the window it is in for [`WindowRequest::Drag`]; a double press for [`WindowRe...
+    pub fn window_handle(self) -> Self;
+}
+impl Element {
+    /// Make this element a window around its subtree, as a desktop's frame is around an app's content: the window requests of what is inside it ([`EventCx::request_window`], a [`Element::window_handle`]) come to `f` instead of going further out.
+    pub fn on_window_request(
+        mut self,
+        f: impl Fn(WindowRequest, &mut EventCx<'_>) + 'static,
+    ) -> Self;
 }
 impl Element {
     /// Wires to paint, in coordinates relative to this element's top-left, above its background and below its children.

@@ -228,6 +228,8 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | I23 | A rule for the title "Bank login", a window titled "Bank\r\nlogin "   | It matches: rules see the cleaned text                                                                           |
 | I24 | A rule sends a terminal to workspace 2 whose tiles are full; another floats a calculator there | The terminal is refused (`TilesFull`); the calculator opens there floating                   |
 | I25 | A retitle makes a rule match that would send the window to full tiles  | The title changes; the window stays where it was                                                                 |
+| I26 | `[window] buttons = "leading"`, a wrong value, a wrong key; the same rules set twice | Read, refused with their line; every window is told it changed once, and not again |
+| I27 | A window opened Unified beside one opened Framed | Each keeps the style it opened with |
 
 ## J. The window, driven headless
 
@@ -318,6 +320,13 @@ The area in the tests is 1200 by 800, so tiles lie inside
 | J100 | The same menus on screens of 1280 to 420 px, with four workspaces | No title reaches the dots; what does not fit is under "…", with its submenus |
 | J101 | mod+M on the window in use; it is given the focus | It fades and is not drawn; the one behind it has the keyboard; it is there again |
 | J102 | The dock with five kept apps and an open one; expanded; its search with "te" (goldens `dock`, `dock-board`, `dock-search`) | As they are |
+| J103 | A window whose app's toolbar is the bar (Unified, D126, `tests/window_styles.rs` J103 to J109) | Its content is the whole window and it is told so; no title bar is drawn; the title is still its name for assistive technology |
+| J104 | The same window; then its Close button | Arrange and close sit at the trailing end inside the place its app is told, close at the corner; the press over the toolbar closes it |
+| J105 | `window.buttons = "leading"`, then `"trailing"` again | The buttons move to the start in it and in a framed window, whose title follows them; the app is told; then back |
+| J106 | A drag on the toolbar's empty space; on the button in it; on the content below | The window moves by the drag; on the button nothing moves and a click is a click; the content's drag moves nothing |
+| J107 | The same as a tile, dragged by its toolbar onto the other tile | They trade places |
+| J108 | A double-click on the toolbar's empty space, twice | It fills, then is restored |
+| J109 | A framed window beside it | Its title bar and content are as before; it is told of no buttons |
 
 A window on its way out is named `leaving:<title>`, so tests
 can tell it from the window; workspace groups are `workspace:<n>`. J17 was

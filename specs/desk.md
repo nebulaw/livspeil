@@ -832,17 +832,49 @@ another's frame and every window looks alike.
   the window's size from `set_window_geometry`, so a client's own shadow
   is not part of it.
 
-How it is built: the style is part of opening a window (`Request::OpenWindow`)
-and of a Floor surface's state; `frame::window` draws each style from the
-one place, and the content size is the window less a bar of `title_bar`,
-which is 0 for Unified and Client. A press inside a handle that no control
-inside takes is given to the frame's drag, decided once, on the press:
-nothing runs per frame.
+How it is built (Framed and Unified, A135; Client is A136): the style is
+part of opening a window (`Request::OpenWindow { style }`), kept with the
+surface (`Surface::style`), and every reader takes it from there.
+`frame::window` draws each style from the one place, and the content size
+is the window less a bar of `frame::title_bar`, which is 0 for Unified (and
+when fullscreen); the configure sent to the app, `Request::AskSize` from the
+Floor, the Debug mode's drawings and outlines all go through it.
+
+- *Handles* are a mark of the UI core, not of Live: `Element::window_handle()`
+  on any element (Live's own title bar is one too). A primary press on a
+  handle, or on something inside it that takes no pointer input itself (no
+  click, drag or press handler, not focusable), asks the window it is in for
+  a move; a double press (400 ms, 4 px) for a zoom. The window it is in is
+  the nearest element around it that is a window
+  (`Element::on_window_request`): Live's frame. Without one the host's own
+  window hears, which is how a custom title bar moves a winit window.
+- The frame answers a move by taking the press as its one drag
+  (`EventCx::drag_press`): the drag the title bar had (`drag_window`: tile
+  swap, drop target, the 90% look, catching a window in motion by the
+  press). A press on the content never starts that drag: the core skips a
+  window's own drag when it looks for what a press drags. A zoom is arrange's
+  click (fill or restore). The decision is made once, on the press.
+- Live tells the app where its buttons are in its configure
+  (`Configure::buttons`, a `ButtonsPlace`: the end and the size of the box in
+  the top corner, none while Live draws the bar or the window is
+  fullscreen), again whenever the setting or the window's style or state
+  changes it. An app in process is drawn again then (Live notifies its
+  content view), so it reads the place in its view; an app out of process
+  will get the same two facts through a small protocol.
+- In a Unified window the buttons are centred in its top 44 px
+  (`UNIFIED_BAR`, against the title bar's 36): a toolbar holds controls, so
+  it is taller than a title bar, as on macOS, and an app's toolbar of that
+  height lines up with them.
+- The buttons are the frame's last children, above the content and the
+  resize edges: they take the pointer first, and the app cannot move or
+  restyle them. With `window.buttons = "leading"` they sit at the start,
+  close at the corner, and the title follows them; the arrange menu then
+  opens with its leading edge under the button.
 
 - macOS-like: continuous rounded corners, shadow, a title bar with the
   title at the leading edge.
 - **Two buttons, at the trailing end by default** (`window.buttons`,
-  D126): arrange, then close.
+  D126): arrange, then close (mirrored at the leading end).
   - **Arrange**: a click fills the window, a second click restores it.
     Resting on it for 0.7 s (configurable; 0.4 s until the owner found it
     too eager, 2026-12-03) opens the arrange menu under it, trailing edges
@@ -856,7 +888,8 @@ nothing runs per frame.
     closes it, and Escape only closes it.
   - **Close** asks the client to close. A client that does not answer in
     time is offered to be closed by force.
-- Dragging the title bar moves the window; edges and corners resize it.
+- Dragging the title bar moves the window, and a double-click on it fills
+  or restores it as arrange does; edges and corners resize it.
   In a tiled workspace a drag swaps tiles, and a resize moves the split.
   The buttons are above the resize handles: where a corner meets a button,
   the button takes the pointer. While a tile is dragged, the tile it would

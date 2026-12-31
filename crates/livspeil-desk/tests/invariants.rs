@@ -430,6 +430,7 @@ fn run(ops: &[Op]) -> Result<(), TestCaseError> {
                             title: format!("{t}w{step}"),
                             app_id: t.clone(),
                             size: Size::new(*w, *h),
+                            style: livspeil_desk::WindowStyle::Framed,
                         },
                     );
                     if let Ok(livspeil_desk::Reply::Opened(id)) = r {

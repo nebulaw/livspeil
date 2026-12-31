@@ -21,6 +21,7 @@ impl Client for Opens {
                 title: format!("window {i}"),
                 app_id: "test.opens".into(),
                 size: Size::new(400.0, 300.0),
+                style: livspeil_desk::WindowStyle::Framed,
             });
         }
     }

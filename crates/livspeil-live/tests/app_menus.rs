@@ -27,6 +27,7 @@ impl Client for Other {
             title: self.0.to_owned(),
             app_id: format!("test.{}", self.0.to_lowercase()),
             size: Size::new(300.0, 200.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

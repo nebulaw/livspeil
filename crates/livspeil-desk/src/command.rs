@@ -9,7 +9,7 @@
 use crate::arrange::{Arrangement, Direction};
 use crate::geometry::{Point, Rect, Size};
 use crate::id::{ClientId, SurfaceId};
-use crate::surface::MenuPlace;
+use crate::surface::{MenuPlace, WindowStyle};
 use crate::workspace::Layout;
 
 /// A trusted origin of commands.
@@ -201,6 +201,8 @@ pub enum Request {
         app_id: String,
         /// The size it would like, frame included.
         size: Size,
+        /// Who draws its bar.
+        style: WindowStyle,
     },
     /// Retitle one of its windows.
     SetTitle {

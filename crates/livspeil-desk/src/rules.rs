@@ -9,6 +9,9 @@
 //! remember_size = true       # a window opens at its app's last floating size
 //! open_position = "centre"   # or "remembered": where its app's last floated
 //!
+//! [window]
+//! buttons = "trailing"       # or "leading": the end of the bar with arrange and close
+//!
 //! [[rule]]
 //! match = { app_id = "terminal" }
 //! state = "tiled"
@@ -143,6 +146,18 @@ pub enum OpenPosition {
     Remembered,
 }
 
+/// Which end of a window's bar the desktop's buttons (arrange and close)
+/// sit at, for every style that has them (D126).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WindowButtons {
+    /// At the end, after the title: the right in a left-to-right script.
+    #[default]
+    Trailing,
+    /// At the start, before the title.
+    Leading,
+}
+
 /// How a rule places a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -226,6 +241,8 @@ pub struct Rules {
     pub remember_size: bool,
     /// Where a window opens when it floats.
     pub open_position: OpenPosition,
+    /// Which end of a window's bar has its buttons.
+    pub window_buttons: WindowButtons,
 }
 
 impl Default for Rules {
@@ -235,6 +252,7 @@ impl Default for Rules {
             arrange_menu_delay: ARRANGE_MENU_DELAY,
             remember_size: true,
             open_position: OpenPosition::Centre,
+            window_buttons: WindowButtons::Trailing,
         }
     }
 }
@@ -245,8 +263,16 @@ struct File {
     arrange_menu_delay: Option<Spanned<f64>>,
     remember_size: Option<bool>,
     open_position: Option<OpenPosition>,
+    window: Option<RawWindow>,
     #[serde(default)]
     rule: Vec<RawRule>,
+}
+
+/// `[window]`: how windows are drawn.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawWindow {
+    buttons: Option<WindowButtons>,
 }
 
 #[derive(Deserialize)]
@@ -287,6 +313,9 @@ impl Rules {
         }
         if let Some(position) = file.open_position {
             rules.open_position = position;
+        }
+        if let Some(buttons) = file.window.and_then(|w| w.buttons) {
+            rules.window_buttons = buttons;
         }
         if file.rule.len() > MAX_RULES {
             return Err(RulesError::at(source, None, "at most 256 rules"));

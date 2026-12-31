@@ -51,6 +51,7 @@ impl Client for Terminal {
             title: "Terminal".into(),
             app_id: "test.terminal".into(),
             size: Size::new(240.0, 176.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

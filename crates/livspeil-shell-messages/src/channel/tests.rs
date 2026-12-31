@@ -22,6 +22,7 @@ fn state() -> State {
             title: "A window".to_owned(),
             app_id: "org.example.App".to_owned(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     )
     .unwrap();

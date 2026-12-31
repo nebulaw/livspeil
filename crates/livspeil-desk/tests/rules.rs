@@ -34,6 +34,7 @@ fn app(d: &mut Desktop, app_id: &str, title: &str) -> SurfaceId {
             title: title.into(),
             app_id: app_id.into(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     ) {
         Ok(livspeil_desk::Reply::Opened(id)) => id,
@@ -398,6 +399,7 @@ fn i24_a_rule_that_tiles_onto_full_tiles_refuses_the_window() {
             title: "Terminal".into(),
             app_id: "term".into(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     );
     assert_eq!(r, Err(Refused::TilesFull));
@@ -435,4 +437,59 @@ fn i25_a_retitle_that_matches_a_rule_with_no_room_keeps_the_window_where_it_is()
     assert_eq!(s.title(), "Docs - plan");
     assert_eq!(shown(&d), [w]);
     assert_eq!((state(&d, w), rect(&d, w)), (WindowState::Floating, before));
+}
+
+#[test]
+fn i26_the_end_of_the_bar_with_the_buttons_is_a_setting_that_changes_every_window() {
+    assert_eq!(
+        Rules::default().window_buttons,
+        livspeil_desk::WindowButtons::Trailing
+    );
+    let leading = rules("[window]\nbuttons = \"leading\"\n");
+    assert_eq!(
+        leading.window_buttons,
+        livspeil_desk::WindowButtons::Leading
+    );
+    assert_eq!(error("[window]\nbuttons = \"left\"\n").0, 2);
+    assert_eq!(error("[window]\ncolour = 1\n").0, 2);
+    let mut d = desk();
+    let (a, b) = (
+        window(&mut d, "A", 400.0, 300.0),
+        window(&mut d, "B", 400.0, 300.0),
+    );
+    d.take_events();
+    d.set_rules(leading.clone());
+    let changed: Vec<_> = d
+        .take_events()
+        .into_iter()
+        .filter_map(|e| match e {
+            livspeil_desk::Event::Changed(id) => Some(id),
+            _ => None,
+        })
+        .collect();
+    assert!(changed.contains(&a) && changed.contains(&b), "{changed:?}");
+    // The same rules again change nothing.
+    d.set_rules(leading);
+    assert!(d.take_events().is_empty());
+}
+
+#[test]
+fn i27_a_window_keeps_the_style_its_app_opened_it_with() {
+    let mut d = desk();
+    let c = client(&mut d);
+    let framed = open(&mut d, c, "Framed", 400.0, 300.0);
+    let Ok(livspeil_desk::Reply::Opened(unified)) = d.request(
+        c,
+        Request::OpenWindow {
+            title: "Unified".into(),
+            app_id: "org.example.app".into(),
+            size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Unified,
+        },
+    ) else {
+        panic!("not opened");
+    };
+    let style = |id| d.surface(id).unwrap().style();
+    assert_eq!(style(framed), livspeil_desk::WindowStyle::Framed);
+    assert_eq!(style(unified), livspeil_desk::WindowStyle::Unified);
 }

@@ -19,6 +19,7 @@ Also here, listed in their own module below:
 - `builtin::Home`
 - `builtin::Poke`
 - `client::Blank`
+- `client::ButtonsPlace`
 - `client::Client`
 - `client::ClientEvent`
 - `client::Configure`
@@ -30,6 +31,9 @@ Also here, listed in their own module below:
 ```rust
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
+
+/// Height of the top of a window whose app's toolbar is the bar, in which Live's buttons are centred: a toolbar holds controls (fields of 28 px), so it is taller than a title bar, as on macOS.
+pub const UNIFIED_BAR: f32 = 44.0;
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a Mac keyboard), on every system the app runs on.
 pub const MOD: &str = "alt";
@@ -187,6 +191,21 @@ pub struct Configure {
     pub fullscreen: bool,
     /// It is put away.
     pub minimized: bool,
+    /// Where Live draws its buttons over the content, for an app whose toolbar is the bar ([`livspeil_desk::WindowStyle::Unified`]) to keep free; none while Live draws the bar or the window is fullscreen.
+    pub buttons: Option<ButtonsPlace>,
+}
+
+/// Where Live's window buttons (arrange and close) are over a window's content: a box of `size` in the top corner at `end`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonsPlace {
+    /// The end of the bar they are at.
+    pub end: WindowButtons,
+    /// The room they take, their margins included.
+    pub size: Size,
+}
+impl ButtonsPlace {
+    /// Where they are in content `width` wide, from its top-left corner.
+    pub fn rect(&self, width: f32) -> Rect;
 }
 
 /// The requests a client sends back.

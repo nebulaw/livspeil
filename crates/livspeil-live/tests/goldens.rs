@@ -151,6 +151,7 @@ impl Client for Pair {
                 title: title.into(),
                 app_id: "test.pair".into(),
                 size: Size::new(300.0, 200.0),
+                style: livspeil_desk::WindowStyle::Framed,
             });
         }
     }
@@ -172,6 +173,7 @@ impl Client for Pictured {
             title: "Pictured".into(),
             app_id: "test.pictured".into(),
             size: Size::new(300.0, 200.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 
@@ -196,6 +198,7 @@ impl Client for Opaque {
             title: "Opaque".into(),
             app_id: "test.opaque".into(),
             size: Size::new(300.0, 200.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

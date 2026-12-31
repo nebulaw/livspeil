@@ -25,8 +25,8 @@ pub const TRAFFIC_LIGHT_INSET: f32 = 78.0;
 /// A titlebar: the traffic-light inset, optional leading and trailing
 /// toolbar items and the title centered in the window.
 ///
-/// The whole bar is a window drag region
-/// ([`Element::window_drag_region`]): pressing empty space (or the title)
+/// The whole bar is a window handle
+/// ([`Element::window_handle`]): pressing empty space (or the title)
 /// requests a window move, a double press a zoom; items that handle the
 /// pointer (buttons) do not.
 pub struct Titlebar {
@@ -171,7 +171,7 @@ impl Titlebar {
                         s.size.height = livspeil_ui_layout::style::Dimension::length(1.0);
                     }),
             )
-            .window_drag_region();
+            .window_handle();
         if let Some(mat) = self.material {
             bar = bar.material(mat);
         }

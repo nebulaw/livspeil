@@ -15,7 +15,7 @@ use livspeil_desk::{Rect, Surface};
 use livspeil_ui_core::{Element, div, text};
 use livspeil_ui_theme::Theme;
 
-use crate::frame::{self, Layers, TITLE_BAR};
+use crate::frame::{self, Layers};
 
 /// How windows are drawn.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,13 +48,10 @@ pub(crate) struct Drawing {
     pub(crate) labels: bool,
 }
 
-/// Where a window's picture is: below the title bar, or all of it when
-/// fullscreen (which has no frame).
+/// Where a window's picture is: below its title bar, all of it when it has
+/// none (fullscreen, or an app that draws the bar).
 fn content_rect(surface: &Surface, rect: Rect) -> Rect {
-    if surface.is_fullscreen() {
-        return rect;
-    }
-    let bar = TITLE_BAR.min(rect.height);
+    let bar = frame::title_bar(surface).min(rect.height);
     Rect::new(rect.x, rect.y + bar, rect.width, rect.height - bar)
 }
 
@@ -120,8 +117,9 @@ fn outline(surface: &Surface, rect: Rect, theme: &Theme) -> Element {
         .key("outline")
         .name("outline")
         .child(edge(rect, "outline-window"));
-    if !surface.is_fullscreen() {
-        let bar = Rect::new(rect.x, rect.y, rect.width, TITLE_BAR.min(rect.height));
+    let bar = frame::title_bar(surface).min(rect.height);
+    if bar > 0.0 {
+        let bar = Rect::new(rect.x, rect.y, rect.width, bar);
         drawn = drawn.child(edge(bar, "outline-title-bar"));
     }
     drawn

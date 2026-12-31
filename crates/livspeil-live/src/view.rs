@@ -15,7 +15,9 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
 
-use livspeil_desk::{Launch, Layout, Rect, Surface, SurfaceId, WindowState, WorkspaceId};
+use livspeil_desk::{
+    Launch, Layout, Rect, Surface, SurfaceId, WindowButtons, WindowState, WorkspaceId,
+};
 use livspeil_ui_core::{
     App, Element, EntityId, Model, Phase, PointerFilter, PointerGrab, Render, Semantics, View,
     ViewContext, WindowRequest, div,
@@ -40,11 +42,14 @@ struct Look {
     attention: bool,
     focused: bool,
     workspace: WorkspaceId,
+    /// The end of the bar with the buttons.
+    buttons: WindowButtons,
 }
 
 impl Look {
-    fn of(surface: &Surface, focus: Option<SurfaceId>) -> Self {
+    fn of(surface: &Surface, focus: Option<SurfaceId>, buttons: WindowButtons) -> Self {
         Look {
+            buttons,
             rect: surface.rect(),
             state: surface.state(),
             title: surface.title().to_owned(),
@@ -245,6 +250,11 @@ impl DesktopView {
     }
 }
 
+/// The end of the bar where every window has its buttons.
+fn live_buttons(app: &App, live: Model<Live>) -> WindowButtons {
+    live.read(app).desktop().rules().window_buttons
+}
+
 /// The view of window `id`, if it is on the stage.
 pub(crate) fn window_view(
     app: &App,
@@ -258,6 +268,8 @@ pub(crate) fn window_view(
 pub(crate) struct WindowView {
     shared: Shared,
     surface: Surface,
+    /// The end of its bar with its buttons.
+    buttons: WindowButtons,
     focused: bool,
     /// It closed, or goes to another workspace: it only looks like a window.
     leaving: bool,
@@ -293,6 +305,7 @@ impl Render for WindowView {
                 rect,
                 focused,
                 interactive,
+                self.buttons,
                 layers,
                 &self.shared,
                 content,
@@ -447,7 +460,8 @@ impl DesktopView {
         focus: Option<SurfaceId>,
     ) {
         let id = surface.id();
-        let look = Look::of(&surface, focus);
+        let buttons = cx.untracked(|app| live_buttons(app, self.live));
+        let look = Look::of(&surface, focus, buttons);
         let rect = look.rect;
         let view = match self.windows.get_mut(&id) {
             Some(win) if win.look == look => return,
@@ -456,6 +470,7 @@ impl DesktopView {
                 view.update(cx, |w, vcx| {
                     w.surface = surface;
                     w.focused = look.focused;
+                    w.buttons = look.buttons;
                     vcx.notify();
                 });
                 win.look = look;
@@ -474,6 +489,7 @@ impl DesktopView {
                 let view = cx.new_view(WindowView {
                     shared,
                     surface,
+                    buttons: look.buttons,
                     focused: look.focused,
                     leaving: false,
                     marked: false,
@@ -659,6 +675,11 @@ impl DesktopView {
         for id in changes.redraw {
             if let Some(win) = self.windows.get(&id) {
                 App::notify(cx, win.view.id());
+            }
+        }
+        for id in changes.buttons {
+            if let Some(content) = live.read(cx).content_view(id) {
+                App::notify(cx, content);
             }
         }
         // The stage has said how each window that moves is seen.

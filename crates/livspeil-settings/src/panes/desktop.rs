@@ -47,6 +47,23 @@ pub(super) const WINDOWS: Pane = Pane {
                     )
                 }),
                 Row::Setting(Setting {
+                    description: Some("Where arrange and close are in a window's bar."),
+                    synonyms: "title bar close maximize left right",
+                    ..Setting::stored(
+                        File::Rules,
+                        "rules.window.buttons",
+                        &["window", "buttons"],
+                        "Window buttons",
+                        menu(
+                            "trailing",
+                            &[
+                                pick("trailing", "At the end"),
+                                pick("leading", "At the start"),
+                            ],
+                        ),
+                    )
+                }),
+                Row::Setting(Setting {
                     description: Some(
                         "How long the pointer rests on a window's arrange button before its menu opens.",
                     ),

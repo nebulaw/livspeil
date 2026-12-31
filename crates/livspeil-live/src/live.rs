@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use livspeil_desk::{
     Actor, ClientId, Command, Desktop, Event, Launch, Rect, Refused, Size, Surface, SurfaceId,
-    WindowState,
+    WindowButtons, WindowState,
 };
 use livspeil_ui_core::{Element, GrabEvent, KeyEvent, MouseButton, div, text};
 use livspeil_ui_theme::Theme;
@@ -277,7 +277,8 @@ pub(crate) fn notice_for(refused: &Refused) -> Option<Notice> {
 }
 
 /// Where `surface`'s client content is, in output coordinates: below the
-/// title bar, or all of it when fullscreen (no frame).
+/// title bar, or all of it when it has none (fullscreen, or an app that
+/// draws the bar).
 pub(crate) fn content_rect(surface: &Surface) -> livspeil_desk::Rect {
     let rect = surface.rect();
     let bar = frame::title_bar(surface);
@@ -289,8 +290,8 @@ pub(crate) fn content_rect(surface: &Surface) -> livspeil_desk::Rect {
     )
 }
 
-/// How `surface` is shown, for its client.
-fn configure_of(surface: &Surface, focused: bool) -> Configure {
+/// How `surface` is shown, for its client, with Live's buttons at `end`.
+fn configure_of(surface: &Surface, focused: bool, end: WindowButtons) -> Configure {
     let content = content_rect(surface);
     let fullscreen = surface.is_fullscreen();
     Configure {
@@ -304,6 +305,7 @@ fn configure_of(surface: &Surface, focused: bool) -> Configure {
         resizing: false,
         fullscreen,
         minimized: surface.is_minimized(),
+        buttons: frame::buttons_place(surface, end),
     }
 }
 
@@ -317,8 +319,13 @@ struct Asked {
 
 /// How `surface` is shown, for its client: as the desktop has it, and where a
 /// stage asks for another size than it is placed at (`asked`), at that one.
-fn configure_as(surface: &Surface, focused: bool, asked: Option<Asked>) -> Configure {
-    let mut configure = configure_of(surface, focused);
+fn configure_as(
+    surface: &Surface,
+    focused: bool,
+    end: WindowButtons,
+    asked: Option<Asked>,
+) -> Configure {
+    let mut configure = configure_of(surface, focused, end);
     let Some(asked) = asked else {
         return configure;
     };
@@ -342,6 +349,9 @@ pub(crate) struct Changes {
     pub(crate) workspaces: bool,
     /// Windows whose content is to be built again (it changed shape).
     pub(crate) redraw: HashSet<SurfaceId>,
+    /// Windows whose apps were told Live's buttons moved: one in process
+    /// draws its view again ([`crate::Client::content_view`]).
+    pub(crate) buttons: HashSet<SurfaceId>,
 }
 
 impl std::fmt::Debug for Live {
@@ -986,12 +996,17 @@ impl Live {
         };
         let owner = s.owner();
         let asked = self.asked.get(&surface).copied();
-        let mut configure = configure_as(s, focus == Some(surface), asked);
+        let end = self.desktop.rules().window_buttons;
+        let mut configure = configure_as(s, focus == Some(surface), end, asked);
         configure.keyboard &= !self.interface_has_keyboard;
-        if self.configured.get(&surface) == Some(&configure) {
+        let was = self.configured.insert(surface, configure);
+        if was == Some(configure) {
             return;
         }
-        self.configured.insert(surface, configure);
+        // An app in process draws its view again to keep them free.
+        if was.map(|c| c.buttons) != Some(configure.buttons) {
+            self.changes.buttons.insert(surface);
+        }
         self.call(owner, |c, out| {
             c.event(ClientEvent::Configure(surface, configure), out);
         });

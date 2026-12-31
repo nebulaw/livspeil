@@ -23,7 +23,8 @@
 //!   that panics (its windows close without asking it).
 //! - [`mount`] makes the desktop the app's root view: one view per window
 //!   with the frame drawn by Live (title bar of [`TITLE_BAR`], arrange and
-//!   close, eight resize edges), one group per workspace, the strip of
+//!   close, eight resize edges; only the buttons over an app's own toolbar
+//!   for a window of the Unified style, D126), one group per workspace, the strip of
 //!   workspace dots, notices (toasts), the keys of [`MOD`], and the motion
 //!   (styles from the `windows` and `workspaces` motion scopes). Window
 //!   rules come from [`rules_path`] and are reloaded while it runs.
@@ -103,8 +104,8 @@ use livspeil_ui_theme::{ConfigEvent, config_dir};
 use livspeil_ui_widgets::Env;
 
 pub use builtin::{Builtin, Home, Poke};
-pub use client::{Blank, Client, ClientEvent, Configure, Outbox, SAMPLE_APP};
-pub use frame::TITLE_BAR;
+pub use client::{Blank, ButtonsPlace, Client, ClientEvent, Configure, Outbox, SAMPLE_APP};
+pub use frame::{TITLE_BAR, UNIFIED_BAR};
 pub use keys::MOD;
 pub use live::{Live, OverlayLayer};
 

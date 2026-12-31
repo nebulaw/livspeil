@@ -60,6 +60,7 @@ impl Fixture {
             title: "w".into(),
             app_id: "test.w".into(),
             size: Size::new(600.0, 400.0),
+            style: livspeil_desk::WindowStyle::Framed,
         };
         let Ok(Reply::Opened(id)) = self.desktop.request(self.client, request) else {
             panic!("no window");
@@ -510,6 +511,7 @@ fn more_changes_than_one_batch_takes_are_all_made() {
                 title: "w".into(),
                 app_id: "test.w".into(),
                 size: Size::new(600.0, 400.0),
+                style: livspeil_desk::WindowStyle::Framed,
             };
             let Ok(Reply::Opened(id)) = f.desktop.request(client, request) else {
                 panic!("no window");

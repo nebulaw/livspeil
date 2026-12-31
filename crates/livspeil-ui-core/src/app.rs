@@ -1767,7 +1767,10 @@ impl App {
     }
 
     /// `path` is pressed at `pos`: it gets the press's flags, moves and
-    /// release, and its deepest drag handler the drag.
+    /// release, and its deepest drag handler the drag. A window's own drag
+    /// ([`crate::Element::on_window_request`]) is never taken by a press on
+    /// its content: only a handle in it hands it the press
+    /// ([`EventCx::drag_press`]).
     fn press(&mut self, path: &[ElementId], pos: Point) {
         self.set_flag(path, true, false);
         self.input.pressed = path.to_vec();
@@ -1780,7 +1783,7 @@ impl App {
                     .nodes
                     .get(id)
                     .and_then(|n| n.handlers.as_ref())
-                    .is_some_and(|h| h.drag.is_some())
+                    .is_some_and(|h| h.drag.is_some() && h.window.is_none())
             })
             .map(|&target| DragState {
                 target,
@@ -1789,6 +1792,25 @@ impl App {
                 active: false,
                 moved: false,
             });
+    }
+
+    /// The press being dispatched becomes the drag of `target` (its
+    /// [`crate::Element::on_drag`]), from where it went down, unless its drag
+    /// already started.
+    fn drag_press(&mut self, target: ElementId) {
+        if self.input.capture.is_none() || self.input.drag.is_some_and(|d| d.active) {
+            return;
+        }
+        let Some(start) = self.input.pointer else {
+            return;
+        };
+        self.input.drag = Some(DragState {
+            target,
+            start,
+            last: start,
+            active: false,
+            moved: false,
+        });
     }
 
     /// The press at `pos` starts the drag itself where the element says so
@@ -2199,6 +2221,36 @@ impl<'a> EventCx<'a> {
     pub fn state<S: Default + 'static>(&mut self) -> &mut S {
         let id = self.current;
         self.app.element_state_mut::<S>(id)
+    }
+
+    /// Ask the window the current element is in for `request`: the
+    /// nearest element around it that is a window
+    /// ([`Element::on_window_request`], a desktop's frame around an app's
+    /// content) hears it, else the host does ([`App::request_window`]).
+    pub fn request_window(&mut self, request: crate::WindowRequest) {
+        let parent = |app: &App, id: ElementId| app.tree.nodes.get(&id).and_then(|n| n.parent);
+        let mut at = parent(self.app, self.current);
+        while let Some(id) = at {
+            if let Some((bounds, handlers)) = self.app.node_handlers(id)
+                && let Some(window) = handlers.window.clone()
+            {
+                let mut cx = EventCx::new(self.app, self.target, id, bounds, self.phase);
+                window(request, &mut cx);
+                return;
+            }
+            at = parent(self.app, id);
+        }
+        self.app.request_window(request);
+    }
+
+    /// While a press is handled, make it the drag of the current element
+    /// ([`Element::on_drag`], and its [`Element::drag_at_press`]), whatever
+    /// was pressed: for a window that takes a press on one of its handles
+    /// ([`WindowRequest::Drag`](crate::WindowRequest::Drag)). Nothing once
+    /// its drag has started.
+    pub fn drag_press(&mut self) {
+        let id = self.current;
+        self.app.drag_press(id);
     }
 }
 

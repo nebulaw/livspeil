@@ -113,6 +113,7 @@ mod tests {
                 title: "Notes\n".into(),
                 app_id: "org.example.notes".into(),
                 size: Size::new(400.0, 300.0),
+                style: crate::WindowStyle::Framed,
             },
         ) else {
             panic!("the window did not open");

@@ -10,7 +10,7 @@
 //! protocol (a Wayland client, through the Floor); the boundary is
 //! messages either way.
 
-use livspeil_desk::{Point, Refused, Reply, Request, Size, SurfaceId};
+use livspeil_desk::{Point, Rect, Refused, Reply, Request, Size, SurfaceId, WindowButtons};
 use livspeil_ui_core::{Element, EntityId, GrabEvent, KeyEvent, MouseButton, div};
 use livspeil_ui_theme::Theme;
 
@@ -54,6 +54,33 @@ pub struct Configure {
     pub fullscreen: bool,
     /// It is put away.
     pub minimized: bool,
+    /// Where Live draws its buttons over the content, for an app whose
+    /// toolbar is the bar ([`livspeil_desk::WindowStyle::Unified`]) to keep
+    /// free; none while Live draws the bar or the window is fullscreen.
+    pub buttons: Option<ButtonsPlace>,
+}
+
+/// Where Live's window buttons (arrange and close) are over a window's
+/// content: a box of `size` in the top corner at `end`. It does not change
+/// with the window's size, only with the setting `window.buttons`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ButtonsPlace {
+    /// The end of the bar they are at.
+    pub end: WindowButtons,
+    /// The room they take, their margins included.
+    pub size: Size,
+}
+
+impl ButtonsPlace {
+    /// Where they are in content `width` wide, from its top-left corner.
+    #[must_use]
+    pub fn rect(&self, width: f32) -> Rect {
+        let x = match self.end {
+            WindowButtons::Leading => 0.0,
+            WindowButtons::Trailing => (width - self.size.width).max(0.0),
+        };
+        Rect::new(x, 0.0, self.size.width, self.size.height)
+    }
 }
 
 /// The requests a client sends back.
@@ -200,6 +227,7 @@ impl Client for Blank {
             title: self.title.clone(),
             app_id: "livspeil.blank".to_owned(),
             size: Size::new(720.0, 460.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

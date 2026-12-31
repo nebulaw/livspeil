@@ -218,6 +218,7 @@ pub(crate) type KeyHandler = Rc<dyn Fn(&KeyEvent, &mut EventCx<'_>)>;
 pub(crate) type TextHandler = Rc<dyn Fn(&str, &mut EventCx<'_>)>;
 pub(crate) type ImeHandler = Rc<dyn Fn(&ImeEvent, &mut EventCx<'_>)>;
 pub(crate) type ActionHandler = Rc<dyn Fn(&mut EventCx<'_>)>;
+pub(crate) type WindowHandler = Rc<dyn Fn(crate::WindowRequest, &mut EventCx<'_>)>;
 
 /// Event handlers of one element.
 #[derive(Default)]
@@ -231,6 +232,8 @@ pub(crate) struct Handlers {
     pub(crate) ime: Option<ImeHandler>,
     pub(crate) grab: Option<crate::grab::GrabHandler>,
     pub(crate) actions: Vec<(SharedString, ActionHandler)>,
+    /// The element is a window around its subtree ([`Element::on_window_request`]).
+    pub(crate) window: Option<WindowHandler>,
 }
 
 impl fmt::Debug for Handlers {
@@ -239,6 +242,7 @@ impl fmt::Debug for Handlers {
             .field("pointer", &self.pointer.len())
             .field("click", &self.click.is_some())
             .field("drag", &self.drag.is_some())
+            .field("window", &self.window.is_some())
             .field("key", &self.key.len())
             .field(
                 "actions",

@@ -3,20 +3,31 @@
 
 //! The window frame, drawn by the desktop around a client's content (desk
 //! spec, section 9): a title bar with the title at the leading edge, two
-//! buttons on the right (arrange and close), and edges that resize.
+//! buttons at the end the setting `window.buttons` names (arrange and
+//! close), and edges that resize. A window of the Unified style (D126) has
+//! no title bar: its content fills it and Live's buttons are drawn over it.
+//!
+//! What moves a window is its handles (`Element::window_handle`): Live's
+//! title bar, or the app's toolbar in a Unified window. The frame is the
+//! window they are in (`Element::on_window_request`): a press on a handle's
+//! empty space becomes the frame's one drag ([`drag_window`]), a double
+//! press fills or restores the window.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use livspeil_desk::{Actor, Command, Point, Rect, Refused, Size, Surface, SurfaceId};
+use livspeil_desk::{
+    Actor, Command, Point, Rect, Refused, Size, Surface, SurfaceId, WindowButtons, WindowStyle,
+};
 use livspeil_ui_core::{
     App, CursorShape, DragEvent, DragPhase, Element, ElementId, EventCx, Layer, Model, Phase,
-    PointerFilter, Role, Semantics, View, div, icon, text,
+    PointerFilter, Role, Semantics, View, WindowRequest, div, icon, text,
 };
 use livspeil_ui_layout::{Corners, Transform2D, Vec2};
 use livspeil_ui_theme::{Color, Elevation, MotionClass, Scheme, Theme};
 use livspeil_ui_widgets::{Env, Menu, MenuAnchor, Tooltip, open_menu_on_rest, press_look};
 
+use crate::client::ButtonsPlace;
 use crate::fade::fade;
 use crate::live::Live;
 use crate::stage::{SharedShow, drive};
@@ -24,13 +35,17 @@ use crate::view::{DesktopView, window_view};
 
 /// Height of the title bar.
 pub const TITLE_BAR: f32 = 36.0;
+/// Height of the top of a window whose app's toolbar is the bar, in which
+/// Live's buttons are centred: a toolbar holds controls (fields of 28 px),
+/// so it is taller than a title bar, as on macOS.
+pub const UNIFIED_BAR: f32 = 44.0;
 /// Side of a title bar button.
 const BUTTON: f32 = 24.0;
 /// Space between the buttons, and between the title and the buttons.
 const BUTTON_GAP: f32 = 4.0;
 /// Space after the last button.
 const BUTTONS_END: f32 = 6.0;
-/// Width the buttons take at the right of the title bar.
+/// Width the buttons take at their end of the bar.
 const BUTTONS: f32 = 2.0 * BUTTON + BUTTON_GAP + BUTTONS_END;
 /// Space before the title.
 const TITLE_START: f32 = 12.0;
@@ -154,12 +169,40 @@ fn cut(env: &Env, title: &str, room: f32) -> bool {
     TextLayout::new(&mut fonts, title, &style, LayoutOptions::default()).width() > room + 0.5
 }
 
-/// How much of a window's height is its title bar: none when it is fullscreen.
+/// The height of the bar Live draws for a window of `style`: its title bar
+/// when it is Framed, none when its app's toolbar is the bar.
+pub(crate) fn bar_height(style: WindowStyle) -> f32 {
+    match style {
+        WindowStyle::Unified => 0.0,
+        _ => TITLE_BAR,
+    }
+}
+
+/// How much of a window's height is its title bar: none when it is
+/// fullscreen or its app draws the bar.
 pub(crate) fn title_bar(surface: &Surface) -> f32 {
     if surface.is_fullscreen() {
         0.0
     } else {
-        TITLE_BAR
+        bar_height(surface.style())
+    }
+}
+
+/// Where Live's buttons are over `surface`'s content, at the end `end`:
+/// only where the content is under them, a Unified window not fullscreen.
+pub(crate) fn buttons_place(surface: &Surface, end: WindowButtons) -> Option<ButtonsPlace> {
+    let over = surface.style() == WindowStyle::Unified && !surface.is_fullscreen();
+    over.then_some(ButtonsPlace {
+        end,
+        size: Size::new(BUTTONS, buttons_height(surface)),
+    })
+}
+
+/// The height of the top of `surface` its buttons are centred in.
+fn buttons_height(surface: &Surface) -> f32 {
+    match surface.style() {
+        WindowStyle::Unified => UNIFIED_BAR,
+        _ => TITLE_BAR,
     }
 }
 
@@ -182,15 +225,17 @@ pub(crate) struct Layers {
 }
 
 /// The frame of `surface` at `rect` (where it is, or where a resize is
-/// taking it), with `content` inside. `layers.frame` carries the window
-/// while it is dragged, so a move renders nothing until it ends. Without
-/// `interactive` it only looks like the window (one on its way out).
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+/// taking it), with `content` inside and its buttons at the end `end`.
+/// `layers.frame` carries the window while it is dragged, so a move renders
+/// nothing until it ends. Without `interactive` it only looks like the
+/// window (one on its way out).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn window(
     surface: &Surface,
     rect: Rect,
     focused: bool,
     interactive: bool,
+    end: WindowButtons,
     layers: Layers,
     shared: &Shared,
     content: Element,
@@ -200,95 +245,18 @@ pub(crate) fn window(
         return fullscreen(surface, rect, interactive, layers, shared, content);
     }
     let colors = theme.colors();
-    let live = shared.live;
     let id = surface.id();
-    let filled = surface.is_filled();
     let radius = frame_radius(surface, theme);
     let edge = if focused {
         colors.edge_focused
     } else {
         colors.edge_unfocused
     };
-    let title_color = if focused {
-        colors.text_primary
-    } else {
-        colors.text_tertiary
-    };
-    let attention = surface.wants_attention() && !focused;
-
-    // The title takes the room the buttons leave and is cut with an
-    // ellipsis when longer; then the full title shows when it is hovered.
-    let mut room = rect.width - 2.0 - TITLE_START - BUTTONS - BUTTON_GAP;
-    if attention {
-        room -= MARK + MARK_GAP;
-    }
-    let title = text(surface.title().to_owned())
-        .key("title")
-        .name("title")
-        .font_size(TITLE_SIZE)
-        .font_weight(TITLE_WEIGHT)
-        .text_color(title_color)
-        .truncate()
-        .grow();
-    let title = if interactive && cut(&shared.env, surface.title(), room) {
-        Tooltip::new(surface.title().to_owned()).attach(&shared.env, title)
-    } else {
-        title.hit_test(false)
-    };
-    // The app draws for `content_size(rect, TITLE_BAR)`: the bar keeps its
+    // The app draws for `content_size(rect, title_bar)`: the bar keeps its
     // height and the body, which clips and so has no minimum of its own, is
     // the rest of the window, whatever its content asks for.
-    let mut title_bar = div()
-        .key("title-bar")
-        .name("title-bar")
-        .w_full()
-        .h(TITLE_BAR)
-        .flex_row()
-        .items_center()
-        .clip()
-        .style(|s| {
-            use livspeil_ui_layout::style::LengthPercentage;
-            s.flex_shrink = 0.0;
-            s.padding.left = LengthPercentage::length(TITLE_START);
-            s.padding.right = LengthPercentage::length(BUTTONS + BUTTON_GAP);
-        });
-    if attention {
-        title_bar = title_bar.child(
-            div()
-                .key("attention")
-                .name("attention")
-                .layer(layers.marker)
-                .size(MARK, MARK)
-                .child(
-                    icon(ATTENTION_ICON)
-                        .key("bell")
-                        .size(MARK, MARK)
-                        .text_color(colors.text_secondary)
-                        .hit_test(false),
-                )
-                .hit_test(false)
-                .style(|s| {
-                    s.flex_shrink = 0.0;
-                    s.margin.right =
-                        livspeil_ui_layout::style::LengthPercentageAuto::length(MARK_GAP);
-                }),
-        );
-    }
-    let title_bar = title_bar.child(title);
-    // A filled window does not move; arrange restores it first. A tile
-    // follows the pointer and trades places with the tile it is dropped on.
-    // The drag starts where the window is seen, even mid-motion.
-    let tiled = surface.is_tiled();
-    let title_bar = if filled || !interactive {
-        title_bar
-    } else {
-        let shared = shared.clone();
-        let stage = shared.stage.clone();
-        title_bar
-            .on_drag(move |ev, cx| drag_title(&shared, id, tiled, ev, cx))
-            .drag_at_press(move |_| stage.borrow().is_window_moving(id))
-    };
-
+    let bar = title_bar(surface);
+    let top = if bar > 0.0 { 0.0 } else { radius };
     let body = div()
         .key("content")
         .name("content")
@@ -296,13 +264,12 @@ pub(crate) fn window(
         .grow()
         .clip()
         .radii(Corners {
-            top_left: 0.0,
-            top_right: 0.0,
+            top_left: top,
+            top_right: top,
             bottom_left: radius,
             bottom_right: radius,
         })
         .child(content);
-
     let mut frame = div()
         .key(format!("window-{id}"))
         .name(if interactive {
@@ -330,21 +297,151 @@ pub(crate) fn window(
         .semantics({
             let name = window_name(surface);
             move |s: Semantics| s.label(name)
-        })
-        .child(title_bar)
-        .child(body)
-        .child(outline(radius, edge));
-    if !interactive {
-        return frame.child(buttons(id, false, shared, theme));
+        });
+    if bar > 0.0 {
+        let bar = title_bar_of(
+            surface,
+            rect,
+            focused,
+            interactive,
+            end,
+            layers,
+            shared,
+            theme,
+        );
+        frame = frame.child(bar);
     }
-    frame = focus_on_press(frame, id, live).child(drop_overlay(radius, layers.drop, theme));
-    if !filled {
+    let frame = frame.child(body).child(outline(radius, edge));
+    if !interactive {
+        return frame.child(buttons(surface, false, end, shared, theme));
+    }
+    let mut frame = moved_by_handles(frame, surface, shared);
+    frame = focus_on_press(frame, id, shared.live).child(drop_overlay(radius, layers.drop, theme));
+    if !surface.is_filled() {
         for edge in EDGES {
             frame = frame.child(handle(edge, id, shared));
         }
     }
-    // Last, so the buttons are above the resize handles where they meet.
-    frame.child(buttons(id, true, shared, theme))
+    // Last, so the buttons are above the resize handles where they meet,
+    // and above the content of a window whose app draws the bar.
+    frame.child(buttons(surface, true, end, shared, theme))
+}
+
+/// Live's title bar of `surface`: the title at the leading edge, after the
+/// buttons when they are at that end, cut with an ellipsis when longer than
+/// the room they leave (then the full title shows when it is hovered). It is
+/// a handle of the window ([`moved_by_handles`]).
+#[allow(clippy::too_many_arguments)]
+fn title_bar_of(
+    surface: &Surface,
+    rect: Rect,
+    focused: bool,
+    interactive: bool,
+    end: WindowButtons,
+    layers: Layers,
+    shared: &Shared,
+    theme: &Theme,
+) -> Element {
+    use livspeil_ui_layout::style::LengthPercentage;
+    let colors = theme.colors();
+    let title_color = if focused {
+        colors.text_primary
+    } else {
+        colors.text_tertiary
+    };
+    let attention = surface.wants_attention() && !focused;
+    let mut room = rect.width - 2.0 - TITLE_START - BUTTONS - BUTTON_GAP;
+    if attention {
+        room -= MARK + MARK_GAP;
+    }
+    let title = text(surface.title().to_owned())
+        .key("title")
+        .name("title")
+        .font_size(TITLE_SIZE)
+        .font_weight(TITLE_WEIGHT)
+        .text_color(title_color)
+        .truncate()
+        .grow();
+    let title = if interactive && cut(&shared.env, surface.title(), room) {
+        Tooltip::new(surface.title().to_owned()).attach(&shared.env, title)
+    } else {
+        title.hit_test(false)
+    };
+    let (start, finish) = match end {
+        WindowButtons::Trailing => (TITLE_START, BUTTONS + BUTTON_GAP),
+        WindowButtons::Leading => (BUTTONS + BUTTON_GAP, TITLE_START),
+    };
+    let mut bar = div()
+        .key("title-bar")
+        .name("title-bar")
+        .w_full()
+        .h(TITLE_BAR)
+        .flex_row()
+        .items_center()
+        .clip()
+        .style(move |s| {
+            s.flex_shrink = 0.0;
+            s.padding.left = LengthPercentage::length(start);
+            s.padding.right = LengthPercentage::length(finish);
+        });
+    if attention {
+        bar = bar.child(
+            div()
+                .key("attention")
+                .name("attention")
+                .layer(layers.marker)
+                .size(MARK, MARK)
+                .child(
+                    icon(ATTENTION_ICON)
+                        .key("bell")
+                        .size(MARK, MARK)
+                        .text_color(colors.text_secondary)
+                        .hit_test(false),
+                )
+                .hit_test(false)
+                .style(|s| {
+                    s.flex_shrink = 0.0;
+                    s.margin.right =
+                        livspeil_ui_layout::style::LengthPercentageAuto::length(MARK_GAP);
+                }),
+        );
+    }
+    let bar = bar.child(title);
+    if interactive {
+        bar.window_handle()
+    } else {
+        bar
+    }
+}
+
+/// `frame` as the window its handles are in: a press on a handle's empty
+/// space (Live's title bar, an app's toolbar) is the window's drag, and a
+/// double press fills it or restores it as arrange does. A filled window
+/// does not move; arrange restores it first. A tile follows the pointer and
+/// trades places with the tile it is dropped on. The drag starts where the
+/// window is seen, even mid-motion, which a press catches.
+fn moved_by_handles(frame: Element, surface: &Surface, shared: &Shared) -> Element {
+    let (id, live, tiled) = (surface.id(), shared.live, surface.is_tiled());
+    let moves = !surface.is_filled();
+    let frame = frame.on_window_request(move |request, cx| match request {
+        WindowRequest::Drag if moves => cx.drag_press(),
+        WindowRequest::Zoom => {
+            let _ = command(live, cx, Command::ToggleFill(id));
+        }
+        WindowRequest::Minimize => {
+            let _ = command(live, cx, Command::Minimize(id));
+        }
+        // An app closes its own window with a request of its own.
+        _ => {}
+    });
+    if !moves {
+        return frame;
+    }
+    let shared = shared.clone();
+    let stage = shared.stage.clone();
+    frame
+        .on_drag(move |ev, cx| drag_window(&shared, id, tiled, ev, cx))
+        .drag_at_press(move |_| stage.borrow().is_window_moving(id))
 }
 
 /// A fullscreen window: its content over all of `rect` (the output), on
@@ -453,13 +550,20 @@ fn drop_overlay(radius: f32, layer: Layer, theme: &Theme) -> Element {
         })
 }
 
-/// Arrange and close, at the right of the title bar. They are drawn over
-/// the frame after the resize handles, so where a corner meets a button
-/// the button takes the pointer.
-fn buttons(id: SurfaceId, interactive: bool, shared: &Shared, theme: &Theme) -> Element {
+/// Arrange and close, at the end `end` of the bar, close at the window's
+/// corner. They are drawn over the frame after the resize handles, so where
+/// a corner meets a button the button takes the pointer, and over the
+/// content of a window whose app draws the bar.
+fn buttons(
+    surface: &Surface,
+    interactive: bool,
+    end: WindowButtons,
+    shared: &Shared,
+    theme: &Theme,
+) -> Element {
     use livspeil_ui_layout::style::{Dimension, LengthPercentage, LengthPercentageAuto, Position};
     let colors = theme.colors();
-    let live = shared.live;
+    let (id, live, height) = (surface.id(), shared.live, buttons_height(surface));
     let arrange = button(
         "Arrange",
         arrange_glyph(colors.text_secondary),
@@ -491,25 +595,30 @@ fn buttons(id: SurfaceId, interactive: bool, shared: &Shared, theme: &Theme) -> 
             let _ = command(live, cx, Command::Close(id));
         }),
     );
-    div()
+    let row = div()
         .key("buttons")
         .name("buttons")
         .hit_test(false)
         .flex_row()
         .items_center()
         .gap(BUTTON_GAP)
-        .style(|s| {
+        .style(move |s| {
+            let zero = LengthPercentageAuto::length(0.0);
+            let margin = LengthPercentage::length(BUTTONS_END);
             s.position = Position::Absolute;
-            s.inset.top = LengthPercentageAuto::length(0.0);
-            s.inset.right = LengthPercentageAuto::length(0.0);
-            s.size.height = Dimension::length(TITLE_BAR);
-            s.padding.right = LengthPercentage::length(BUTTONS_END);
-        })
-        .child(arrange)
-        .child(close)
+            s.inset.top = zero;
+            s.size.height = Dimension::length(height);
+            match end {
+                WindowButtons::Trailing => (s.inset.right, s.padding.right) = (zero, margin),
+                WindowButtons::Leading => (s.inset.left, s.padding.left) = (zero, margin),
+            }
+        });
+    match end {
+        WindowButtons::Trailing => row.child(arrange).child(close),
+        WindowButtons::Leading => row.child(close).child(arrange),
+    }
 }
 
-/// The title bar of window `id` is dragged.
 /// A drag in the desktop's own space. The desktop may be drawn shrunk (a
 /// mode, A27) while the window under the pointer moves with the drag, so
 /// positions are mapped through the desktop element, never through the
@@ -542,7 +651,8 @@ impl DesktopDrag {
     }
 }
 
-fn drag_title(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &mut EventCx<'_>) {
+/// Window `id` is dragged by one of its handles.
+fn drag_window(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: &mut EventCx<'_>) {
     let live = shared.live;
     let drag = DesktopDrag::of(ev, cx);
     if ev.phase == DragPhase::Start {
@@ -877,12 +987,12 @@ fn watch_arrange(shared: &Shared, cx: &mut EventCx<'_>, id: SurfaceId, button: E
             } else {
                 shared.hover.set(Hover::Opened);
                 if let Some(anchor) = app.visual_bounds(button) {
-                    open_menu_on_rest(
-                        &shared.env,
-                        app,
-                        arrange_menu(app, shared.live, id),
-                        MenuAnchor::BelowTrailing(anchor),
-                    );
+                    // Its edge with the button's at the end they are at.
+                    let anchor = match shared.live.read(app).desktop().rules().window_buttons {
+                        WindowButtons::Trailing => MenuAnchor::BelowTrailing(anchor),
+                        WindowButtons::Leading => MenuAnchor::Below(anchor),
+                    };
+                    open_menu_on_rest(&shared.env, app, arrange_menu(app, shared.live, id), anchor);
                 }
             }
         }

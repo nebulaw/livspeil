@@ -148,6 +148,7 @@ fn b05_a_window_of_no_real_size_is_refused_and_nothing_changes() {
                 title: "x".into(),
                 app_id: "x".into(),
                 size: Size::new(w, h),
+                style: livspeil_desk::WindowStyle::Framed,
             },
         );
         assert_eq!(r, Err(Refused::InvalidGeometry));
@@ -166,6 +167,7 @@ fn b06_titles_and_app_ids_are_at_most_256_bytes() {
             title: "t".repeat(256),
             app_id: "a".repeat(256),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     ) {
         Ok(livspeil_desk::Reply::Opened(id)) => id,
@@ -213,6 +215,7 @@ fn b07_a_client_has_at_most_64_windows() {
             title: "one too many".into(),
             app_id: "x".into(),
             size: Size::new(300.0, 200.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     );
     assert_eq!(r, Err(Refused::TooManySurfaces(c)));
@@ -491,6 +494,7 @@ fn titled(
             title: title.into(),
             app_id: app_id.into(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     )? {
         livspeil_desk::Reply::Opened(id) => Ok(id),

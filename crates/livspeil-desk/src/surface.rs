@@ -17,6 +17,19 @@ pub enum Role {
     Window,
 }
 
+/// Who draws a window's bar (D126). More styles may come (an app that
+/// draws its own bar and buttons, A136), so a match needs a fallback.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum WindowStyle {
+    /// The desktop draws its title bar and buttons.
+    #[default]
+    Framed,
+    /// The app's content fills the window and its own toolbar is the bar:
+    /// the desktop draws only its buttons, over the toolbar's end.
+    Unified,
+}
+
 /// How a window is placed.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WindowState {
@@ -80,6 +93,7 @@ pub struct Surface {
     pub(crate) state: WindowState,
     pub(crate) title: String,
     pub(crate) app_id: String,
+    pub(crate) style: WindowStyle,
     pub(crate) menu: Option<MenuPlace>,
     pub(crate) attention: bool,
     pub(crate) closing: bool,
@@ -114,6 +128,12 @@ impl Surface {
     #[must_use]
     pub fn role(&self) -> Role {
         self.role
+    }
+
+    /// Who draws its bar: chosen by its app when it opened.
+    #[must_use]
+    pub fn style(&self) -> WindowStyle {
+        self.style
     }
 
     /// The layer it is in.

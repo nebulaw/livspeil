@@ -189,6 +189,7 @@ impl Fx {
             title: format!("{app} {}", self.desk.stack().count() + 1),
             app_id: app.to_owned(),
             size: DeskSize::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         };
         let Ok(Reply::Opened(id)) = self.desk.request(client, request) else {
             panic!("no window");

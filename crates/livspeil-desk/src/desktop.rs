@@ -15,7 +15,7 @@ use crate::id::{ClientId, Handle, Slab, SurfaceId};
 use crate::layer::{Layer, LayerId, LayerKind, default_stack};
 use crate::places::Places;
 use crate::rules::{Actions, OpenPosition, Placement, Rules};
-use crate::surface::{MenuPlace, Role, Surface, WindowState};
+use crate::surface::{MenuPlace, Role, Surface, WindowState, WindowStyle};
 use crate::text::clean_text;
 use crate::workspace::{Layout, Workspace, WorkspaceId};
 
@@ -235,7 +235,8 @@ impl Desktop {
 
     /// Replace the window rules. They apply to windows as they open and as
     /// their titles and application ids change, not to windows already
-    /// open. Returns what in them cannot apply here (layers that do not
+    /// open; where the windows' buttons are changes every window, which is
+    /// told ([`Event::Changed`]). Returns what in them cannot apply here (layers that do not
     /// exist or hold no windows).
     pub fn set_rules(&mut self, rules: Rules) -> Vec<String> {
         let problems = rules
@@ -250,7 +251,15 @@ impl Desktop {
             })
             .map(|name| format!("no window layer is called `{name}`"))
             .collect();
+        let redrawn = rules.window_buttons != self.rules.window_buttons;
         self.rules = rules;
+        // Every window's buttons moved to the other end of its bar.
+        if redrawn {
+            let windows: Vec<SurfaceId> = self.surfaces.iter().map(|(id, _)| id).collect();
+            for id in windows {
+                self.emit(Event::Changed(id));
+            }
+        }
         problems
     }
 
@@ -585,8 +594,9 @@ impl Desktop {
                 title,
                 app_id,
                 size,
+                style,
             } => {
-                let (id, may_focus) = self.open_window(client, title, app_id, *size)?;
+                let (id, may_focus) = self.open_window(client, title, app_id, *size, *style)?;
                 opened = Some((id, may_focus));
                 Reply::Opened(id)
             }
@@ -743,6 +753,7 @@ impl Desktop {
         title: &str,
         app_id: &str,
         size: Size,
+        style: WindowStyle,
     ) -> Result<(SurfaceId, bool), Refused> {
         check_text(title)?;
         check_text(app_id)?;
@@ -802,6 +813,7 @@ impl Desktop {
                 },
                 title,
                 app_id,
+                style,
                 menu: None,
                 attention: false,
                 closing: false,

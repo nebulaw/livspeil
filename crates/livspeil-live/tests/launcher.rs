@@ -63,6 +63,7 @@ impl Client for KeyLog {
             title: "Keys".into(),
             app_id: "test.keys".into(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 
@@ -745,6 +746,7 @@ impl Client for Probe {
             title: "Probe".into(),
             app_id: "test.probe".into(),
             size: Size::new(400.0, 300.0),
+            style: livspeil_desk::WindowStyle::Framed,
         });
     }
 

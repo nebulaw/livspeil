@@ -58,7 +58,8 @@ use livspeil_ui_core::{
 use livspeil_ui_theme::Theme;
 
 use crate::client::{Client, ClientEvent, Configure, Outbox};
-use crate::frame::TITLE_BAR;
+use crate::frame::bar_height;
+
 use crate::live::{Live, OverlayLayer, Popup, PopupOver};
 use crate::log_text::command_for_log;
 use crate::no_room::no_room_notice;
@@ -68,6 +69,10 @@ pub use crate::pictures::{
     Counts, MemoryFault, Pictures, PicturesReport, Store, Withheld, WithheldCounts,
 };
 pub use livspeil_floor::server;
+
+/// The style of a Wayland client's window: Live draws its bar (until the
+/// Client style, A136).
+const STYLE: livspeil_desk::WindowStyle = livspeil_desk::WindowStyle::Framed;
 
 /// Programs started for the nested desktop (clones share them). They end with
 /// it, asked first ([`Nested`]'s drop).
@@ -1317,11 +1322,12 @@ impl Client for Wayland {
                     }
                     self.waiting.insert(window);
                     #[allow(clippy::cast_precision_loss)]
-                    let size = Size::new(size.0 as f32, size.1 as f32 + TITLE_BAR);
+                    let size = Size::new(size.0 as f32, size.1 as f32 + bar_height(STYLE));
                     let request = Request::OpenWindow {
                         title: fit(title),
                         app_id: fit(app_id),
                         size,
+                        style: STYLE,
                     };
                     self.send(out, request, Sent::Open(window));
                     // One window per round, so answers match.
@@ -1375,7 +1381,7 @@ impl Client for Wayland {
                     // The content's size; the desk's rect has the title bar.
                     if let Some(&surface) = self.windows.get(&window) {
                         #[allow(clippy::cast_precision_loss)]
-                        let size = Size::new(size.0 as f32, size.1 as f32 + TITLE_BAR);
+                        let size = Size::new(size.0 as f32, size.1 as f32 + bar_height(STYLE));
                         self.send(out, Request::AskSize { surface, size }, Sent::Other);
                     }
                 }

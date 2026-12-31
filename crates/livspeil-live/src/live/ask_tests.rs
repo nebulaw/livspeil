@@ -27,6 +27,7 @@ impl Client for Hears {
                 title: title.into(),
                 app_id: "test.hears".into(),
                 size: window(400.0, 300.0),
+                style: livspeil_desk::WindowStyle::Framed,
             });
         }
     }

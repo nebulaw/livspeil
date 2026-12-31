@@ -37,6 +37,7 @@ pub fn open(d: &mut Desktop, c: ClientId, title: &str, w: f32, h: f32) -> Surfac
             title: title.to_owned(),
             app_id: format!("test.{title}"),
             size: Size::new(w, h),
+            style: livspeil_desk::WindowStyle::Framed,
         },
     ) {
         Ok(Reply::Opened(id)) => id,
@@ -98,6 +99,7 @@ pub fn fill_tiles(d: &mut Desktop) -> Vec<SurfaceId> {
                 title: format!("tile {}", opened.len()),
                 app_id: "test.tile".into(),
                 size: Size::new(400.0, 300.0),
+                style: livspeil_desk::WindowStyle::Framed,
             },
         ) {
             Ok(Reply::Opened(id)) => opened.push(id),

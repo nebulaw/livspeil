@@ -115,6 +115,9 @@ arrange_menu_delay = 0.7
 remember_size = true
 open_position = "centre"
 
+[window]
+buttons = "trailing"
+
 [[rule]]
 match = { app_id = "terminal" }
 state = "tiled"
@@ -132,6 +135,7 @@ layer = "pinned"
 | `arrange_menu_delay` | seconds                                      | `0.7`      | How long the pointer rests on a window's arrange button before its menu opens.                                                 |
 | `remember_size`      | bool                                         | `true`     | A window opens at its app's last floating size.                                                                                |
 | `open_position`      | `"centre"` (or `"center"`) or `"remembered"` | `"centre"` | Where a floating window opens: centred, or where its app's window last floated.                                                |
+| `window.buttons`     | `"trailing"` or `"leading"`                  | `"trailing"` | Which end of every window's bar has arrange and close: the end, or the start (D126). In a window whose app draws the bar (Settings), the app keeps that corner free. |
 | `[[rule]]`           | table, at most 256                           | none       | One rule; every matching rule applies, in file order, a later one winning.                                                     |
 | `rule.match`         | ``app_id`, `title``                          | none       | What a window must match: `app_id`, `title` or both, each exact text where `*` is any run of characters and `?` one character. |
 | `rule.state`         | `"floating"`, `"tiled"` or `"filled"`        | none       | How the window opens.                                                                                                          |

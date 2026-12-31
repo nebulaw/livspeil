@@ -69,8 +69,8 @@ pub use layer::{Layer, LayerId, LayerKind};
 pub use places::Places;
 pub use rules::{
     ARRANGE_MENU_DELAY, Actions, Match, OpenPosition, Pattern, Placement, RULES_FILE, Rule, Rules,
-    RulesError,
+    RulesError, WindowButtons,
 };
-pub use surface::{MenuPlace, Role, Surface, WindowState};
+pub use surface::{MenuPlace, Role, Surface, WindowState, WindowStyle};
 pub use text::clean_text;
 pub use workspace::{Layout, Workspace, WorkspaceId};
