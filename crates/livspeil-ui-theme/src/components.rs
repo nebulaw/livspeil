@@ -469,6 +469,8 @@ component_styles! {
         sheet_width: f32 = 440.0, 200.0 to 1200.0;
         /// Width of the labels before a sheet's fields.
         sheet_label_width: f32 = 110.0, 0.0 to 400.0;
+        /// Width of About's list of exports to import.
+        import_width: f32 = 300.0, 160.0 to 1200.0;
     }
 }
 

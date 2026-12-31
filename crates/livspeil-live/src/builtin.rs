@@ -81,6 +81,11 @@ impl<'a> Home<'a> {
         self.app.own(self.owner, entity);
     }
 
+    /// Live, to tell the person something through its notices.
+    pub(crate) fn live(&self) -> Model<Live> {
+        self.poke.live
+    }
+
     /// Notified each time the settings files were read again after a change
     /// (by anyone: the app, a text editor, the command), once Live applied
     /// it: a view that shows settings watches it.

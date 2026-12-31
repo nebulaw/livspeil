@@ -981,10 +981,12 @@ The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
 edit's unit tests S08 and S38) and the checked writer with the files' real
 parsers (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S39 and
 S40, S18 a unit test in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to
-3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36, S41, S44
-and S45, `tests/goldens.rs` S30 to S32, S37, S42 and S46; the key
+3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36, S41, S44,
+S45, S65, S66, S68 and S69, `tests/goldens.rs` S30 to S32, S37, S42, S46 and
+S67; the key
 recorder's S43 in `crates/livspeil-ui-widgets/tests/settings_controls.rs`),
-`specs/desk.md` 5d, 4. Files are in
+`specs/desk.md` 5d, 4. Exports, import and resetting everything
+(`tests/settings_exports.rs` S60 to S64). Files are in
 temporary folders, never the owner's.
 
 | Id | Case | Expected |
@@ -996,7 +998,7 @@ temporary folders, never the owner's.
 | S05 | Every choice and number | The default is offered and inside the range; options are unique; the range is whole steps; ticks are inside it |
 | S06 | Where each setting applies (`Setting::applies_in`) | `seat.toml`'s only in the session; what is not built in no host and in no file; the rest in every host |
 | S07 | Every setting; every pane of the seat or the services | In exactly one pane; the pane says why a window cannot apply it |
-| S08 | Editing one key in a text: a new key, a replaced value with a comment, an inline table, a value in the way, a commented table emptied, a value of another kind | Its tables are made and removed with it; the comment stays; edited in place; refused, naming what is in the way; the table stays; refused |
+| S08 | Editing one key in a text: a new key, a replaced value with a comment, an inline table, a value in the way, a commented table emptied, a value of another kind, a key reset under a comment of its own line | Its tables are made and removed with it; the comment stays; edited in place; refused, naming what is in the way; the table stays; refused; the comment stays, above what follows |
 | S10 | Every stored setting written with its default, the ends of its range and every option, through the writer | The file's own parser accepts it, it reads back as written, and reset leaves an empty file |
 | S11 | Every default written out by hand | Its file does the same as with no key (motion's `interrupt` aside, see S17) |
 | S12 | A change to a file the person wrote, then reset | Their other keys, order and comments stay; reset removes only its key |
@@ -1034,6 +1036,14 @@ temporary folders, never the owner's.
 | S44 | Keyboard in the demo: Fill or restore's keys clicked and Option-G pressed; the watcher's change applied; then Option-Q pressed for it | Listed by its words; `keymap.toml` binds `alt-g` to `desk.fill` and `alt-f` to `none`, and the app's keymap does too; Option-Q is refused, the row saying Close has these keys, the file as it was and the keycap back at Option-G |
 | S45 | Close's keys removed with Backspace; its reset; then a file of the person's with a changed Fill, and Restore Defaults | `alt-q = "none"` and "Not set"; reset leaves nothing; Restore Defaults removes the change and keeps the person's own binding and its comment |
 | S46 | Golden: Keyboard with Fill changed and Minimise recording, dark and light | The groups, each action by its words, Fill's reset button, Minimise's keycap asking for keys (`settings-shortcuts-{dark,light}.png`) |
+| S60 | An export of the person's files (comments, keys Settings does not own, a file not there); another in the same second | Every file's text as it is, keyed by its place in the settings folder, a missing file empty; named by the time, the second one `-2` |
+| S61 | That export imported over other files; then the backup it made imported | Every file as exported; a backup named `-backup` was made first, and importing it gives the files back as they were |
+| S62 | An export whose `motion.toml` its parser refuses; a file that is no export | Refused in the parser's words, naming `motion.toml`; no file written, no backup made; the other names the place that is not a settings file |
+| S63 | Reset everything over the person's files; then over a file with a mistake | Every key the schema owns gone, rules and shortcuts too; their comment on its own line and a key Settings does not own stay; a backup first, which undoes it; a file with a mistake refuses it and nothing is written |
+| S64 | Exports and backups in the folder | Listed newest first, each with its time and whether it is a backup |
+| S65 | About | It shows the release as the release commands name it (`Eden 0.1.20`, from the workspace's `Cargo.toml`) |
+| S66 | Export, Import… and a choice, Reset All Settings… and its confirmation; then an export with a refused file | A toast names the export; the import writes the file and its toast says which backup undoes it; the reset keeps the comment and makes another backup; the refused one opens a dialog naming `motion.toml` and writes nothing |
+| S67 | Golden: About, dark and light; the import popover; the reset's confirmation | `settings-about-{dark,light}.png`, `settings-about-import.png`, `settings-about-reset.png` |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

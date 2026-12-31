@@ -85,6 +85,7 @@ pub mod session_host;
 #[cfg(target_os = "linux")]
 pub mod session_input;
 pub mod settings;
+pub mod settings_exports;
 pub mod settings_store;
 mod stage;
 #[cfg(target_os = "linux")]

@@ -692,6 +692,10 @@ pub struct Saved {
     /// The recent log, oldest first.
     pub log: Vec<SavedLine>,
 }
+impl Saved {
+    /// What a person reads for it: when it was made ("1 Jan 2027, 10:30"), or its file's name.
+    pub fn title(&self) -> String;
+}
 
 /// One report as it was.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -1452,6 +1456,74 @@ pub const STATE_FILE: &str = "settings.toml";
 pub fn builtin(store: SettingsStore, state: Option<PathBuf>) -> Builtin;
 ```
 
+## `settings_exports`
+
+```rust
+/// The folder exports are kept in, next to the Settings app's state.
+pub const EXPORTS: &str = "exports";
+
+/// Why an export was made.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Made {
+    /// The person asked for it.
+    Export,
+    /// Before an import or a reset, to undo it with.
+    Backup,
+}
+
+/// An export found in the folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Saved {
+    /// Where it is.
+    pub path: PathBuf,
+    /// Why it was made, as its name says.
+    pub made: Made,
+    /// When, as its name says; `None` for a name Livspeil did not give.
+    pub when: Option<DateTime>,
+}
+impl Saved {
+    /// What a person reads for it: when it was made ("1 Jan 2027, 10:30"), or its file's name.
+    pub fn title(&self) -> String;
+}
+
+/// Why an export could not be made, read or imported, or the files reset.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ExportError {
+    /// The chosen file is not an export.
+    NotAnExport {
+        /// Its name.
+        name: String,
+        /// What is wrong, in its parser's words.
+        why: String,
+    },
+    /// A settings file in the export is refused by its own parser: the parser's words, the file named.
+    Refused(String),
+    /// A settings file could not be read, checked or written.
+    Store(StoreError),
+    /// The export could not be written: the system's words.
+    Write(String),
+}
+// impl Display, Error, From
+
+/// The exports of the files of one store, in one folder.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Exports { /* private fields */ }
+impl Exports {
+    /// The exports of `store`'s files, kept in `folder`.
+    pub fn new(store: SettingsStore, folder: PathBuf) -> Self;
+    /// The folder they are kept in.
+    pub fn folder(&self) -> &Path;
+    /// Write an export of every settings file as it is now, named by `at`, the local time; where it is.
+    pub fn export(&self, made: Made, at: DateTime) -> Result<PathBuf, ExportError>;
+    /// The exports and backups in the folder, the newest first.
+    pub fn list(&self) -> Vec<Saved>;
+    /// Write every file of the export at `path`, after a backup of the files as they are, made at `at`; the backup's path.
+    pub fn import(&self, path: &Path, at: DateTime) -> Result<PathBuf, ExportError>;
+    /// Remove every key the schema owns from every file (lists among them), after a backup of the files as they are, made at `at`; the backup's path.
+    pub fn reset_all(&self, at: DateTime) -> Result<PathBuf, ExportError>;
+}
+```
+
 ## `settings_store`
 
 ```rust
@@ -1490,6 +1562,12 @@ impl SettingsStore {
     pub fn write(&self, setting: &Setting, value: &Value) -> Result<(), StoreError>;
     /// Remove the setting's key from its file: its default again.
     pub fn reset(&self, setting: &Setting) -> Result<(), StoreError>;
+    /// What resetting everything writes: each file whose folder is known and whose text changes when every key the schema owns is removed (lists among them), with that text.
+    pub fn defaults(&self) -> Result<Vec<(File, String)>, StoreError>;
+    /// Put `text` in `file` whole, if the file's parser accepts it, atomically: what an import writes.
+    pub fn replace(&self, file: File, text: &str) -> Result<(), StoreError>;
+    /// The text of `file` now, empty when it is not there.
+    pub fn text_of(&self, file: File) -> Result<String, StoreError>;
 }
 
 /// Whether `file`'s own parser accepts `text`; its mistake otherwise, the file named once, as the notice of D100 words it.

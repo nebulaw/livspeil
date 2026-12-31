@@ -425,6 +425,7 @@ is `row_radius` plus the space around the rows.
 | `components.settings.row_inset`        | 0 to 100      | 14       | How far a row's text starts in from its group's edge.                                |
 | `components.settings.sheet_width`      | 200 to 1200   | 440      | Width of a sheet (a window rule's).                                                  |
 | `components.settings.sheet_label_width` | 0 to 400      | 110      | Width of the labels before a sheet's fields.                                         |
+| `components.settings.import_width`     | 160 to 1200   | 300      | Width of About's list of exports to import.                                          |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

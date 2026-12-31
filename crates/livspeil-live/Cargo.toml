@@ -36,6 +36,8 @@ livspeil-ui-paint = { path = "../livspeil-ui-paint" }
 livspeil-ui-text = { path = "../livspeil-ui-text" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
+# The local time an export of the settings is named by.
+jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 # Saved states of the Debug mode and `seat.toml`.
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2.2", default-features = false, features = ["std", "parse", "display", "serde"] }

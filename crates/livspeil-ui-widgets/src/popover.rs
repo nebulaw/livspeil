@@ -201,6 +201,12 @@ impl Popover {
         self
     }
 
+    /// [`Popover::size`] for a popover already made: before it opens, for
+    /// content whose size is known only then (a list of what is found).
+    pub fn set_size(&mut self, w: f32, h: f32) {
+        self.size = Vec2::new(w, h);
+    }
+
     /// Accessible name of the panel.
     #[must_use]
     pub fn label(mut self, l: impl Into<SharedString>) -> Self {

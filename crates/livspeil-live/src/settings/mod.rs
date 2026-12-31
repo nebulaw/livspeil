@@ -20,6 +20,7 @@
 
 mod about;
 mod accent;
+mod archive;
 mod bindings;
 mod controls;
 mod format;

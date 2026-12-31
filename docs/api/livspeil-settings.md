@@ -123,6 +123,10 @@ impl File {
     ];
     /// The file's name.
     pub const fn name(self) -> &'static str;
+    /// Where the file is in Livspeil's settings folder (`desk/seat.toml`): how an export names it.
+    pub const fn path(self) -> &'static str;
+    /// The file at `path` in the settings folder ([`File::path`]).
+    pub fn at(path: &str) -> Option<File>;
 }
 
 /// The groups of the sidebar, in order.

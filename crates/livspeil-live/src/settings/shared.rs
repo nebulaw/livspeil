@@ -15,6 +15,7 @@ use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_widgets::{Env, ScrollView, TextField};
 
 use super::accent::Colour;
+use super::archive::Archive;
 use super::controls::Controls;
 use super::nav::Nav;
 use super::rules::RulesUi;
@@ -42,6 +43,8 @@ pub(super) struct Shared {
     pub(super) colour: Colour,
     pub(super) rules: RulesUi,
     pub(super) shortcuts: Rc<Shortcuts>,
+    /// Export, import and resetting everything.
+    pub(super) archive: Archive,
     /// The window's title its client is to send, when it changed.
     pub(super) title: Rc<RefCell<Option<String>>>,
     pub(super) poke: Poke,

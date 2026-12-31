@@ -196,6 +196,9 @@ pub(crate) enum Topic {
     Rules,
     /// A settings file (named) could not be applied (D100).
     Settings(&'static str),
+    /// The settings files were exported, imported or reset (Settings,
+    /// About).
+    Exports,
     /// There is no room for a window in the memory apps may have (A77, A93).
     /// Only the Floor, which is Linux only, tells it.
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -214,7 +217,7 @@ impl Topic {
             Topic::TilesFull => "filled/bx-layout",
             Topic::Workspaces => "filled/bx-layers",
             Topic::Clients => "filled/bx-windows",
-            Topic::Rules | Topic::Settings(_) => "filled/bx-file-cog",
+            Topic::Rules | Topic::Settings(_) | Topic::Exports => "filled/bx-file-cog",
             Topic::Memory => "filled/bx-circuit-board",
         }
     }

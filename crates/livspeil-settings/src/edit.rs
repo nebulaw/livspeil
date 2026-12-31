@@ -116,24 +116,38 @@ pub fn set(text: &str, setting: &Setting, value: &Value) -> Result<String, EditE
 }
 
 /// `text` without the setting's key (and its mirrors): its default again.
-/// A table left empty goes too, unless it carries a comment.
+/// A list goes whole (no window rules, no shortcuts of the person's). A
+/// comment on the key's line goes with it; one on lines of its own above
+/// stays, above what follows. A table left empty goes too, unless it
+/// carries a comment.
 ///
 /// # Errors
-/// The text is not TOML, or the setting is not stored or not one value.
+/// The text is not TOML, or no file stores the setting.
 pub fn reset(text: &str, setting: &Setting) -> Result<String, EditError> {
-    stored(setting)?;
+    placed(setting)?;
     let mut document = parse(text)?;
     for path in paths(setting) {
-        remove(document.as_table_mut(), path);
+        if let Some(words) = remove(document.as_table_mut(), path) {
+            // Nothing follows in its table: the words end the file.
+            let trailing = document.trailing().as_str().unwrap_or_default();
+            let trailing = format!("{trailing}{words}");
+            document.set_trailing(trailing);
+        }
     }
     Ok(document.to_string())
 }
 
-/// The setting's default, if a file stores it as one value.
-fn stored(setting: &Setting) -> Result<Value, EditError> {
+/// Whether a file stores the setting, at a place of its own.
+fn placed(setting: &Setting) -> Result<(), EditError> {
     if setting.file.is_none() || setting.path.is_empty() {
         return Err(EditError::NotStored { key: setting.key });
     }
+    Ok(())
+}
+
+/// The setting's default, if a file stores it as one value.
+fn stored(setting: &Setting) -> Result<Value, EditError> {
+    placed(setting)?;
     setting
         .default_value()
         .ok_or(EditError::NotEditable { key: setting.key })
@@ -496,26 +510,74 @@ fn put(
 }
 
 /// Remove the value at `path`, and the tables it leaves empty that carry
-/// no comment.
-fn remove(table: &mut dyn TableLike, path: &[&str]) {
+/// no comment. The comment on lines of their own above it moves above what
+/// follows it; with nothing after it in its table, those words are
+/// returned.
+fn remove(table: &mut dyn TableLike, path: &[&str]) -> Option<String> {
     match path {
-        [] => {}
+        [] => None,
         [last] => {
+            let above = comment_above(table, last);
+            let next = table
+                .iter()
+                .map(|(k, _)| k)
+                .skip_while(|k| k != last)
+                .nth(1);
+            let next = next.map(str::to_owned);
             table.remove(last);
+            match next {
+                Some(next) => {
+                    keep_above(table, &next, &above?);
+                    None
+                }
+                None => above,
+            }
         }
         [first, rest @ ..] => {
-            let Some(item) = table.get_mut(first) else {
-                return;
-            };
-            let Some(child) = item.as_table_like_mut() else {
-                return;
-            };
-            remove(child, rest);
+            let item = table.get_mut(first)?;
+            let child = item.as_table_like_mut()?;
+            let left = remove(child, rest);
             let empty = child.is_empty();
             if empty && !commented(item) {
                 table.remove(first);
             }
+            left
         }
+    }
+}
+
+/// The lines above `key` in `table` if a comment is among them: the
+/// person's words on lines of their own, which stay when the key goes.
+fn comment_above(table: &dyn TableLike, key: &str) -> Option<String> {
+    let decor = match table.get(key)? {
+        Item::Table(table) => table.decor(),
+        Item::ArrayOfTables(_) | Item::None => return None,
+        Item::Value(_) => table.key(key)?.leaf_decor(),
+    };
+    let prefix = decor.prefix()?.as_str()?;
+    prefix.contains('#').then(|| prefix.to_owned())
+}
+
+/// Put `above` before what is above `key` in `table`.
+fn keep_above(table: &mut dyn TableLike, key: &str, above: &str) {
+    let prepend = |decor: &mut Decor| {
+        let own = decor.prefix().and_then(|p| p.as_str()).unwrap_or_default();
+        let joined = format!("{above}{own}");
+        decor.set_prefix(joined);
+    };
+    match table.get_mut(key) {
+        Some(Item::Table(child)) => prepend(child.decor_mut()),
+        Some(Item::ArrayOfTables(array)) => {
+            if let Some(first) = array.get_mut(0) {
+                prepend(first.decor_mut());
+            }
+        }
+        Some(Item::Value(_)) => {
+            if let Some(mut found) = table.key_mut(key) {
+                prepend(found.leaf_decor_mut());
+            }
+        }
+        Some(Item::None) | None => {}
     }
 }
 
@@ -713,6 +775,15 @@ mod tests {
             set("rule = 3\n", &RULES, &Value::List(vec![rule("a", "tiled")])),
             Err(EditError::Misplaced { .. })
         ));
+    }
+
+    #[test]
+    fn s08_a_comment_on_lines_of_its_own_stays_when_the_key_goes() {
+        let text = "[overrides.windows]\n# mine\nspeed = 2 # quick\nother = 1\n";
+        assert_eq!(
+            reset(text, &SPEED).unwrap(),
+            "[overrides.windows]\n# mine\nother = 1\n"
+        );
     }
 
     #[test]

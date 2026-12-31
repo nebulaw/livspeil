@@ -634,6 +634,10 @@ impl Product {
     /// This product raised by `raise`.
     pub fn raised(&self, raise: &Raise) -> Result<Product, ReleaseError>;
 }
+impl Product {
+    /// The name and version a workspace's `Cargo.toml` gives Livspeil, as the release commands read them: what a build of it is.
+    pub fn of_workspace(cargo_toml: &str) -> Result<Product, String>;
+}
 // impl Display
 
 /// The name of a stage, such as "Eden": 1 to 40 letters, digits, spaces and hyphens, starting with a letter and not ending in a space.

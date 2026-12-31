@@ -476,9 +476,36 @@ A134); the cases are section S of `docs/test-plan.md`.
    Defaults every one, keeping the person's other bindings. The file
    changes a shortcut by binding the new keys to the action and its
    default keys to `none`, which takes them from it. Keys another action
-   has are refused, and the row says which action has them. About
-   shows the version, the host and the settings folder until A132. The
+   has are refused, and the row says which action has them. The
    manta's menu has "Settings…" above Log out.
+
+   About (A132, `livspeil_live::settings_exports`): the release with its
+   stage's name ("Eden 0.1.21"), read from the workspace's `Cargo.toml`
+   as the release commands read it; the host; the settings folder; and the
+   person's settings as files. There is no file chooser in Live, so
+   exports are kept in one folder, `exports` next to the app's state
+   (`~/.local/state/livspeil/exports`), which About names with a button
+   that copies its path.
+   - **Export** writes one TOML file holding every settings file's text
+     as it is, comments and all: one table for each, keyed by its path in
+     the settings folder (`["ui/theme.toml"]`, its `text`), named by the
+     local time (`settings-2027-01-01-103012.toml`).
+   - **Import** opens a popover listing the exports and backups there,
+     the newest first (the eight newest). Choosing one gives every file in
+     it to its own parser (the store's) before anything is written: one
+     refused file refuses it all, and a dialog names it in the parser's
+     words. Then each is written atomically through the store, and the
+     watcher applies them as any change.
+   - **Reset everything** asks first (a dialog that says what changes),
+     then removes every key the schema owns through each setting's reset,
+     lists among them (no window rules, no shortcuts of the person's).
+     Keys the schema does not own stay, and so do comments on lines of
+     their own (above what follows, or at the end of the file); a file
+     with a mistake refuses it, and nothing is written.
+   - **Undo is an import.** Before an import or a reset writes anything,
+     the files as they are are exported as a backup (its name ends in
+     `-backup`); the toast after says which, and importing it undoes it.
+     There is no second undo path.
 5. **New widgets in the kit**, each with its sizes as a component style:
    a slider's tick marks and end labels, a stepper, colour swatches, a key
    recorder, and the sidebar's list of panes with search.

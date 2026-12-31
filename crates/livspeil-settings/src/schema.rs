@@ -43,6 +43,25 @@ impl File {
             File::Keymap => "keymap.toml",
         }
     }
+
+    /// Where the file is in Livspeil's settings folder (`desk/seat.toml`):
+    /// how an export names it.
+    #[must_use]
+    pub const fn path(self) -> &'static str {
+        match self {
+            File::Seat => "desk/seat.toml",
+            File::Rules => "desk/rules.toml",
+            File::Theme => "ui/theme.toml",
+            File::Motion => "ui/motion.toml",
+            File::Keymap => "ui/keymap.toml",
+        }
+    }
+
+    /// The file at `path` in the settings folder ([`File::path`]).
+    #[must_use]
+    pub fn at(path: &str) -> Option<File> {
+        File::ALL.into_iter().find(|file| file.path() == path)
+    }
 }
 
 /// A way Livspeil runs, as Live's `HostMode` names it (this crate cannot

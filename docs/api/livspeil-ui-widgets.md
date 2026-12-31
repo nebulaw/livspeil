@@ -930,6 +930,8 @@ impl Popover {
     pub fn placement(mut self, p: Placement) -> Self;
     /// Panel size.
     pub fn size(mut self, w: f32, h: f32) -> Self;
+    /// [`Popover::size`] for a popover already made: before it opens, for content whose size is known only then (a list of what is found).
+    pub fn set_size(&mut self, w: f32, h: f32);
     /// Accessible name of the panel.
     pub fn label(mut self, l: impl Into<SharedString>) -> Self;
     /// Called after the popover closed (by any means).

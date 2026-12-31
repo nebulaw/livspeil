@@ -19,7 +19,7 @@ use std::io::ErrorKind;
 use std::path::PathBuf;
 
 use livspeil_desk::Rules;
-use livspeil_settings::{EditError, File, Host, Setting, Value};
+use livspeil_settings::{EditError, File, Host, Setting, Value, settings};
 use livspeil_ui_core::{KEYMAP_FILE, Keymap};
 use livspeil_ui_theme::{MOTION_FILE, MotionConfig, THEME_FILE, Theme};
 
@@ -134,6 +134,61 @@ impl SettingsStore {
         self.change(setting, |text| livspeil_settings::reset(text, setting))
     }
 
+    /// What resetting everything writes: each file whose folder is known
+    /// and whose text changes when every key the schema owns is removed
+    /// (lists among them), with that text. The person's other keys and
+    /// comments stay. Every file is edited and checked before anything is
+    /// written, so a file with a mistake refuses it all; the caller writes
+    /// each with [`SettingsStore::replace`].
+    ///
+    /// # Errors
+    /// A file has a mistake ([`StoreError::Broken`]), is not TOML, or
+    /// cannot be read.
+    pub fn defaults(&self) -> Result<Vec<(File, String)>, StoreError> {
+        let mut changed = Vec::new();
+        for file in File::ALL.into_iter().filter(|f| self.path(*f).is_some()) {
+            let text = self.text_of(file)?;
+            check(file, &text).map_err(StoreError::Broken)?;
+            let owned = settings().filter(|s| s.file == Some(file) && !s.path.is_empty());
+            let mut new = text.clone();
+            for setting in owned {
+                new = livspeil_settings::reset(&new, setting)?;
+            }
+            if new != text {
+                check(file, &new).map_err(StoreError::Refused)?;
+                changed.push((file, new));
+            }
+        }
+        Ok(changed)
+    }
+
+    /// Put `text` in `file` whole, if the file's parser accepts it,
+    /// atomically: what an import writes.
+    ///
+    /// # Errors
+    /// The parser refuses it ([`StoreError::Refused`], the file as it
+    /// was), or it cannot be written.
+    pub fn replace(&self, file: File, text: &str) -> Result<(), StoreError> {
+        check(file, text).map_err(StoreError::Refused)?;
+        self.put(file, text)
+    }
+
+    /// The text of `file` now, empty when it is not there.
+    ///
+    /// # Errors
+    /// No folder is known for it, or it cannot be read.
+    pub fn text_of(&self, file: File) -> Result<String, StoreError> {
+        let path = self.path(file).ok_or(StoreError::Nowhere(file))?;
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(String::new()),
+            Err(e) => Err(StoreError::Io {
+                file,
+                error: e.to_string(),
+            }),
+        }
+    }
+
     /// Edit the setting's file with `edit`, and write the result if its
     /// parser accepts it and it changed.
     fn change(
@@ -148,8 +203,13 @@ impl SettingsStore {
             return Ok(());
         }
         check(file, &new).map_err(StoreError::Refused)?;
+        self.put(file, &new)
+    }
+
+    /// Write `text`, checked already, to `file` atomically.
+    fn put(&self, file: File, text: &str) -> Result<(), StoreError> {
         let path = self.path(file).ok_or(StoreError::Nowhere(file))?;
-        livspeil_state_file::write_atomically(&path, &new).map_err(|e| StoreError::Io {
+        livspeil_state_file::write_atomically(&path, text).map_err(|e| StoreError::Io {
             file,
             error: e.to_string(),
         })
@@ -160,15 +220,7 @@ impl SettingsStore {
         let file = setting
             .file
             .ok_or(EditError::NotStored { key: setting.key })?;
-        let path = self.path(file).ok_or(StoreError::Nowhere(file))?;
-        match std::fs::read_to_string(&path) {
-            Ok(text) => Ok((file, text)),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok((file, String::new())),
-            Err(e) => Err(StoreError::Io {
-                file,
-                error: e.to_string(),
-            }),
-        }
+        Ok((file, self.text_of(file)?))
     }
 }
 

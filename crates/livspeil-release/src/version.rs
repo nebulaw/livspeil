@@ -148,6 +148,18 @@ pub struct Product {
     pub version: Version,
 }
 
+impl Product {
+    /// The name and version a workspace's `Cargo.toml` gives Livspeil, as
+    /// the release commands read them: what a build of it is.
+    ///
+    /// # Errors
+    ///
+    /// The text is not TOML, or does not have both.
+    pub fn of_workspace(cargo_toml: &str) -> Result<Product, String> {
+        crate::cargo_files::product(cargo_toml)
+    }
+}
+
 impl fmt::Display for Product {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{} {}", self.name, self.version)

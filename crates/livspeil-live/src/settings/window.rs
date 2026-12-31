@@ -15,6 +15,7 @@ use livspeil_ui_core::{
 use livspeil_ui_widgets::{ScrollView, TextField};
 
 use super::accent::Colour;
+use super::archive::Archive;
 use super::controls::Controls;
 use super::nav::Nav;
 use super::pane::column;
@@ -25,6 +26,7 @@ use super::sidebar::{list, list_view, search_field, sidebar};
 use super::toolbar::Toolbar;
 use super::values::Values;
 use crate::builtin::Home;
+use crate::settings_exports::{EXPORTS, Exports};
 use crate::settings_store::SettingsStore;
 
 /// The window's content.
@@ -44,10 +46,18 @@ impl SettingsWindow {
         state: Option<PathBuf>,
         title: Rc<RefCell<Option<String>>>,
     ) -> View<SettingsWindow> {
+        // Exports are kept next to the app's state.
+        let folder = state
+            .as_ref()
+            .and_then(|s| s.parent())
+            .map(|d| d.join(EXPORTS));
+        let exports = folder.map(|folder| Exports::new(store.clone(), folder));
+        let live = home.live();
         let app = &mut *home.app;
         let nav = app.new_model(Nav::open(state));
         let values = app.new_model(Values::read(store));
         let colour = Colour::make(app, home.env, values);
+        let archive = Archive::make(app, home.env, exports, live);
         let search = app.new_view(search_field(home.env));
         let scroll = app.new_view(ScrollView::new(home.env, |_, _| div()).name("settings-scroll"));
         let sidebar_list = app.new_view(list_view(home.env));
@@ -65,6 +75,7 @@ impl SettingsWindow {
             colour,
             rules,
             shortcuts,
+            archive: archive.clone(),
             title,
             poke: home.poke(),
         };
@@ -112,6 +123,7 @@ impl SettingsWindow {
             window.id(),
         ];
         let parts = colour.entities().into_iter().chain(rules.entities());
+        let parts = parts.chain(archive.entities());
         for entity in owned.into_iter().chain(parts) {
             home.own(entity);
         }
@@ -150,6 +162,7 @@ impl Render for SettingsWindow {
             )
             .child(shared.colour.element())
             .children(shared.rules.sheet.element(cx, &shared))
+            .children(shared.archive.elements())
     }
 }
 

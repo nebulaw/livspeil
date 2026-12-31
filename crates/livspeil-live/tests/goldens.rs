@@ -866,6 +866,8 @@ fn settings_in(mode: HostMode, dir: &std::path::Path, pane: &str) -> Fx {
     let store = SettingsStore::new(files);
     let mut f = fx_in(mode, 1280.0, 820.0, 0.0, |live| {
         live.add_builtin(builtin(store, Some(state)));
+        // On the seat the cursor plane draws the pointer.
+        live.set_hardware_pointer(mode == HostMode::Session);
     });
     f.m.set_apps(&mut f.h.app, Catalog::fixed(Vec::new()));
     // The seat's desktop key is Super; a window's is Option.
@@ -988,6 +990,51 @@ fn s46_settings_shortcuts_recording_dark_and_light() {
     shortcut_recording(dir.path(), false).golden("settings-shortcuts-dark");
     let dir = tempfile::tempdir().unwrap();
     shortcut_recording(dir.path(), true).golden("settings-shortcuts-light");
+}
+
+/// Press the element named `name`, as the pointer does.
+fn press_named(f: &mut Fx, name: &str) {
+    let found = f.h.app.find(name).unwrap_or_else(|| panic!("no {name}"));
+    let at = f.h.app.visual_bounds(found).expect("on screen").center();
+    f.h.click(at.x, at.y);
+    f.h.run_until_idle(2000);
+}
+
+#[test]
+fn s67_settings_about_its_import_and_its_reset() {
+    // A folder whose path reads the same on every system, as About shows
+    // it; on the seat, which About names alike on every system.
+    let dir = std::path::Path::new("/tmp/livspeil-golden-about");
+    let _ = std::fs::remove_dir_all(dir);
+    let exports = dir.join("exports");
+    std::fs::create_dir_all(&exports).unwrap();
+    let made = [
+        ("settings-2026-12-30-091500.toml", 100),
+        ("settings-2027-01-01-103112-backup.toml", 200),
+    ];
+    for (name, second) in made {
+        let path = exports.join(name);
+        std::fs::write(&path, "").unwrap();
+        let when = std::time::UNIX_EPOCH + Duration::from_secs(1_800_000_000 + second);
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(when).unwrap();
+    }
+    let mut f = settings_in(HostMode::Session, dir, "about");
+    f.golden("settings-about-dark");
+    press_named(&mut f, "button:Import\u{2026}");
+    f.golden("settings-about-import");
+    f.h.key("escape");
+    f.h.run_until_idle(2000);
+    press_named(&mut f, "button:Reset All Settings\u{2026}");
+    f.golden("settings-about-reset");
+    let light = "scheme = \"light\"\n";
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    std::fs::write(dir.join("ui/theme.toml"), light).unwrap();
+    let mut f = settings_in(HostMode::Session, dir, "about");
+    f.h.app.set_theme(Theme::parse(light).unwrap());
+    f.h.run_until_idle(2000);
+    f.golden("settings-about-light");
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 #[test]

@@ -11,6 +11,7 @@ use livspeil_apps::Catalog;
 use livspeil_desk::{Command, Rect, SurfaceId};
 use livspeil_live::config::{ConfigFiles, settings_changed};
 use livspeil_live::settings::{APP_ID, STATE_FILE, builtin};
+use livspeil_live::settings_exports::{Exports, Made};
 use livspeil_live::settings_store::SettingsStore;
 use livspeil_live::{HostMode, Live, MOD, Mounted, SAMPLE_APP, mount_for_mode};
 use livspeil_settings::{Kind, PANES, Row, setting};
@@ -132,6 +133,17 @@ impl Fx {
     fn click(&mut self, name: &str) {
         let id = self.find(name).unwrap_or_else(|| panic!("no {name}"));
         self.click_on(id);
+    }
+
+    /// Click `name` and draw a few frames, not long enough for a toast to
+    /// go.
+    fn click_briefly(&mut self, name: &str) {
+        let id = self.find(name).unwrap_or_else(|| panic!("no {name}"));
+        let r = self.h.app.visual_bounds(id).expect("it is drawn");
+        self.h.click(r.x + r.width / 2.0, r.y + r.height / 2.0);
+        for _ in 0..30 {
+            self.h.step();
+        }
     }
 
     /// Show the pane `id` from the sidebar.
@@ -657,4 +669,62 @@ fn s45_a_shortcut_is_removed_by_delete_and_reset_puts_the_default_back() {
         f.file("ui/keymap.toml"),
         "[bindings]\n\"ctrl-z\" = \"edit.undo\" # mine\n"
     );
+}
+
+#[test]
+fn s66_about_exports_imports_and_resets_with_a_backup_to_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(STATE_FILE), "pane = \"about\"\n").unwrap();
+    std::fs::create_dir_all(dir.path().join("ui")).unwrap();
+    let light = "# Mine.\nscheme = \"light\"\n";
+    std::fs::write(dir.path().join("ui/theme.toml"), light).unwrap();
+    let mut f = fx_in(HostMode::Session, dir);
+    f.open_settings();
+    let exports = Exports::new(SettingsStore::new(files(f.dir.path())), f.path("exports"));
+    f.click_briefly("button:Export");
+    assert!(f.says("Settings exported"), "a toast names it");
+    let [export] = exports.list().try_into().expect("one export");
+    // Imported over another file: written, and a backup made first.
+    std::fs::write(f.path("ui/theme.toml"), "scheme = \"dark\"\n").unwrap();
+    f.click("button:Import\u{2026}");
+    f.click_briefly(&format!("button:{}", export.title()));
+    assert_eq!(f.file("ui/theme.toml"), light);
+    assert!(
+        f.says("To undo, import the backup"),
+        "the toast says how to undo"
+    );
+    f.settle();
+    let listed = exports.list();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].made, Made::Backup);
+    // Reset everything, after its confirmation: the comment stays.
+    f.click("button:Reset All Settings\u{2026}");
+    assert!(f.says("Reset all settings?"));
+    f.click("button:Reset All");
+    assert_eq!(f.file("ui/theme.toml"), "# Mine.\n");
+    assert_eq!(exports.list().len(), 3, "another backup");
+    // An export with a file its parser refuses: nothing is written, and
+    // the dialog names the file in the parser's words.
+    let bad = f.path("exports/settings-2000-01-01-000000.toml");
+    std::fs::write(&bad, "[\"ui/motion.toml\"]\ntext = \"speed = -2\\n\"\n").unwrap();
+    let before = (f.file("ui/theme.toml"), exports.list().len());
+    f.click("button:Import\u{2026}");
+    f.click("button:1 Jan 2000, 00:00");
+    assert!(f.says("Not imported"), "a dialog says so");
+    assert!(f.says("motion.toml"), "and names the file");
+    assert_eq!((f.file("ui/theme.toml"), exports.list().len()), before);
+}
+
+#[test]
+fn s65_about_names_the_release_as_the_release_commands_do() {
+    let cargo_toml = concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.toml");
+    let text = std::fs::read_to_string(cargo_toml).expect("the workspace's manifest");
+    let product = livspeil_release::Product::of_workspace(&text).expect("named");
+    assert_eq!(product.version.to_string(), env!("CARGO_PKG_VERSION"));
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join(STATE_FILE), "pane = \"about\"\n").unwrap();
+    let mut f = fx_in(HostMode::Session, dir);
+    f.open_settings();
+    let shown = format!("\"{product}\"");
+    assert!(f.says(&shown), "About shows {shown}");
 }
