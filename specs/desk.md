@@ -360,6 +360,16 @@ A134); the cases are section S of `docs/test-plan.md`.
 - One window, `Settings`, opened from the launcher, the dock or the
   manta's menu; opening it again brings the open one forward. It opens on the
   pane seen last.
+- One bar (D126, Unified): the window has no title bar of Live's. A band
+  at its top, as high as `[components.settings] toolbar_height` (44 px, the
+  height Live centres its buttons in), holds over the sidebar the search
+  field and over the pane back and forward, the pane's name (once its
+  heading has scrolled away), the Demo or Seat badge, and the room Live's
+  arrange and close keep free, at the end `window.buttons` names (at the
+  start the search field begins after them). The band's empty space, in
+  both columns, moves the window, swaps tiles and double-clicks to fill;
+  its controls keep their presses. The sidebar runs the window's full
+  height. The window's name is still the pane's.
 - The sidebar: search at its top (the kit's text field with a search icon
   and a button that empties it, lit while it has the keyboard), the
   account (F14.6), then the panes in

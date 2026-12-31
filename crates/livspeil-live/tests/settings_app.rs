@@ -439,7 +439,7 @@ fn s34_the_sample_window_is_an_app_of_the_demo_and_each_start_opens_one() {
 }
 
 #[test]
-fn s35_a_window_smaller_than_its_content_keeps_its_title_bar_and_body() {
+fn s35_a_window_smaller_than_its_content_keeps_its_bar_and_body() {
     let mut f = fx(HostMode::Augmented);
     f.open_settings();
     let window = f.settings_windows()[0];
@@ -451,16 +451,13 @@ fn s35_a_window_smaller_than_its_content_keeps_its_title_bar_and_body() {
     });
     let at = |id: ElementId| f.h.app.bounds(id).expect("laid out");
     let frame = f.find(&format!("window:{}", f.title())).expect("its frame");
-    let (frame_at, bar, body) = (
-        at(frame),
-        at(frame.child("title-bar")),
-        at(frame.child("content")),
-    );
+    let (frame_at, body) = (at(frame), at(frame.child("content")));
     assert_eq!((frame_at.width, frame_at.height), (rect.width, rect.height));
-    assert_eq!((bar.y, bar.height), (frame_at.y, 36.0), "the title bar");
-    assert_eq!(body.y, bar.bottom());
-    assert_eq!(body.bottom(), frame_at.bottom(), "the body is the rest");
-    assert_eq!(body.width, frame_at.width);
+    // Its toolbar is the bar: the body is all of the window, and the band
+    // at its top keeps its height.
+    assert_eq!(body, frame_at, "the body is the window");
+    let band = at(f.find("settings-bar").expect("the band"));
+    assert_eq!((band.y, band.height), (frame_at.y, 44.0), "the band");
     // The content is laid out in the body, its sidebar too.
     for name in ["settings", "settings-sidebar"] {
         let shown = at(f.find(name).expect("drawn"));
@@ -785,4 +782,98 @@ fn s69_the_search_field_shows_it_has_the_keyboard() {
     f.click("icon-button:Clear the search");
     assert!(!f.says("\"scale\""), "emptied");
     assert!(f.find("nav:appearance").is_some(), "the panes again");
+}
+
+impl Fx {
+    /// The rect of the Settings window.
+    fn window_rect(&self) -> Rect {
+        let window = self.settings_windows()[0];
+        let desktop = self.m.live.read(&self.h.app).desktop();
+        desktop.surface(window).expect("its window").rect()
+    }
+
+    fn seen(&self, name: &str) -> livspeil_ui_layout::Rect {
+        let id = self.find(name).unwrap_or_else(|| panic!("no {name}"));
+        self.h.app.visual_bounds(id).expect("it is drawn")
+    }
+
+    fn drag(&mut self, from: livspeil_ui_layout::Point, by: (f32, f32)) {
+        let to = livspeil_ui_layout::Point::new(from.x + by.0, from.y + by.1);
+        self.h.drag(from, to, 8);
+        self.settle();
+    }
+}
+
+#[test]
+fn s70_settings_is_one_bar_its_empty_space_moves_the_window() {
+    use livspeil_ui_layout::Point;
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let window = f.window_rect();
+    let style = {
+        let desktop = f.m.live.read(&f.h.app).desktop();
+        desktop.surface(f.settings_windows()[0]).unwrap().style()
+    };
+    assert_eq!(style, livspeil_desk::WindowStyle::Unified);
+    // One band: the search over the sidebar and the toolbar over the pane
+    // are at the window's top, the sidebar its full height.
+    let (band, search) = (f.seen("settings-bar"), f.seen("settings-search-band"));
+    let sidebar = f.seen("settings-sidebar");
+    assert!((band.y - window.y).abs() < 0.5 && (search.y - window.y).abs() < 0.5);
+    assert!((band.height - search.height).abs() < 0.5);
+    assert!((sidebar.height - window.height).abs() < 0.5, "{sidebar:?}");
+    // The toolbar keeps Live's buttons free.
+    let close = f.seen("button:Close");
+    let pill = f.seen("host-pill");
+    assert!(pill.right() < close.x - 30.0, "{pill:?} under {close:?}");
+    // The empty space of the pane's toolbar moves the window, and the
+    // sidebar's band too.
+    let from = Point::new(band.x + band.width / 2.0, band.y + band.height / 2.0);
+    f.drag(from, (-40.0, 30.0));
+    let moved = f.window_rect();
+    assert_eq!((moved.x, moved.y), (window.x - 40.0, window.y + 30.0));
+    let search = f.seen("settings-search-band");
+    f.h.advance(std::time::Duration::from_secs(1));
+    f.drag(Point::new(search.x + 4.0, search.y + 3.0), (10.0, 10.0));
+    let moved_again = f.window_rect();
+    assert_eq!(
+        (moved_again.x, moved_again.y),
+        (moved.x + 10.0, moved.y + 10.0)
+    );
+    // A press on the search field gives it the keyboard and moves nothing.
+    let field = f.seen("settings-search-band").center();
+    f.h.advance(std::time::Duration::from_secs(1));
+    f.drag(field, (30.0, 0.0));
+    assert_eq!(f.window_rect(), moved_again);
+}
+
+#[test]
+fn s71_with_the_buttons_at_the_start_the_search_keeps_their_place_free() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    std::fs::create_dir_all(f.path("desk")).unwrap();
+    std::fs::write(
+        f.path("desk/rules.toml"),
+        "[window]\nbuttons = \"leading\"\n",
+    )
+    .unwrap();
+    f.watch();
+    let window = f.window_rect();
+    let (close, arrange) = (f.seen("button:Close"), f.seen("button:Arrange"));
+    let band = f.seen("settings-search-band");
+    assert!(
+        close.x < arrange.x && close.x - window.x < 12.0,
+        "{close:?}"
+    );
+    // The search field starts after them, and takes the keyboard.
+    f.h.click(arrange.right() + 20.0, band.y + band.height / 2.0);
+    f.settle();
+    let focused = f.h.app.focused().expect("the field has the keyboard");
+    let field = f.h.app.visual_bounds(focused).expect("drawn");
+    assert!(field.x > arrange.right(), "{field:?} under {arrange:?}");
+    assert!(field.right() <= band.right(), "{field:?}");
+    // The pane's toolbar reaches the window's end, with nothing kept free.
+    let bar = f.seen("settings-bar");
+    assert!((bar.right() - window.right()).abs() < 0.5, "{bar:?}");
+    assert_eq!(f.window_rect(), window);
 }

@@ -1,14 +1,18 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The Settings window's content: the sidebar beside the toolbar and the
-//! pane, each scrolling on its own, and the window's keys. Made once, when
+//! The Settings window's content: the whole window (its toolbar is the
+//! window's bar, D126). One band at the top, a window handle, holds the
+//! search over the sidebar and the toolbar over the pane, and keeps Live's
+//! buttons free at the end they are at; below it the sidebar's list and the
+//! pane, each scrolling on its own; and the window's keys. Made once, when
 //! the app starts.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use livspeil_desk::WindowButtons;
 use livspeil_ui_core::{
     App, Element, EventCx, Key, KeyEvent, Phase, Render, View, ViewContext, div,
 };
@@ -26,6 +30,7 @@ use super::sidebar::{list, list_view, search_field, sidebar};
 use super::toolbar::Toolbar;
 use super::values::Values;
 use crate::builtin::Home;
+use crate::client::ButtonsPlace;
 use crate::settings_exports::{EXPORTS, Exports};
 use crate::settings_store::SettingsStore;
 
@@ -35,16 +40,20 @@ pub(super) struct SettingsWindow {
     toolbar: View<Toolbar>,
     /// The sidebar's account and panes, which scroll under its search.
     list: View<ScrollView>,
+    /// Where Live's buttons are over the window, as its client was told.
+    buttons: Rc<Cell<Option<ButtonsPlace>>>,
 }
 
 impl SettingsWindow {
     /// The window of the settings in `store`, on the pane the file at
-    /// `state` kept; `title` is where it leaves the title its client sends.
+    /// `state` kept; `title` is where it leaves the title its client sends,
+    /// `buttons` where its client leaves where Live's buttons are.
     pub(super) fn mount(
         home: &mut Home<'_>,
         store: SettingsStore,
         state: Option<PathBuf>,
         title: Rc<RefCell<Option<String>>>,
+        buttons: Rc<Cell<Option<ButtonsPlace>>>,
     ) -> View<SettingsWindow> {
         // Exports are kept next to the app's state.
         let folder = state
@@ -102,6 +111,7 @@ impl SettingsWindow {
             shared,
             toolbar,
             list: sidebar_list,
+            buttons,
         });
         // A file changed, whoever changed it: read the values again.
         let read = home.settings_read();
@@ -142,6 +152,7 @@ impl Render for SettingsWindow {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let shared = self.shared.clone();
         let surface = cx.theme().colors().surface[0];
+        let place = self.buttons.get();
         let keys = shared.clone();
         div()
             .name("settings")
@@ -151,19 +162,48 @@ impl Render for SettingsWindow {
             .bg(surface)
             .focusable()
             .on_key(Phase::Bubble, move |ev, cx| key(&keys, ev, cx))
-            .child(sidebar(cx, &shared, &self.list))
+            .child(sidebar(
+                cx,
+                &shared,
+                &self.list,
+                room(place, WindowButtons::Leading),
+            ))
             .child(
                 div()
                     .flex_col()
                     .grow()
                     .h_full()
-                    .child(Element::view(&self.toolbar))
+                    .child(bar(&self.toolbar, room(place, WindowButtons::Trailing)))
                     .child(div().grow().child(Element::view(&shared.scroll))),
             )
             .child(shared.colour.element())
             .children(shared.rules.sheet.element(cx, &shared))
             .children(shared.archive.elements())
     }
+}
+
+/// The room Live's buttons take at `end` of the band: their width when
+/// they are there.
+fn room(place: Option<ButtonsPlace>, end: WindowButtons) -> f32 {
+    place.filter(|p| p.end == end).map_or(0.0, |p| p.size.width)
+}
+
+/// The band over the pane: the toolbar, then `room` kept free for Live's
+/// buttons. Its empty space moves the window.
+fn bar(toolbar: &View<Toolbar>, room: f32) -> Element {
+    div()
+        .key("bar")
+        .name("settings-bar")
+        .flex_row()
+        .w_full()
+        .window_handle()
+        .child(Element::view(toolbar))
+        .child(
+            div()
+                .key("buttons-room")
+                .w(room)
+                .style(|s| s.flex_shrink = 0.0),
+        )
 }
 
 /// The window's keys: Cmd or Ctrl+F and `/` search, Escape clears it,

@@ -41,19 +41,19 @@ mod toolbar;
 mod values;
 mod window;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use livspeil_apps::AppEntry;
-use livspeil_desk::{Request, Size, SurfaceId};
+use livspeil_desk::{Request, Size, SurfaceId, WindowStyle};
 use livspeil_settings::Pane;
 use livspeil_ui_core::{Element, EntityId, View};
 use livspeil_ui_theme::Theme;
 
 use crate::HostMode;
 use crate::builtin::{Builtin, Home};
-use crate::client::{Client, ClientEvent, Outbox};
+use crate::client::{ButtonsPlace, Client, ClientEvent, Outbox};
 use crate::settings_store::SettingsStore;
 use window::SettingsWindow;
 
@@ -102,6 +102,8 @@ struct Settings {
     surface: Option<SurfaceId>,
     /// The title its views want the window to have.
     title: Rc<RefCell<Option<String>>>,
+    /// Where Live's buttons are over its window, as Live last said.
+    buttons: Rc<Cell<Option<ButtonsPlace>>>,
     /// The title it opens with.
     first_title: String,
     /// The size it opens at, frame included.
@@ -111,13 +113,16 @@ struct Settings {
 impl Settings {
     fn start(home: &mut Home<'_>, store: SettingsStore, state: Option<PathBuf>) -> Self {
         let title = Rc::new(RefCell::new(None));
-        let window = SettingsWindow::mount(home, store, state, Rc::clone(&title));
+        let buttons = Rc::new(Cell::new(None));
+        let window =
+            SettingsWindow::mount(home, store, state, Rc::clone(&title), Rc::clone(&buttons));
         let first_title = window.read(home.app).title(home.app).to_owned();
         let look = look::sizes(home.app.theme());
         Settings {
             window,
             surface: None,
             title,
+            buttons,
             first_title,
             size: Size::new(look.window_width, look.window_height),
         }
@@ -130,7 +135,8 @@ impl Client for Settings {
             title: self.first_title.clone(),
             app_id: APP_ID.to_owned(),
             size: self.size,
-            style: livspeil_desk::WindowStyle::Framed,
+            // Its toolbar and search are the bar: one band, not two.
+            style: WindowStyle::Unified,
         });
     }
 
@@ -139,6 +145,8 @@ impl Client for Settings {
             ClientEvent::Opened(surface) => self.surface = Some(surface),
             ClientEvent::CloseRequested(surface) => out.send(Request::Destroy(surface)),
             ClientEvent::Closed(surface) if self.surface == Some(surface) => self.surface = None,
+            // Live draws its view again when this changes.
+            ClientEvent::Configure(_, configure) => self.buttons.set(configure.buttons),
             _ => {}
         }
     }

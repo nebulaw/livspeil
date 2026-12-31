@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The sidebar: search fixed at its top, and below it, scrolling, the
-//! account, then the panes in the schema's groups and order, a lock on
-//! those this host cannot apply.
+//! The sidebar, the window's full height: search fixed at its top, in the
+//! window's bar, and below it, scrolling, the account, then the panes in the
+//! schema's groups and order, a lock on those this host cannot apply.
 
 use livspeil_settings::{Group, PANES, pane};
 use livspeil_ui_core::{App, Element, View, div, text};
+use livspeil_ui_theme::Theme;
 use livspeil_ui_widgets::{Env, NavGroup, NavItem, NavList, ScrollView, TextField};
 
 use super::locked;
@@ -15,9 +16,14 @@ use super::shared::Shared;
 
 /// The account's picture.
 const AVATAR: f32 = 34.0;
+/// Space between the sidebar's edge and its search field.
+const EDGE: f32 = 10.0;
+/// Space between Live's buttons and the search field after them.
+const ROOM_GAP: f32 = 4.0;
 
-/// The sidebar, with `list` (a [`list`] in a scroll view) under the search.
-pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> Element {
+/// The sidebar, with `list` (a [`list`] in a scroll view) under the search,
+/// which keeps `room` free for Live's buttons before it.
+pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>, room: f32) -> Element {
     let theme = app.theme();
     let c = theme.colors();
     div()
@@ -27,7 +33,7 @@ pub(super) fn sidebar(app: &App, shared: &Shared, list: &View<ScrollView>) -> El
         .w(sizes(theme).sidebar_width)
         .h_full()
         .bg(c.surface[0])
-        .child(search_box(shared))
+        .child(search_band(shared, theme, room))
         .child(div().key("list").grow().child(Element::view(list)))
         .child(
             div()
@@ -64,9 +70,26 @@ pub(super) fn list(app: &App, shared: &Shared) -> Element {
         .child(panes(app, shared))
 }
 
-/// The search field, at the top of the sidebar.
-fn search_box(shared: &Shared) -> Element {
-    margins(div().flex_col().px(10.0), 10.0, 6.0).child(Element::view(&shared.search))
+/// The search field at the top of the sidebar, in the window's bar (HIG:
+/// search at the top of the sidebar), after `room` kept free for Live's
+/// buttons. The band's empty space moves the window.
+fn search_band(shared: &Shared, theme: &Theme, room: f32) -> Element {
+    use livspeil_ui_layout::style::LengthPercentage;
+    let start = if room > 0.0 { room + ROOM_GAP } else { EDGE };
+    div()
+        .key("search-band")
+        .name("settings-search-band")
+        .flex_col()
+        .justify_center()
+        .w_full()
+        .h(sizes(theme).toolbar_height)
+        .window_handle()
+        .style(move |s| {
+            s.flex_shrink = 0.0;
+            s.padding.left = LengthPercentage::length(start);
+            s.padding.right = LengthPercentage::length(EDGE);
+        })
+        .child(Element::view(&shared.search))
 }
 
 /// The account: it opens Users & Accounts.

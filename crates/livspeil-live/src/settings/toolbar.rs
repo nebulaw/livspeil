@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! The toolbar over a pane: back and forward, the pane's name once its
-//! heading has scrolled away, and the host Livspeil runs as. A view of its
-//! own, so scrolling draws only it again.
+//! The toolbar over a pane, in the window's bar: back and forward, the
+//! pane's name once its heading has scrolled away, and the host Livspeil
+//! runs as. A view of its own, so scrolling draws only it again.
 
 use livspeil_ui_core::{Element, Render, ViewContext, div, text};
 use livspeil_ui_widgets::{IconButton, IconSize};
@@ -35,7 +35,7 @@ impl Render for Toolbar {
             .items_center()
             .gap(4.0)
             .h(sizes(&theme).toolbar_height)
-            .w_full()
+            .grow()
             .px(10.0)
             .child(
                 IconButton::new("basic/bx-chevron-left", "Back")

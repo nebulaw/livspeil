@@ -453,7 +453,7 @@ component_styles! {
         window_height: f32 = 680.0, 300.0 to 4000.0;
         /// Width of the sidebar.
         sidebar_width: f32 = 232.0, 120.0 to 600.0;
-        /// Height of the toolbar.
+        /// Height of the band at the window's top, where Live's buttons are (44 lines up with them).
         toolbar_height: f32 = 44.0, 24.0 to 120.0;
         /// The widest a pane's column gets, padding included.
         column_width: f32 = 660.0, 300.0 to 2000.0;

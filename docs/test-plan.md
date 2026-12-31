@@ -992,8 +992,8 @@ edit's unit tests S08 and S38) and the checked writer with the files' real
 parsers (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S39 and
 S40, S18 a unit test in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to
 3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36, S41, S44,
-S45, S65, S66, S68 and S69, `tests/goldens.rs` S30 to S32, S37, S42, S46 and
-S67; the key
+S45, S65, S66, S68 to S71, `tests/goldens.rs` S30 to S32, S37, S42, S46,
+S67 and S72; the key
 recorder's S43 in `crates/livspeil-ui-widgets/tests/settings_controls.rs`),
 `specs/desk.md` 5d, 4. Exports, import and resetting everything
 (`tests/settings_exports.rs` S60 to S64). Files are in
@@ -1034,7 +1034,7 @@ temporary folders, never the owner's.
 | S32 | Golden: the results of "scale" | Grouped by pane, the seat's marked (`settings-search.png`) |
 | S33 | "Settings…" in the manta's menu | Settings opens |
 | S34 | The board on the seat and in the demo; Blank started twice from the launcher in the demo | On the seat it lists Settings and no Blank; in the demo it lists Blank, and each start opens a new window, "Window 2", then "Window 3" |
-| S35 | Settings placed in a window far smaller than it wants (520 x 240) | The title bar is 36 px high, the body is the rest of the window, and the app's content and sidebar are laid out inside the body (D125) |
+| S35 | Settings placed in a window far smaller than it wants (520 x 240) | The body is the whole window (its toolbar is the bar, D126), the band at its top keeps its 44 px, and the app's content and sidebar are laid out inside the body (D125) |
 | S36 | Settings in a short window (620 x 360); the sidebar scrolled over its list | The search stays at the top, the list is under it inside the window, and About scrolls into view and opens |
 | S37 | Golden: Keyboard on the seat in a narrow window (620 x 520) | The head's description wraps beside its tile, the title bar is whole, the sidebar is cut by the window (`settings-keyboard-narrow.png`) |
 | S38 | A list of tables (rules) with comments: a rule added, one changed, one removed, then the last; a table of keys (bindings) with one key changed; a list of another shape | Only the entry that differs changes: the others and the changed entry's kept keys keep their comments; the last removed takes the key; the other shape is refused |
@@ -1056,6 +1056,9 @@ temporary folders, never the owner's.
 | S67 | Golden: About, dark and light; the import popover; the reset's confirmation | `settings-about-{dark,light}.png`, `settings-about-import.png`, `settings-about-reset.png` |
 | S68 | Settings opened in the demo, whose catalog reads nothing from the disk | Its window's button in the dock draws Settings' picture, not the window's glyph (and in the shell, `apps::tests`: a built-in app has its picture at once from any catalog) |
 | S69 | Cmd+F in Settings; "scale" typed, then the field's clear button | The search field's frame is lit with the accent though the focus came from code, not Tab; the button empties it and the panes are back (and in the kit, `tests/text_field.rs`: a field with an icon and a clear button) |
+| S70 | Settings opened; a drag on the toolbar's empty space, then on the search band's; a drag from the search field | It is Unified: one band at its top over both columns, the sidebar its full height, Live's buttons kept free after the badge; both drags move it; the field's does not |
+| S71 | `window.buttons = "leading"` while Settings is open; a click just after Live's buttons | The buttons sit at the start; the search field begins after them and takes the click; the toolbar reaches the window's end |
+| S72 | Settings on Desktop & Windows with the buttons at the start (golden `settings-leading`; Unified in dark and light is `settings-appearance-dark` and `-light`) | As it is |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

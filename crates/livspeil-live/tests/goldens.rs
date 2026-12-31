@@ -1049,3 +1049,19 @@ fn s32_settings_search_results() {
     f.h.run_until_idle(2000);
     f.golden("settings-search");
 }
+
+#[test]
+fn s72_settings_with_the_window_buttons_at_the_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let leading = "[window]\nbuttons = \"leading\"\n";
+    std::fs::create_dir_all(dir.path().join("desk")).unwrap();
+    std::fs::write(dir.path().join("desk/rules.toml"), leading).unwrap();
+    let mut f = settings(dir.path(), "windows");
+    let live = f.m.live;
+    live.update(&mut f.h.app, |l, cx| {
+        l.set_rules(Rules::parse(leading).unwrap());
+        cx.notify();
+    });
+    f.h.run_until_idle(2000);
+    f.golden("settings-leading");
+}

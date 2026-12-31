@@ -421,7 +421,7 @@ is `row_radius` plus the space around the rows.
 | `components.settings.window_width`     | 400 to 4000   | 940      | Width the window opens at, frame included.                                           |
 | `components.settings.window_height`    | 300 to 4000   | 680      | Height the window opens at, frame included.                                          |
 | `components.settings.sidebar_width`    | 120 to 600    | 232      | Width of the sidebar.                                                                |
-| `components.settings.toolbar_height`   | 24 to 120     | 44       | Height of the toolbar.                                                               |
+| `components.settings.toolbar_height`   | 24 to 120     | 44       | Height of the band at the window's top, where Live's buttons are (44 lines up with them). |
 | `components.settings.column_width`     | 300 to 2000   | 660      | The widest a pane's column gets, padding included.                                   |
 | `components.settings.head_tile`        | 16 to 200     | 56       | Side of a pane's heading tile.                                                       |
 | `components.settings.result_tile`      | 8 to 64       | 18       | Side of a search result group's tile.                                                |
