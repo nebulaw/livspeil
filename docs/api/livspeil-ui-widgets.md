@@ -442,6 +442,8 @@ pub enum Heard {
     Wait,
     /// Escape: stop, and keep the shortcut there was.
     Cancel,
+    /// Delete or Backspace: stop, with no shortcut.
+    Clear,
     /// A key without a modifier: ask for one.
     NeedsModifier,
     /// The new shortcut.
@@ -470,6 +472,8 @@ impl KeyRecorder {
     pub fn label(mut self, label: impl Into<SharedString>) -> Self;
     /// Disable.
     pub fn disabled(mut self, disabled: bool) -> Self;
+    /// Element name, unique in the window (default `key-recorder`).
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self;
     /// Where it is.
     pub fn recording(&self) -> Recording;
     /// Whether it records.

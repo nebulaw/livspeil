@@ -62,7 +62,7 @@ pub(super) fn group(rows: Vec<Element>, theme: &Theme) -> Element {
 }
 
 /// The line between two rows, from where their text starts.
-fn separator(theme: &Theme) -> Element {
+pub(super) fn separator(theme: &Theme) -> Element {
     div()
         .flex_row()
         .w_full()

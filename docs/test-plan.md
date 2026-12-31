@@ -981,8 +981,10 @@ The schema (`crates/livspeil-settings`: `tests/schema.rs` S01 to S07, the
 edit's unit tests S08 and S38) and the checked writer with the files' real
 parsers (`crates/livspeil-live/tests/settings_store.rs` S10 to S20, S39 and
 S40, S18 a unit test in `src/settings_store.rs`); `specs/desk.md` 5d, 1 to
-3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36 and S41,
-`tests/goldens.rs` S30 to S32, S37 and S42), `specs/desk.md` 5d, 4. Files are in
+3. The app (`tests/settings_app.rs` S21 to S29, S33 to S36, S41, S44
+and S45, `tests/goldens.rs` S30 to S32, S37, S42 and S46; the key
+recorder's S43 in `crates/livspeil-ui-widgets/tests/settings_controls.rs`),
+`specs/desk.md` 5d, 4. Files are in
 temporary folders, never the owner's.
 
 | Id | Case | Expected |
@@ -1028,6 +1030,10 @@ temporary folders, never the owner's.
 | S40 | A rule `rules.toml` refuses (workspace 40) | Refused with the parser's words; the file is as it was |
 | S41 | In Desktop & Windows: +, a pattern, Tiled, Return; a double-click on the rule, Floating at 0 by 0, Return; then 480 by 270 and Done; then - | The rule is written and the sheet closes; the refused size keeps the sheet open with the parser's words and the file as it was; the size is written; - removes the rule and the list says there are none |
 | S42 | Golden: the window rules, the second selected; its sheet open, dark and light | The list's columns, the selected row lit, + - and Edit…; the sheet over the window, dimmed behind it, its size fields enabled for a floating rule (`settings-rules.png`, `settings-rule-sheet-{dark,light}.png`) |
+| S43 | A key recorder recording; Backspace, then Delete; then Ctrl+Backspace | Each of the first two stops it with no shortcut ("Not set"); with a modifier it is a shortcut |
+| S44 | Keyboard in the demo: Fill or restore's keys clicked and Option-G pressed; the watcher's change applied; then Option-Q pressed for it | Listed by its words; `keymap.toml` binds `alt-g` to `desk.fill` and `alt-f` to `none`, and the app's keymap does too; Option-Q is refused, the row saying Close has these keys, the file as it was and the keycap back at Option-G |
+| S45 | Close's keys removed with Backspace; its reset; then a file of the person's with a changed Fill, and Restore Defaults | `alt-q = "none"` and "Not set"; reset leaves nothing; Restore Defaults removes the change and keeps the person's own binding and its comment |
+| S46 | Golden: Keyboard with Fill changed and Minimise recording, dark and light | The groups, each action by its words, Fill's reset button, Minimise's keycap asking for keys (`settings-shortcuts-{dark,light}.png`) |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

@@ -20,6 +20,7 @@
 
 mod about;
 mod accent;
+mod bindings;
 mod controls;
 mod format;
 mod lists;
@@ -33,6 +34,7 @@ mod rules;
 mod scheme;
 mod search;
 mod shared;
+mod shortcuts;
 mod sidebar;
 mod toolbar;
 mod values;

@@ -11,6 +11,9 @@
 //! [contexts.Slider]
 //! "shift-right" = "ui.increment_large"
 //! ```
+//!
+//! A later binding wins, so a file unbinds a keystroke an earlier binding
+//! gave by binding it to [`actions::NONE`] (`"alt-f" = "none"`).
 
 use std::collections::BTreeMap;
 use std::rc::Rc;
@@ -46,6 +49,9 @@ pub mod actions {
     pub const MIN: &str = "ui.min";
     /// Go to the maximum.
     pub const MAX: &str = "ui.max";
+    /// Nothing: bound to a keystroke, it takes the keystroke from what an
+    /// earlier binding gave it, and no element handles it.
+    pub const NONE: &str = "none";
 }
 
 /// One binding.

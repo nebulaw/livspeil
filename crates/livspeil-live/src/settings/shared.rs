@@ -18,6 +18,7 @@ use super::accent::Colour;
 use super::controls::Controls;
 use super::nav::Nav;
 use super::rules::RulesUi;
+use super::shortcuts::Shortcuts;
 use super::values::Values;
 use crate::HostMode;
 use crate::builtin::Poke;
@@ -40,6 +41,7 @@ pub(super) struct Shared {
     pub(super) search: View<TextField>,
     pub(super) colour: Colour,
     pub(super) rules: RulesUi,
+    pub(super) shortcuts: Rc<Shortcuts>,
     /// The window's title its client is to send, when it changed.
     pub(super) title: Rc<RefCell<Option<String>>>,
     pub(super) poke: Poke,

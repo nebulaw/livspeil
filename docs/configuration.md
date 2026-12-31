@@ -451,6 +451,11 @@ extends the built-in keymap, and its bindings win. Context bindings are
 tried from the innermost focused context outwards, and global bindings
 come last.
 
+Binding a keystroke to `none` takes it from what the built-in keymap gave
+it: the key then does nothing of the keymap's. Settings changes the
+desktop's shortcuts this way (`alt-f = "none"`, `alt-g = "desk.fill"`), and
+reset removes those lines again.
+
 Holding a key repeats it. Every action fires again on each repeat unless
 the app turned that off with `App::set_action_repeats(action, false)`, so
 text editing, arrows and other navigation keep repeating by default. A

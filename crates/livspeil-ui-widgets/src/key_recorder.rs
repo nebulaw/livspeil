@@ -39,6 +39,8 @@ pub enum Heard {
     Wait,
     /// Escape: stop, and keep the shortcut there was.
     Cancel,
+    /// Delete or Backspace: stop, with no shortcut.
+    Clear,
     /// A key without a modifier: ask for one.
     NeedsModifier,
     /// The new shortcut.
@@ -54,6 +56,7 @@ impl Heard {
         match key.key {
             Key::Unnamed => Heard::Wait,
             Key::Named(NamedKey::Escape) if !modified => Heard::Cancel,
+            Key::Named(NamedKey::Backspace | NamedKey::Delete) if !modified => Heard::Clear,
             _ if !modified => Heard::NeedsModifier,
             _ => Heard::Take(key.keystroke()),
         }
@@ -65,7 +68,8 @@ impl Heard {
 /// Pressed (a click, Space or Enter), it records: it says
 /// [`RECORDING_PROMPT`], the next key with at least one modifier becomes
 /// the value, Escape or the focus going elsewhere stops it and keeps the
-/// value, and a key without a modifier asks for one. While it records it
+/// value, Delete or Backspace stops it with no shortcut, and another key
+/// without a modifier asks for one. While it records it
 /// claims every key (`Element::claims_keys`), so a desktop's own shortcuts
 /// reach it too. Its sizes are `components.key_recorder`.
 #[derive(Debug)]
@@ -76,6 +80,8 @@ pub struct KeyRecorder {
     pub label: Option<SharedString>,
     /// Disabled.
     pub disabled: bool,
+    /// Element name (`key-recorder` unless set).
+    name: Option<SharedString>,
     recording: Recording,
     /// The keycap while it records, to stop when the focus leaves it.
     keycap: Option<ElementId>,
@@ -91,6 +97,7 @@ impl KeyRecorder {
             value,
             label: None,
             disabled: false,
+            name: None,
             recording: Recording::Idle,
             keycap: None,
             watching: false,
@@ -108,6 +115,13 @@ impl KeyRecorder {
     #[must_use]
     pub fn disabled(mut self, disabled: bool) -> Self {
         self.disabled = disabled;
+        self
+    }
+
+    /// Element name, unique in the window (default `key-recorder`).
+    #[must_use]
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -190,17 +204,26 @@ fn heard(recorder: &View<KeyRecorder>, key: &KeyEvent, cx: &mut EventCx<'_>) {
             r.recording = Recording::NeedsModifier;
             vcx.notify();
         }),
+        Heard::Clear => {
+            put(recorder, None, cx);
+            stop(recorder, cx);
+        }
         Heard::Take(keystroke) => {
-            let value = recorder.read(cx).value;
-            value.update(cx, |v, mcx| {
-                if *v != Some(keystroke) {
-                    *v = Some(keystroke);
-                    mcx.notify();
-                }
-            });
+            put(recorder, Some(keystroke), cx);
             stop(recorder, cx);
         }
     }
+}
+
+/// Set the recorder's value to `keystroke`, if it holds another.
+fn put(recorder: &View<KeyRecorder>, keystroke: Option<Keystroke>, app: &mut App) {
+    let value = recorder.read(app).value;
+    value.update(app, |v, cx| {
+        if *v != keystroke {
+            *v = keystroke;
+            cx.notify();
+        }
+    });
 }
 
 impl Render for KeyRecorder {
@@ -223,7 +246,7 @@ impl Render for KeyRecorder {
             })
             .hit_test(false);
         let mut keycap = div()
-            .name("key-recorder")
+            .name(self.name.clone().unwrap_or_else(|| "key-recorder".into()))
             .flex_row()
             .items_center()
             .h(look.height)

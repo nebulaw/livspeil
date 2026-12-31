@@ -310,6 +310,26 @@ fn escape_or_the_focus_leaving_stops_recording_and_keeps_the_shortcut() {
     assert_eq!(node.label(), Some("Open the launcher"));
 }
 
+#[test]
+fn s43_delete_or_backspace_while_recording_removes_the_shortcut() {
+    for clear in ["backspace", "delete"] {
+        let (mut h, value, recorder) = recorder_host(Some("alt-space"));
+        click(&mut h, "key-recorder");
+        key(&mut h, clear);
+        assert_eq!(*value.read(&h.app), None, "{clear}");
+        assert!(!recorder.read(&h.app).is_recording());
+        assert!(says(&h, NO_SHORTCUT));
+    }
+    // With a modifier it is a shortcut like any other.
+    let (mut h, value, _) = recorder_host(Some("alt-space"));
+    click(&mut h, "key-recorder");
+    key(&mut h, "ctrl-backspace");
+    assert_eq!(
+        *value.read(&h.app),
+        Some(Keystroke::parse("ctrl-backspace").unwrap())
+    );
+}
+
 // ---- navigation list -------------------------------------------------
 
 fn panes() -> Vec<NavGroup> {

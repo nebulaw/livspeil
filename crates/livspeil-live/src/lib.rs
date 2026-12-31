@@ -205,11 +205,7 @@ pub fn mount_for_mode(
     live.add_builtin(client::sample_app(Rc::clone(&launched)));
     let mut keymap = app.keymap().clone();
     keymap.extend(&livspeil_ui_widgets::keymap());
-    keymap.extend(&keys::keymap(
-        mode.modifier(),
-        mode.has_sample(),
-        matches!(mode, HostMode::Session),
-    ));
+    keymap.extend(&keys::host_keymap(mode));
     app.set_keymap(keymap);
     // Holding a key repeats only moves, focus moves, workspace steps and
     // resizes; fill, close and the rest happen once per press.

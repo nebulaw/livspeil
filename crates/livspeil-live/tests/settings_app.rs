@@ -589,3 +589,72 @@ fn s41_a_rule_is_added_changed_and_removed_in_its_sheet() {
     assert_eq!(f.file("desk/rules.toml"), "# mine\nremember_size = false\n");
     assert!(f.says("No rules."));
 }
+
+#[test]
+fn s44_a_shortcut_is_changed_by_pressing_new_keys_and_a_taken_one_is_refused() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("keyboard");
+    // Each action by its words, not its name in the keymap.
+    assert!(f.says("Fill or restore"));
+    f.click("keys:desk.fill");
+    f.key("alt-g");
+    let file = f.file("ui/keymap.toml");
+    assert_eq!(
+        file, "[bindings]\nalt-f = \"none\"\nalt-g = \"desk.fill\"\n",
+        "the new keys, the old ones taken from it"
+    );
+    f.watch();
+    let key = |f: &Fx, k: &str| {
+        let stroke = livspeil_ui_core::Keystroke::parse(k).unwrap();
+        f.h.app.keymap().action_for(&stroke, &[])
+    };
+    assert_eq!(key(&f, "alt-g").as_deref(), Some("desk.fill"));
+    assert_eq!(key(&f, "alt-f").as_deref(), Some("none"));
+    // Keys another action has: refused, naming it, and nothing written.
+    f.click("keys:desk.fill");
+    f.key("alt-q");
+    assert!(f.says("Close has these keys."));
+    assert_eq!(f.file("ui/keymap.toml"), file);
+    let shown = livspeil_ui_widgets::format_keystroke_as(
+        &livspeil_ui_core::Keystroke::parse("alt-g").unwrap(),
+        f.h.app.key_labels(),
+    );
+    assert!(f.says(&shown), "the keycap springs back");
+}
+
+#[test]
+fn s45_a_shortcut_is_removed_by_delete_and_reset_puts_the_default_back() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    f.pane("keyboard");
+    f.click("keys:desk.close");
+    f.key("backspace");
+    assert_eq!(f.file("ui/keymap.toml"), "[bindings]\nalt-q = \"none\"\n");
+    assert!(f.says(livspeil_ui_widgets::NO_SHORTCUT));
+    let row = f.find("setting:shortcut:desk.close").expect("its row");
+    f.click_on(row.child("trailing").child("reset"));
+    assert_eq!(f.file("ui/keymap.toml"), "", "nothing left to say");
+    assert!(!f.says(livspeil_ui_widgets::NO_SHORTCUT));
+    // Restore Defaults takes back every change and keeps the person's own.
+    std::fs::write(
+        f.path("ui/keymap.toml"),
+        "[bindings]\n\"ctrl-z\" = \"edit.undo\" # mine\nalt-f = \"none\"\nalt-h = \"desk.fill\"\n",
+    )
+    .unwrap();
+    f.watch();
+    // At the end of the list, below the fold.
+    let pane = f.find("settings-scroll").expect("the pane");
+    let at = f.h.app.visual_bounds(pane).expect("drawn").center();
+    for _ in 0..60 {
+        f.h.scroll(at.x, at.y, livspeil_ui_layout::Vec2::new(0.0, -60.0));
+        f.h.step();
+    }
+    f.settle();
+    let list = f.find("shortcuts-list").expect("the list");
+    f.click_on(list.child("bar").child("restore"));
+    assert_eq!(
+        f.file("ui/keymap.toml"),
+        "[bindings]\n\"ctrl-z\" = \"edit.undo\" # mine\n"
+    );
+}

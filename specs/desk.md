@@ -468,7 +468,15 @@ A134); the cases are section S of `docs/test-plan.md`.
    opens only when the rule does not say, and writes a size only for a
    floating window. A rule the parser refuses keeps the sheet open with its
    words; an empty pattern, or a size that is not two numbers, is refused
-   before. The shortcuts are read only until A131; About
+   before. The shortcuts list each of the desktop's actions this host
+   binds by its words (named once, beside its keys, in Live's table of
+   actions), in groups: windows, arrange, workspaces, the launcher and the
+   session. A click on its keys records new ones; Delete or Backspace
+   while it records removes them; reset puts the default back and Restore
+   Defaults every one, keeping the person's other bindings. The file
+   changes a shortcut by binding the new keys to the action and its
+   default keys to `none`, which takes them from it. Keys another action
+   has are refused, and the row says which action has them. About
    shows the version, the host and the settings folder until A132. The
    manta's menu has "Settings…" above Log out.
 5. **New widgets in the kit**, each with its sizes as a component style:

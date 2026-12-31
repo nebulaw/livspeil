@@ -806,7 +806,7 @@ impl DesktopView {
             stage: self.stage.clone(),
             repeat: self.repeat.clone(),
         };
-        for &(action, _, act) in keys::ACTIONS {
+        for &(action, _, _, act) in keys::ACTIONS {
             let ks = ks.clone();
             root = root.on_action(action, move |cx| run(&ks, cx, act));
         }

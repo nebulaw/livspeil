@@ -20,6 +20,7 @@ use super::nav::Nav;
 use super::pane::column;
 use super::rules::RulesUi;
 use super::shared::Shared;
+use super::shortcuts::Shortcuts;
 use super::sidebar::{list, list_view, search_field, sidebar};
 use super::toolbar::Toolbar;
 use super::values::Values;
@@ -52,6 +53,7 @@ impl SettingsWindow {
         let sidebar_list = app.new_view(list_view(home.env));
         let controls = Controls::make(home, values);
         let rules = RulesUi::make(home.app, home.env);
+        let shortcuts = Shortcuts::make(home, values);
         let shared = Shared {
             nav,
             values,
@@ -62,6 +64,7 @@ impl SettingsWindow {
             search,
             colour,
             rules,
+            shortcuts,
             title,
             poke: home.poke(),
         };

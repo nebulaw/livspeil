@@ -9,6 +9,8 @@
 use livspeil_desk::{Arrangement, Command, Desktop, Direction, SurfaceId};
 use livspeil_ui_core::{Keymap, Keystroke};
 
+use crate::HostMode;
+
 /// Fill the focused window, or restore it.
 pub(crate) const FILL: &str = "desk.fill";
 /// Close the focused window.
@@ -103,97 +105,288 @@ use Act::{Arrange, Desktop as D, Nudge, ToWorkspace};
 use Arrangement as A;
 use Direction::{Down, Left, Right, Up};
 
-/// Every desktop action: its name, its keys after `mod`, and what it does.
-pub(crate) const ACTIONS: &[(&str, &str, Act)] = &[
-    (FILL, "f", Act::Focused(Command::ToggleFill)),
+/// Every desktop action: its name, its keys after `mod`, its words (as
+/// Settings lists it), and what it does.
+pub(crate) const ACTIONS: &[(&str, &str, &str, Act)] = &[
+    (
+        FILL,
+        "f",
+        "Fill or restore",
+        Act::Focused(Command::ToggleFill),
+    ),
     (
         FULLSCREEN,
         "shift-f",
+        "Fullscreen or back",
         Act::Focused(Command::ToggleFullscreen),
     ),
-    ("desk.minimize", "m", Act::Focused(Command::Minimize)),
-    (CLOSE, "q", Act::Focused(Command::Close)),
-    (FLOAT, "v", Act::Focused(Command::ToggleFloat)),
-    ("desk.layout.next", "l", Act::NextLayout),
-    ("desk.focus.left", "left", D(Command::FocusToward(Left))),
-    ("desk.focus.right", "right", D(Command::FocusToward(Right))),
-    ("desk.focus.up", "up", D(Command::FocusToward(Up))),
-    ("desk.focus.down", "down", D(Command::FocusToward(Down))),
-    ("desk.move.left", "shift-left", Nudge(Left)),
-    ("desk.move.right", "shift-right", Nudge(Right)),
-    ("desk.move.up", "shift-up", Nudge(Up)),
-    ("desk.move.down", "shift-down", Nudge(Down)),
-    ("desk.cycle", "tab", D(Command::Cycle { back: false })),
+    (
+        "desk.minimize",
+        "m",
+        "Minimise",
+        Act::Focused(Command::Minimize),
+    ),
+    (CLOSE, "q", "Close", Act::Focused(Command::Close)),
+    (
+        FLOAT,
+        "v",
+        "Float or tile",
+        Act::Focused(Command::ToggleFloat),
+    ),
+    ("desk.layout.next", "l", "Next layout", Act::NextLayout),
+    (
+        "desk.focus.left",
+        "left",
+        "Focus the window to the left",
+        D(Command::FocusToward(Left)),
+    ),
+    (
+        "desk.focus.right",
+        "right",
+        "Focus the window to the right",
+        D(Command::FocusToward(Right)),
+    ),
+    (
+        "desk.focus.up",
+        "up",
+        "Focus the window above",
+        D(Command::FocusToward(Up)),
+    ),
+    (
+        "desk.focus.down",
+        "down",
+        "Focus the window below",
+        D(Command::FocusToward(Down)),
+    ),
+    (
+        "desk.move.left",
+        "shift-left",
+        "Move the window left",
+        Nudge(Left),
+    ),
+    (
+        "desk.move.right",
+        "shift-right",
+        "Move the window right",
+        Nudge(Right),
+    ),
+    ("desk.move.up", "shift-up", "Move the window up", Nudge(Up)),
+    (
+        "desk.move.down",
+        "shift-down",
+        "Move the window down",
+        Nudge(Down),
+    ),
+    (
+        "desk.cycle",
+        "tab",
+        "Next window",
+        D(Command::Cycle { back: false }),
+    ),
     (
         "desk.cycle_back",
         "shift-tab",
+        "Previous window",
         D(Command::Cycle { back: true }),
     ),
-    ("desk.arrange.left", "ctrl-left", Arrange(A::LeftHalf)),
-    ("desk.arrange.right", "ctrl-right", Arrange(A::RightHalf)),
-    ("desk.arrange.top_left", "ctrl-u", Arrange(A::TopLeft)),
-    ("desk.arrange.top_right", "ctrl-i", Arrange(A::TopRight)),
-    ("desk.arrange.bottom_left", "ctrl-j", Arrange(A::BottomLeft)),
+    (
+        "desk.arrange.left",
+        "ctrl-left",
+        "Left half",
+        Arrange(A::LeftHalf),
+    ),
+    (
+        "desk.arrange.right",
+        "ctrl-right",
+        "Right half",
+        Arrange(A::RightHalf),
+    ),
+    (
+        "desk.arrange.top_left",
+        "ctrl-u",
+        "Top left",
+        Arrange(A::TopLeft),
+    ),
+    (
+        "desk.arrange.top_right",
+        "ctrl-i",
+        "Top right",
+        Arrange(A::TopRight),
+    ),
+    (
+        "desk.arrange.bottom_left",
+        "ctrl-j",
+        "Bottom left",
+        Arrange(A::BottomLeft),
+    ),
     (
         "desk.arrange.bottom_right",
         "ctrl-k",
+        "Bottom right",
         Arrange(A::BottomRight),
     ),
-    ("desk.arrange.centre", "ctrl-c", Arrange(A::Centre)),
+    (
+        "desk.arrange.centre",
+        "ctrl-c",
+        "Centre",
+        Arrange(A::Centre),
+    ),
     (
         "desk.resize.wider",
         "ctrl-shift-right",
+        "Wider",
         Act::Resize(Right, RESIZE_STEP),
     ),
     (
         "desk.resize.narrower",
         "ctrl-shift-left",
+        "Narrower",
         Act::Resize(Right, -RESIZE_STEP),
     ),
     (
         "desk.resize.taller",
         "ctrl-shift-down",
+        "Taller",
         Act::Resize(Down, RESIZE_STEP),
     ),
     (
         "desk.resize.shorter",
         "ctrl-shift-up",
+        "Shorter",
         Act::Resize(Down, -RESIZE_STEP),
     ),
-    ("desk.workspace.add", "n", D(Command::AddWorkspace)),
+    (
+        "desk.workspace.add",
+        "n",
+        "Add a workspace",
+        D(Command::AddWorkspace),
+    ),
     (
         "desk.workspace.remove",
         "shift-n",
+        "Remove the workspace",
         D(Command::RemoveWorkspace),
     ),
     (
         "desk.workspace.next",
         "]",
+        "Next workspace",
         D(Command::StepWorkspace { back: false }),
     ),
     (
         "desk.workspace.prev",
         "[",
+        "Previous workspace",
         D(Command::StepWorkspace { back: true }),
     ),
-    ("desk.workspace.1", "1", D(Command::ShowWorkspace(0))),
-    ("desk.workspace.2", "2", D(Command::ShowWorkspace(1))),
-    ("desk.workspace.3", "3", D(Command::ShowWorkspace(2))),
-    ("desk.workspace.4", "4", D(Command::ShowWorkspace(3))),
-    ("desk.workspace.5", "5", D(Command::ShowWorkspace(4))),
-    ("desk.workspace.6", "6", D(Command::ShowWorkspace(5))),
-    ("desk.workspace.7", "7", D(Command::ShowWorkspace(6))),
-    ("desk.workspace.8", "8", D(Command::ShowWorkspace(7))),
-    ("desk.workspace.9", "9", D(Command::ShowWorkspace(8))),
-    ("desk.to_workspace.1", "shift-1", ToWorkspace(0)),
-    ("desk.to_workspace.2", "shift-2", ToWorkspace(1)),
-    ("desk.to_workspace.3", "shift-3", ToWorkspace(2)),
-    ("desk.to_workspace.4", "shift-4", ToWorkspace(3)),
-    ("desk.to_workspace.5", "shift-5", ToWorkspace(4)),
-    ("desk.to_workspace.6", "shift-6", ToWorkspace(5)),
-    ("desk.to_workspace.7", "shift-7", ToWorkspace(6)),
-    ("desk.to_workspace.8", "shift-8", ToWorkspace(7)),
-    ("desk.to_workspace.9", "shift-9", ToWorkspace(8)),
+    (
+        "desk.workspace.1",
+        "1",
+        "Show workspace 1",
+        D(Command::ShowWorkspace(0)),
+    ),
+    (
+        "desk.workspace.2",
+        "2",
+        "Show workspace 2",
+        D(Command::ShowWorkspace(1)),
+    ),
+    (
+        "desk.workspace.3",
+        "3",
+        "Show workspace 3",
+        D(Command::ShowWorkspace(2)),
+    ),
+    (
+        "desk.workspace.4",
+        "4",
+        "Show workspace 4",
+        D(Command::ShowWorkspace(3)),
+    ),
+    (
+        "desk.workspace.5",
+        "5",
+        "Show workspace 5",
+        D(Command::ShowWorkspace(4)),
+    ),
+    (
+        "desk.workspace.6",
+        "6",
+        "Show workspace 6",
+        D(Command::ShowWorkspace(5)),
+    ),
+    (
+        "desk.workspace.7",
+        "7",
+        "Show workspace 7",
+        D(Command::ShowWorkspace(6)),
+    ),
+    (
+        "desk.workspace.8",
+        "8",
+        "Show workspace 8",
+        D(Command::ShowWorkspace(7)),
+    ),
+    (
+        "desk.workspace.9",
+        "9",
+        "Show workspace 9",
+        D(Command::ShowWorkspace(8)),
+    ),
+    (
+        "desk.to_workspace.1",
+        "shift-1",
+        "Send to workspace 1",
+        ToWorkspace(0),
+    ),
+    (
+        "desk.to_workspace.2",
+        "shift-2",
+        "Send to workspace 2",
+        ToWorkspace(1),
+    ),
+    (
+        "desk.to_workspace.3",
+        "shift-3",
+        "Send to workspace 3",
+        ToWorkspace(2),
+    ),
+    (
+        "desk.to_workspace.4",
+        "shift-4",
+        "Send to workspace 4",
+        ToWorkspace(3),
+    ),
+    (
+        "desk.to_workspace.5",
+        "shift-5",
+        "Send to workspace 5",
+        ToWorkspace(4),
+    ),
+    (
+        "desk.to_workspace.6",
+        "shift-6",
+        "Send to workspace 6",
+        ToWorkspace(5),
+    ),
+    (
+        "desk.to_workspace.7",
+        "shift-7",
+        "Send to workspace 7",
+        ToWorkspace(6),
+    ),
+    (
+        "desk.to_workspace.8",
+        "shift-8",
+        "Send to workspace 8",
+        ToWorkspace(7),
+    ),
+    (
+        "desk.to_workspace.9",
+        "shift-9",
+        "Send to workspace 9",
+        ToWorkspace(8),
+    ),
 ];
 
 /// Whether holding the keys of `action` repeats it: moving the focus or a
@@ -210,17 +403,32 @@ pub(crate) fn repeats(action: &str) -> bool {
         )
 }
 
+/// The actions Live does itself: their names, keys after `mod`, and words.
+const LIVE_ACTIONS: &[(&str, &str, &str)] = &[
+    (LAUNCH, "enter", "Open a blank window"),
+    (LAUNCHER, "space", "Open or close the launcher"),
+    (QUIT, "shift-q", "Leave the session"),
+    (DEBUG, "shift-d", "Enter or leave the Debug mode"),
+    (DEBUG_FIT, "0", "Fit the desktop to the canvas"),
+    (DEBUG_ZOOM_IN, "=", "Zoom the canvas in"),
+    (DEBUG_ZOOM_OUT, "-", "Zoom the canvas out"),
+];
+
 /// Every action the desktop binds, the launch and launcher keys included.
 pub(crate) fn actions() -> impl Iterator<Item = &'static str> {
-    ACTIONS.iter().map(|&(a, _, _)| a).chain([
-        LAUNCH,
-        LAUNCHER,
-        QUIT,
-        DEBUG,
-        DEBUG_FIT,
-        DEBUG_ZOOM_IN,
-        DEBUG_ZOOM_OUT,
-    ])
+    named().map(|(action, _, _)| action)
+}
+
+/// Every action the desktop binds: its name, its keys after `mod`, its
+/// words.
+fn named() -> impl Iterator<Item = (&'static str, &'static str, &'static str)> {
+    let desktop = ACTIONS.iter().map(|&(a, k, w, _)| (a, k, w));
+    desktop.chain(LIVE_ACTIONS.iter().copied())
+}
+
+/// The words of the action `action`, as Settings lists it.
+pub(crate) fn words(action: &str) -> Option<&'static str> {
+    named().find(|(a, _, _)| *a == action).map(|(_, _, w)| w)
 }
 
 /// The desktop action `key` is bound to, if any.
@@ -244,22 +452,22 @@ pub(crate) fn is_debug_tool(action: &str) -> bool {
     is_debug_action(action) && action != DEBUG
 }
 
+/// The desktop's bindings in `mode`: on its modifier, a sample window
+/// where it has them, a way out on the seat.
+pub(crate) fn host_keymap(mode: HostMode) -> Keymap {
+    keymap(
+        mode.modifier(),
+        mode.has_sample(),
+        matches!(mode, HostMode::Session),
+    )
+}
+
 /// The desktop's bindings, on `modifier` (Alt in a window, Super on the
 /// real seat, D82); mod+Enter opens a sample window only when `sample`,
 /// mod+Shift+Q leaves the session only `on_seat`.
 pub(crate) fn keymap(modifier: &str, sample: bool, on_seat: bool) -> Keymap {
     let mut km = Keymap::default();
-    let launch = [
-        (LAUNCH, "enter"),
-        (LAUNCHER, "space"),
-        (QUIT, "shift-q"),
-        (DEBUG, "shift-d"),
-        (DEBUG_FIT, "0"),
-        (DEBUG_ZOOM_IN, "="),
-        (DEBUG_ZOOM_OUT, "-"),
-    ];
-    let bound = ACTIONS.iter().map(|&(a, k, _)| (a, k)).chain(launch);
-    for (action, keys) in bound {
+    for (action, keys, _) in named() {
         if (action == LAUNCH && !sample) || (action == QUIT && !on_seat) {
             continue;
         }

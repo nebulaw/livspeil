@@ -962,6 +962,34 @@ fn s42_settings_window_rules_and_a_rules_sheet_dark_and_light() {
     rule_sheet(dir.path(), true).golden("settings-rule-sheet-light");
 }
 
+/// Settings on Keyboard with Fill changed to Option-G, the keys of
+/// Minimise recording; in light when `light`.
+fn shortcut_recording(dir: &std::path::Path, light: bool) -> Fx {
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    let keymap = "[bindings]\nalt-f = \"none\"\nalt-g = \"desk.fill\"\n";
+    std::fs::write(dir.join("ui/keymap.toml"), keymap).unwrap();
+    let theme = if light { "scheme = \"light\"\n" } else { "" };
+    std::fs::write(dir.join("ui/theme.toml"), theme).unwrap();
+    let mut f = settings(dir, "keyboard");
+    if light {
+        f.h.app.set_theme(Theme::parse(theme).unwrap());
+        f.h.run_until_idle(2000);
+    }
+    let keys = f.h.app.find("keys:desk.minimize").expect("its keys");
+    let at = f.h.app.visual_bounds(keys).expect("drawn").center();
+    f.h.click(at.x, at.y);
+    f.h.run_until_idle(2000);
+    f
+}
+
+#[test]
+fn s46_settings_shortcuts_recording_dark_and_light() {
+    let dir = tempfile::tempdir().unwrap();
+    shortcut_recording(dir.path(), false).golden("settings-shortcuts-dark");
+    let dir = tempfile::tempdir().unwrap();
+    shortcut_recording(dir.path(), true).golden("settings-shortcuts-light");
+}
+
 #[test]
 fn s32_settings_search_results() {
     let dir = tempfile::tempdir().unwrap();
