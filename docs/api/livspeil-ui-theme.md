@@ -18,9 +18,14 @@ Also re-exported here, not expanded (from another crate, or made by a macro):
 - `components::ButtonStyle`
 - `components::Components`
 - `components::DockStyle`
+- `components::KeyRecorderStyle`
 - `components::LauncherStyle`
+- `components::NavListStyle`
 - `components::PickerSearchStyle`
 - `components::PickerStyle`
+- `components::SliderStyle`
+- `components::StepperStyle`
+- `components::SwatchStyle`
 - `components::TileStyle`
 - `components::ToastStyle`
 

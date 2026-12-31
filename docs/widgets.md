@@ -152,6 +152,10 @@ lays out only its own subtree when something inside changes. One placed by
 | `RadioGroup` | builder | RadioGroup with RadioButton parts (RadioGroup) | one tab stop; arrows next/previous enabled option, wrapping; Home/End; Space/Enter select the first if none |
 | `SegmentedControl` | builder | SegmentedControl with Segment parts (TabList / Tab) | one tab stop; Left/Right (no wrap); Home/End |
 | `Slider` | view, `Model<f32>` | Slider, numeric (Slider + SetValue) | arrows ±step; Shift or Page Up/Down ×10; Home/End |
+| `Stepper` | view, `Model<f64>` | SpinButton, numeric, with Decrease / Increase Button parts (SpinButton + SetValue) | context `Stepper`: Up/Right +step, Down/Left −step, Shift or Page Up/Down ×10, Home/End |
+| `Swatches` | builder | RadioGroup with RadioButton parts; the custom swatch a Button | one tab stop; arrows next/previous, wrapping; Home/End; the custom swatch its own stop, Space/Enter press it |
+| `KeyRecorder` | view, `Model<Option<Keystroke>>` | Button named by its label, its value what it shows | Space/Enter start recording; then every key is its own (see below) |
+| `NavList` | builder | ListBox with ListBoxOption parts | context `NavList`: Up/Down (no wrap), Home/End |
 | `NumberField` | view, `Model<f64>` | SpinButton, numeric (SpinButton + SetValue) | Up/Right +step, Down/Left −step, Shift ×10, Alt ×0.1, Page Up/Down ×10, Home/End; Enter/Space or a digit start typing |
 | `TextField` | view | TextInput with value, placeholder, selection (TextInput + SetValue) | see below |
 | `Select` | view, `Model<Option<usize>>` | ComboBox, value, expanded; ListBoxOption parts in a ListBox popup (ComboBox; ListBox; ListBoxOption) | see below |
@@ -345,7 +349,57 @@ frame; with none it is idle.
 Press jumps to the pointer; dragging follows the pointer 1:1 (no spring);
 release snaps to the step and the thumb springs there with the release
 velocity. The thumb grows on hover (×1.15) and press (×1.25). Optional value
-label (`show_value`).
+label (`show_value`), right-aligned in a width kept for it, so the track does
+not move as the value changes; `format_with` writes it (`1.50×`) for the
+label and for assistive technology. `ticks` marks values with 1 px ticks
+under the track, where the thumb's centre is at each; `ends("Slow", "Fast")`
+labels the two ends under it. `logarithmic` lays the values out by ratio (it
+needs `min > 0`, else the slider stays linear): a key then moves the thumb by
+a hundredth of the track (Shift a tenth) and at least one step. Sizes are
+`[components.slider]`.
+
+### Stepper
+
+A count between a minus and a plus button (Boxicons `basic/bx-minus`,
+`basic/bx-plus`), bound to a `Model<f64>` and kept on the step grid within
+its range. The buttons have every button's press look (`press_look`); the
+one at its end is dimmed and does nothing. A held key repeats, read from the
+model at each press, so no step is lost between two frames. Sizes are
+`[components.stepper]`.
+
+### Swatches
+
+Colour circles (`Swatch::new(color, label)`) with a hairline edge; the
+chosen one has a ring of the primary text colour around it, at a gap. The
+group leaves room for the ring and draws its focus ring there. An optional
+last swatch, `custom(label, on_press)`, is a wheel of hues and a button of its
+own: it only reports the press, and the app opens what it chooses a colour
+with. Sizes are `[components.swatches]`.
+
+### KeyRecorder
+
+A keycap that shows a shortcut with the platform's labels
+(`format_keystroke_as` with `app.key_labels()`), or "Not set". Pressed, it
+records: it says "Press keys…", its edge is the focus ring, and it claims
+every key (`Element::claims_keys`), so a desktop's own shortcuts reach it
+(Live's root lets them through; DESIGN.md). The next key with at least one
+modifier (Ctrl, Alt, Shift or Super) becomes the value; Escape, or the focus
+going elsewhere, stops and keeps the value; a key without a modifier, Tab
+too, makes it say "Add a modifier" and wait. A modifier alone waits.
+`Heard::of` is that decision for one key. Sizes are
+`[components.key_recorder]`.
+
+### NavList
+
+The sidebar of an app's panes: `NavGroup`s of `NavItem::new(id, label,
+icon)`, each row a small app tile (`glyph_tile`, D124) with the pane's
+Boxicons glyph, its name, and optionally a glyph at its end (`trailing`, a
+lock) and dimmed (`dimmed`). Groups are set apart by space. The selected
+row (`selected(Some(id))`) is lit with `highlight.row`; others are lit
+faintly under the pointer. While the app searches it keeps the rows that
+match (`retain`) and selects none; Down then chooses the first.
+`on_select` reports the id chosen by a click or a key. Sizes are
+`[components.nav_list]`.
 
 ### NumberField
 

@@ -67,9 +67,11 @@ mod dialog;
 mod dock;
 mod env;
 mod icon_button;
+mod key_recorder;
 pub mod keymap;
 mod label;
 mod menu;
+mod nav_list;
 mod node_canvas;
 mod number_field;
 mod panes;
@@ -81,7 +83,9 @@ mod segmented;
 mod select;
 pub mod semantics;
 mod slider;
+mod stepper;
 mod style;
+mod swatches;
 mod tabs;
 mod text_box;
 mod text_field;
@@ -90,12 +94,15 @@ mod toast;
 mod toggle;
 mod tooltip;
 
-pub use app_tile::{NO_PICTURE, app_tile, flat_tile};
+pub use app_tile::{NO_PICTURE, app_tile, flat_tile, glyph_tile};
 pub use button::{Button, ButtonVariant, press_look};
 pub use dialog::{DIALOG_WIDTH, Dialog, DialogButton, SHEET_WIDTH};
 pub use dock::{DockView, PANEL_SCOPE, Panel, PanelMaterial, SlotFn};
 pub use env::{Clipboard, Env, MemoryClipboard, WidgetRoot};
 pub use icon_button::{IconButton, IconButtonStyle, IconSize};
+pub use key_recorder::{
+    Heard, KeyRecorder, MODIFIER_PROMPT, NO_SHORTCUT, RECORDING_PROMPT, Recording,
+};
 pub use keymap::{WIDGET_KEYMAP, keymap};
 pub use label::{Label, Tone};
 pub use menu::{
@@ -104,6 +111,7 @@ pub use menu::{
     open_menu_by_keyboard, open_menu_on_rest, place_below, place_below_trailing, place_menu,
     place_submenu, shortcut_for, shortcut_for_as,
 };
+pub use nav_list::{NavGroup, NavItem, NavList};
 pub use node_canvas::{
     Applied, CANVAS_SCOPE, CanvasStats, CardMetrics, ChangeLog, DemoGraph, DemoNode, GraphCache,
     GraphChange, LOD_COMPACT, LOD_FULL, Link, Lod, MINIMAP, NODE_WIDTH, NodeCanvas, NodeGeom,
@@ -125,9 +133,11 @@ pub use search_list::{
 pub use segmented::{SEGMENT_INSET, SegmentedControl};
 pub use select::Select;
 pub use semantics::{NumericValue, Role, SemanticAction, Semantics, Toggled};
-pub use slider::{SLIDER_THUMB, Slider};
+pub use slider::{SLIDER_THUMB, Slider, SliderScale};
+pub use stepper::Stepper;
 pub use style::{ClickFn, DISABLED_OPACITY};
 pub use style::{on_color, step_decimals};
+pub use swatches::{Swatch, Swatches};
 pub use tabs::{
     CLOSE_SIZE, FADE_WIDTH, TAB_INSET, TAB_MAX_WIDTH, TAB_MIN_WIDTH, TABS_SCOPE, TabItem, Tabs,
 };

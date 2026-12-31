@@ -171,6 +171,8 @@ pub struct State {
     pub containers: Containers,
     /// The Overlays & tabs page.
     pub overlays: crate::overlays::Overlays,
+    /// The Settings app's controls, on the Sliders & numbers page.
+    pub settings: crate::settings_controls::SettingsControls,
 }
 impl State {
     /// Create every page's state.
@@ -256,7 +258,7 @@ pub enum Page {
     Toggles,
     /// Radio groups and segmented controls.
     Radios,
-    /// Sliders and number fields (drag to scrub).
+    /// Sliders and number fields (drag to scrub), and the Settings app's controls.
     Sliders,
     /// Text fields, including Georgian and right-to-left text.
     TextFields,

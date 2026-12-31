@@ -19,7 +19,7 @@ fn registry_matches_the_vendored_directory() {
         })
         .collect();
     let names: Vec<&str> = IconId::all().map(IconId::name).collect();
-    assert_eq!(names.len(), 85);
+    assert_eq!(names.len(), 87);
     // Sorted (name lookup is a binary search).
     assert!(names.windows(2).all(|w| w[0] < w[1]));
     // Every one of Livspeil's own is embedded; of the Boxicons set, the
@@ -78,7 +78,9 @@ fn every_icon_rasterizes_at_every_size_and_scale() {
                     "{} at {px}px covers {covered}",
                     id.name()
                 );
-                assert!(mask.data.iter().any(|&a| a > 200), "{}", id.name());
+                // Solid somewhere; a lone line two units thick (a minus)
+                // falls between two rows of pixels and is half ink in each.
+                assert!(mask.data.iter().any(|&a| a > 120), "{}", id.name());
             }
         }
     }

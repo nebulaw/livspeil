@@ -41,6 +41,14 @@ pub fn app_tile(picture: Option<&ImageData>, side: f32, theme: &Theme) -> Elemen
     raised(side, theme).child(on_it.key("picture").hit_test(false))
 }
 
+/// The raised tile of an app, `side` wide and high, with `glyph` in its
+/// middle instead of a picture: for what is shown as an app without being
+/// one (a pane of the Settings app in its sidebar).
+#[must_use]
+pub fn glyph_tile(glyph: Element, side: f32, theme: &Theme) -> Element {
+    raised(side, theme).child(centred(glyph.key("glyph"), side))
+}
+
 /// A tile of an app tile's shape, flat in `color`, with `glyph` in its
 /// middle: for a button that stands among apps.
 #[must_use]

@@ -928,7 +928,9 @@ halfway, with its workspace, and under Reduce Motion only the fade
 
 ## S. Settings (F14.5)
 
-`crates/livspeil-live/tests/app.rs` (S50).
+`crates/livspeil-live/tests/app.rs` (S50); the kit's controls for it are
+tested in `crates/livspeil-ui-widgets/tests/settings_controls.rs` and seen
+in the `settings-controls-*` screenshot scenes.
 
 | Id | Do | Expect |
 |---|---|---|

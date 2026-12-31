@@ -274,6 +274,13 @@ pub const MD: f32 = 10.0;
 pub const LG: f32 = 14.0;
 ```
 
+## `settings`
+
+```rust
+/// `settings-controls-<scheme>-<scale>`.
+pub fn scenes() -> Vec<Scene>;
+```
+
 ## `tiles`
 
 ```rust

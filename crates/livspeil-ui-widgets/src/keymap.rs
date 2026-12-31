@@ -195,6 +195,26 @@ pub const WIDGET_KEYMAP: &str = r#"
 "home" = "ui.first"
 "end" = "ui.last"
 
+[contexts.Stepper]
+"up" = "ui.increment"
+"right" = "ui.increment"
+"down" = "ui.decrement"
+"left" = "ui.decrement"
+"shift-up" = "ui.increment_large"
+"shift-right" = "ui.increment_large"
+"shift-down" = "ui.decrement_large"
+"shift-left" = "ui.decrement_large"
+"pageup" = "ui.increment_large"
+"pagedown" = "ui.decrement_large"
+"home" = "ui.min"
+"end" = "ui.max"
+
+[contexts.NavList]
+"down" = "ui.next"
+"up" = "ui.prev"
+"home" = "ui.first"
+"end" = "ui.last"
+
 [contexts.SegmentedControl]
 "right" = "ui.next"
 "down" = "ui.next"

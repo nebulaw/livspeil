@@ -376,6 +376,74 @@ component_styles! {
         /// Space between the toasts and the screen's right and bottom edges.
         margin: f32 = 16.0, 0.0 to 200.0;
     }
+
+    /// Every slider: its track, thumb, tick marks, end labels and readout.
+    SliderStyle, RawSlider, "components.slider" {
+        /// Side of the thumb.
+        thumb: f32 = 16.0, 8.0 to 48.0;
+        /// Height of the track.
+        track: f32 = 4.0, 1.0 to 16.0;
+        /// Height of a tick mark under the track.
+        tick: f32 = 4.0, 1.0 to 16.0;
+        /// Space between the track and its tick marks.
+        tick_gap: f32 = 2.0, 0.0 to 16.0;
+        /// Space between the track and the labels at its ends.
+        ends_gap: f32 = 4.0, 0.0 to 40.0;
+        /// Size of the labels at the track's ends.
+        ends_size: f32 = 10.5, 6.0 to 40.0;
+        /// Width kept for the value beside the track, so the track does not move as it changes.
+        readout_width: f32 = 42.0, 0.0 to 200.0;
+    }
+
+    /// Every stepper: a value between a minus and a plus button.
+    StepperStyle, RawStepper, "components.stepper" {
+        /// Width of the minus and the plus button.
+        button_width: f32 = 26.0, 12.0 to 100.0;
+        /// Height of the stepper.
+        height: f32 = 24.0, 12.0 to 100.0;
+        /// Width kept for the value between the buttons.
+        value_width: f32 = 34.0, 0.0 to 200.0;
+        /// Size of the minus and the plus.
+        icon_size: f32 = 13.0, 8.0 to 64.0;
+    }
+
+    /// Every row of colour swatches.
+    SwatchStyle, RawSwatch, "components.swatches" {
+        /// Side of a swatch.
+        size: f32 = 22.0, 8.0 to 64.0;
+        /// Space between two swatches.
+        gap: f32 = 8.0, 0.0 to 64.0;
+        /// Width of the ring around the chosen swatch.
+        ring: f32 = 2.0, 1.0 to 8.0;
+        /// Space between the chosen swatch and its ring.
+        ring_gap: f32 = 4.0, 0.0 to 16.0;
+    }
+
+    /// Every key recorder: the keycap that shows a shortcut and records a new one.
+    KeyRecorderStyle, RawKeyRecorder, "components.key_recorder" {
+        /// Height of the keycap.
+        height: f32 = 24.0, 12.0 to 100.0;
+        /// Space between the keycap's sides and its keys.
+        pad_x: f32 = 8.0, 0.0 to 100.0;
+        /// Size of the keys' labels.
+        text_size: f32 = 12.0, 6.0 to 40.0;
+    }
+
+    /// Every navigation list: the sidebar of panes.
+    NavListStyle, RawNavList, "components.nav_list" {
+        /// Height of a row.
+        row_height: f32 = 30.0, 16.0 to 100.0;
+        /// Space between a row's sides and what it holds.
+        row_inset: f32 = 8.0, 0.0 to 100.0;
+        /// Side of a row's tile.
+        icon_size: f32 = 22.0, 8.0 to 64.0;
+        /// Space between a row's tile and its label.
+        icon_gap: f32 = 9.0, 0.0 to 100.0;
+        /// Space between two groups of rows.
+        group_gap: f32 = 10.0, 0.0 to 100.0;
+        /// Size of the icon at a row's end.
+        trailing_size: f32 = 13.0, 8.0 to 64.0;
+    }
 }
 
 /// `Components`, its table as written and its list of settings, from one
@@ -431,4 +499,14 @@ components! {
     tile: TileStyle, RawTile;
     /// Toasts.
     toast: ToastStyle, RawToast;
+    /// Sliders.
+    slider: SliderStyle, RawSlider;
+    /// Steppers.
+    stepper: StepperStyle, RawStepper;
+    /// Colour swatches.
+    swatches: SwatchStyle, RawSwatch;
+    /// Key recorders.
+    key_recorder: KeyRecorderStyle, RawKeyRecorder;
+    /// Navigation lists.
+    nav_list: NavListStyle, RawNavList;
 }

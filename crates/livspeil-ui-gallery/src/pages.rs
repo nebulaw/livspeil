@@ -79,6 +79,8 @@ pub struct State {
     pub containers: Containers,
     /// The Overlays & tabs page.
     pub overlays: crate::overlays::Overlays,
+    /// The Settings app's controls, on the Sliders & numbers page.
+    pub settings: crate::settings_controls::SettingsControls,
 }
 
 impl std::fmt::Debug for State {
@@ -224,6 +226,7 @@ impl State {
             blend: app.new_model(0),
             containers: Containers::new(app, env),
             overlays: crate::overlays::Overlays::new(app, env),
+            settings: crate::settings_controls::SettingsControls::new(app),
         }
     }
 }
@@ -296,7 +299,7 @@ pub(crate) fn column() -> Element {
 }
 
 /// A label column of fixed width then a control.
-fn labeled(theme: &Theme, label: &str, control: Element) -> Element {
+pub(crate) fn labeled(theme: &Theme, label: &str, control: Element) -> Element {
     row()
         .child(div().w(84.0).child(caption(theme, label.to_owned())))
         .child(control)
@@ -585,6 +588,7 @@ fn sliders(theme: &Theme, state: &State, cx: &App) -> Element {
                     "Drag a field sideways to scrub: Shift ×10, Alt ×0.1. Click to type a value.",
                 )),
         )
+        .child(crate::settings_controls::cards(theme, &state.settings, cx))
 }
 
 fn text_fields(theme: &Theme, state: &State, cx: &App) -> Element {

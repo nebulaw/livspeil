@@ -81,6 +81,9 @@ pub fn app_tile(picture: Option<&ImageData>, side: f32, theme: &Theme) -> Elemen
 /// A tile of an app tile's shape, flat in `color`, with `glyph` in its middle: for a button that stands among apps.
 pub fn flat_tile(glyph: Element, side: f32, color: Color, theme: &Theme) -> Element;
 
+/// The raised tile of an app, `side` wide and high, with `glyph` in its middle instead of a picture: for what is shown as an app without being one (a pane of the Settings app in its sidebar).
+pub fn glyph_tile(glyph: Element, side: f32, theme: &Theme) -> Element;
+
 /// A push button with a text label.
 #[derive(Clone)]
 pub struct Button { /* private fields */ }
@@ -432,6 +435,72 @@ impl IconSize {
     pub fn button(self) -> f32;
 }
 
+/// What a key pressed while recording does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Heard {
+    /// A modifier alone, or a key with no name: wait for the rest.
+    Wait,
+    /// Escape: stop, and keep the shortcut there was.
+    Cancel,
+    /// A key without a modifier: ask for one.
+    NeedsModifier,
+    /// The new shortcut.
+    Take(Keystroke),
+}
+impl Heard {
+    /// What `key`, pressed while recording, does.
+    pub fn of(key: &KeyEvent) -> Heard;
+}
+
+/// A keycap bound to a `Model<Option<Keystroke>>`: it shows the shortcut with the platform's labels ([`App::key_labels`]), or [`NO_SHORTCUT`].
+#[derive(Debug)]
+pub struct KeyRecorder {
+    /// The shortcut.
+    pub value: Model<Option<Keystroke>>,
+    /// Accessible name (the action the shortcut does).
+    pub label: Option<SharedString>,
+    /// Disabled.
+    pub disabled: bool,
+}
+// (and private fields)
+impl KeyRecorder {
+    /// A recorder of the shortcut in `value`.
+    pub fn new(value: Model<Option<Keystroke>>) -> Self;
+    /// Accessible name.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self;
+    /// Disable.
+    pub fn disabled(mut self, disabled: bool) -> Self;
+    /// Where it is.
+    pub fn recording(&self) -> Recording;
+    /// Whether it records.
+    pub fn is_recording(&self) -> bool;
+    /// What the keycap says.
+    pub fn shown(&self, app: &App) -> String;
+    /// Semantics: a `Button` named by the label, its value what it says.
+    pub fn semantics(&self, app: &App) -> Semantics;
+}
+// impl Render
+
+/// What it says after a key without a modifier.
+pub const MODIFIER_PROMPT: &str = "Add a modifier";
+
+/// What it says when there is no shortcut.
+pub const NO_SHORTCUT: &str = "Not set";
+
+/// What the keycap says while it waits for keys.
+pub const RECORDING_PROMPT: &str = "Press keys\u{2026}";
+
+/// Where a key recorder is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Recording {
+    /// It shows its shortcut.
+    Idle,
+    /// It waits for keys ([`RECORDING_PROMPT`]).
+    Listening,
+    /// The last key had no modifier ([`MODIFIER_PROMPT`]); it still waits.
+    NeedsModifier,
+}
+
 /// Static text in the density's body size (or `large`), colored by tone.
 #[derive(Clone, Debug)]
 pub struct Label { /* private fields */ }
@@ -524,6 +593,67 @@ impl MenuItem {
     pub fn on_select(mut self, f: impl Fn(&mut App) + 'static) -> Self;
     /// The label.
     pub fn label(&self) -> &str;
+}
+// impl Debug
+
+/// Rows that belong together, set apart from the next group by space.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct NavGroup {
+    /// Its rows, in order.
+    pub items: Vec<NavItem>,
+}
+impl NavGroup {
+    /// A group of `items`.
+    pub fn new(items: impl IntoIterator<Item = NavItem>) -> Self;
+}
+
+/// One row: a pane.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NavItem {
+    /// What the app knows it by; [`NavList::on_select`] reports it.
+    pub id: SharedString,
+    /// Its name.
+    pub label: SharedString,
+    /// The Boxicons glyph on its tile (`filled/bx-keyboard`).
+    pub icon: SharedString,
+    /// A Boxicons glyph at its end (`basic/bx-lock`), if any.
+    pub trailing: Option<SharedString>,
+    /// Shown dimmed (what cannot change here); it can still be chosen.
+    pub dimmed: bool,
+}
+impl NavItem {
+    /// The row `id`, named `label`, with `icon` on its tile.
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        icon: impl Into<SharedString>,
+    ) -> Self;
+    /// Show `icon` at the row's end.
+    pub fn trailing(mut self, icon: impl Into<SharedString>) -> Self;
+    /// Show the row dimmed.
+    pub fn dimmed(mut self, dimmed: bool) -> Self;
+}
+
+/// The sidebar of an app's panes: rows of a small app tile with the pane's glyph and its name, in groups set apart by space, with an optional glyph at the end of a row (a lock).
+#[derive(Clone)]
+pub struct NavList { /* private fields */ }
+impl NavList {
+    /// The rows of `groups`, none selected.
+    pub fn new(groups: impl IntoIterator<Item = NavGroup>) -> Self;
+    /// Select the row `id`, or none.
+    pub fn selected(mut self, id: Option<impl Into<SharedString>>) -> Self;
+    /// Keep only the rows `keep` says, and the groups that still have one.
+    pub fn retain(mut self, keep: impl Fn(&NavItem) -> bool) -> Self;
+    /// Accessible name.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self;
+    /// Called with the id of the row chosen, by a click or a key.
+    pub fn on_select(mut self, f: impl Fn(&str, &mut EventCx<'_>) + 'static) -> Self;
+    /// Every row shown, in order.
+    pub fn items(&self) -> impl Iterator<Item = &NavItem>;
+    /// Semantics: `ListBox` with a `ListBoxOption` per row.
+    pub fn semantics(&self) -> Semantics;
+    /// Build the element (name `nav-list`, its rows `nav:<id>`).
+    pub fn render(self, theme: &Theme) -> Element;
 }
 // impl Debug
 
@@ -1143,7 +1273,7 @@ impl Select {
 }
 // impl Debug, Render
 
-/// Slider thumb size.
+/// Slider thumb size unless the theme says otherwise (`components.slider.thumb`).
 pub const SLIDER_THUMB: f32 = 16.0;
 
 /// A horizontal slider bound to a `Model<f32>`.
@@ -1165,6 +1295,12 @@ pub struct Slider {
     pub show_value: bool,
     /// Disabled.
     pub disabled: bool,
+    /// How the values lie along the track.
+    pub scale: SliderScale,
+    /// Values marked under the track.
+    pub ticks: Vec<f32>,
+    /// Labels under the track's two ends (`Slow`, `Fast`).
+    pub ends: Option<(SharedString, SharedString)>,
 }
 // (and private fields)
 impl Slider {
@@ -1172,6 +1308,18 @@ impl Slider {
     pub fn new(value: Model<f32>, min: f32, max: f32, step: f32) -> Self;
     /// Set the track width.
     pub fn width(mut self, w: f32) -> Self;
+    /// Lay the values out by ratio ([`SliderScale::Logarithmic`]).
+    pub fn logarithmic(mut self) -> Self;
+    /// Mark `values` with ticks under the track (those outside the range are left out).
+    pub fn ticks(mut self, values: impl IntoIterator<Item = f32>) -> Self;
+    /// Label the track's leading and trailing ends, under it.
+    pub fn ends(
+        mut self,
+        lead: impl Into<SharedString>,
+        trail: impl Into<SharedString>,
+    ) -> Self;
+    /// Write the value with `f` (`1.5×`, `200 ms`), beside the track with [`Slider::show_value`] and for assistive technology.
+    pub fn format_with(mut self, f: impl Fn(f32) -> String + 'static) -> Self;
     /// Show the value to the right of the track.
     pub fn show_value(mut self) -> Self;
     /// Accessible name.
@@ -1182,14 +1330,63 @@ impl Slider {
     pub fn is_dragging(&self) -> bool;
     /// Snap to the step grid (from `min`) and clamp.
     pub fn snap(&self, v: f32) -> f32;
+    /// Where `v` lies along the track, from 0 at `min` to 1 at `max`.
+    pub fn fraction(&self, v: f32) -> f32;
+    /// The value at `f` along the track (0 at `min`, 1 at `max`), unsnapped.
+    pub fn value_at_fraction(&self, f: f32) -> f32;
+    /// The value `steps` key steps from `v` (negative: down), snapped.
+    pub fn stepped(&self, v: f32, steps: f32) -> f32;
     /// Thumb x offset for value `v`.
     pub fn thumb_offset(&self, v: f32) -> f32;
-    /// The value as shown: with as many decimals as the step has.
+    /// The value as shown: by [`Slider::format_with`], or with as many decimals as the step has.
     pub fn format(&self, v: f32) -> String;
     /// Semantics: `Slider` with value and range.
     pub fn semantics(&self, app: &App) -> Semantics;
 }
 // impl Render
+
+/// How a slider's values lie along its track.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SliderScale {
+    /// Equal distances are equal differences.
+    Linear,
+    /// Equal distances are equal ratios, for a range over several orders of magnitude (a speed from 0.1× to 10×).
+    Logarithmic,
+}
+
+/// A count (apps in a row, rows shown) bound to a `Model<f64>`: the value between a minus and a plus button, which step it by `step` within `min..=max`.
+pub struct Stepper {
+    /// The value.
+    pub value: Model<f64>,
+    /// Minimum.
+    pub min: f64,
+    /// Maximum.
+    pub max: f64,
+    /// Step (> 0).
+    pub step: f64,
+    /// Accessible name.
+    pub label: Option<SharedString>,
+    /// Disabled.
+    pub disabled: bool,
+}
+// (and private fields)
+impl Stepper {
+    /// A stepper over `min..=max` in steps of `step` (> 0; 1 otherwise).
+    pub fn new(value: Model<f64>, min: f64, max: f64, step: f64) -> Self;
+    /// Accessible name.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self;
+    /// Disable.
+    pub fn disabled(mut self, disabled: bool) -> Self;
+    /// Write the value with `f`; without it, with as many decimals as the step.
+    pub fn format_with(mut self, f: impl Fn(f64) -> String + 'static) -> Self;
+    /// `v` on the step grid (from `min`), within the range.
+    pub fn snap(&self, v: f64) -> f64;
+    /// The value as shown.
+    pub fn format(&self, v: f64) -> String;
+    /// Semantics: `SpinButton` with value and range, and its two buttons.
+    pub fn semantics(&self, app: &App) -> Semantics;
+}
+// impl Debug, Render
 
 /// A click callback.
 pub type ClickFn = Rc<dyn Fn(&ClickEvent, &mut EventCx<'_>)>;
@@ -1202,6 +1399,47 @@ pub fn on_color(c: Color) -> Color;
 
 /// Decimals needed to show multiples of `step` (0 for 1, 2 for 0.25, at most 6).
 pub fn step_decimals(step: f64) -> usize;
+
+/// One colour to choose.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Swatch {
+    /// The colour.
+    pub color: Color,
+    /// Its name, for assistive technology (`Neutral`, `Your colour`).
+    pub label: SharedString,
+}
+impl Swatch {
+    /// `color`, named `label`.
+    pub fn new(color: Color, label: impl Into<SharedString>) -> Self;
+}
+
+/// Colour circles, one of which is chosen: a ring stands around it.
+#[derive(Clone)]
+pub struct Swatches { /* private fields */ }
+impl Swatches {
+    /// `swatches`, `selected` chosen (or none).
+    pub fn new(
+        swatches: impl IntoIterator<Item = Swatch>,
+        selected: Option<usize>,
+    ) -> Self;
+    /// Accessible name of the group.
+    pub fn label(mut self, label: impl Into<SharedString>) -> Self;
+    /// Disable.
+    pub fn disabled(mut self, disabled: bool) -> Self;
+    /// End with a swatch named `label` (`Choose a colour…`) that calls `on_press` when pressed.
+    pub fn custom(
+        mut self,
+        label: impl Into<SharedString>,
+        on_press: impl Fn(&mut EventCx<'_>) + 'static,
+    ) -> Self;
+    /// Called with the index of the swatch chosen.
+    pub fn on_select(mut self, f: impl Fn(usize, &mut EventCx<'_>) + 'static) -> Self;
+    /// Semantics: `RadioGroup` with a `RadioButton` per swatch; the custom swatch is a `Button` of its own.
+    pub fn semantics(&self) -> Semantics;
+    /// Build the element: a row (name `swatches`) of the group (name `swatch-group`, its swatches `swatch:<label>`) and the custom swatch (name `swatch-custom`).
+    pub fn render(self, theme: &Theme) -> Element;
+}
+// impl Debug
 
 /// Edge length of a close button.
 pub const CLOSE_SIZE: f32 = 16.0;

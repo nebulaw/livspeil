@@ -320,8 +320,11 @@ the rows of every picker (the launcher's, and Dream's lists in a dialog);
 `[components.tile]` is the tile every app's picture lies on, its sizes
 fractions of the icon's side (its radius of the tile's), and `squareness`
 is CSS's `superellipse()` (1 is a circle's corner);
-`[components.toast]` is the notifications. `components.launcher.dim` is how
-dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
+`[components.toast]` is the notifications; `[components.slider]`,
+`[components.stepper]`, `[components.swatches]` and
+`[components.key_recorder]` are those controls wherever they are (the
+Settings app's rows), and `[components.nav_list]` is a sidebar of panes.
+`components.launcher.dim` is how dark `scrim` gets behind the launcher. For corners that run parallel, `radius`
 is `row_radius` plus the space around the rows.
 
 | Key                                    | Range         | Default  | Meaning                                                                              |
@@ -386,6 +389,30 @@ is `row_radius` plus the space around the rows.
 | `components.toast.close_size`          | 8 to 40       | 16       | Size of the close button's icon.                                                     |
 | `components.toast.gap`                 | 0 to 100      | 8        | Space between two toasts.                                                            |
 | `components.toast.margin`              | 0 to 200      | 16       | Space between the toasts and the screen's right and bottom edges.                    |
+| `components.slider.thumb`              | 8 to 48       | 16       | Side of the thumb.                                                                   |
+| `components.slider.track`              | 1 to 16       | 4        | Height of the track.                                                                 |
+| `components.slider.tick`               | 1 to 16       | 4        | Height of a tick mark under the track.                                               |
+| `components.slider.tick_gap`           | 0 to 16       | 2        | Space between the track and its tick marks.                                          |
+| `components.slider.ends_gap`           | 0 to 40       | 4        | Space between the track and the labels at its ends.                                  |
+| `components.slider.ends_size`          | 6 to 40       | 10.5     | Size of the labels at the track's ends.                                              |
+| `components.slider.readout_width`      | 0 to 200      | 42       | Width kept for the value beside the track, so the track does not move as it changes. |
+| `components.stepper.button_width`      | 12 to 100     | 26       | Width of the minus and the plus button.                                              |
+| `components.stepper.height`            | 12 to 100     | 24       | Height of the stepper.                                                               |
+| `components.stepper.value_width`       | 0 to 200      | 34       | Width kept for the value between the buttons.                                        |
+| `components.stepper.icon_size`         | 8 to 64       | 13       | Size of the minus and the plus.                                                      |
+| `components.swatches.size`             | 8 to 64       | 22       | Side of a swatch.                                                                    |
+| `components.swatches.gap`              | 0 to 64       | 8        | Space between two swatches.                                                          |
+| `components.swatches.ring`             | 1 to 8        | 2        | Width of the ring around the chosen swatch.                                          |
+| `components.swatches.ring_gap`         | 0 to 16       | 4        | Space between the chosen swatch and its ring.                                        |
+| `components.key_recorder.height`       | 12 to 100     | 24       | Height of the keycap.                                                                |
+| `components.key_recorder.pad_x`        | 0 to 100      | 8        | Space between the keycap's sides and its keys.                                       |
+| `components.key_recorder.text_size`    | 6 to 40       | 12       | Size of the keys' labels.                                                            |
+| `components.nav_list.row_height`       | 16 to 100     | 30       | Height of a row.                                                                     |
+| `components.nav_list.row_inset`        | 0 to 100      | 8        | Space between a row's sides and what it holds.                                       |
+| `components.nav_list.icon_size`        | 8 to 64       | 22       | Side of a row's tile.                                                                |
+| `components.nav_list.icon_gap`         | 0 to 100      | 9        | Space between a row's tile and its label.                                            |
+| `components.nav_list.group_gap`        | 0 to 100      | 10       | Space between two groups of rows.                                                    |
+| `components.nav_list.trailing_size`    | 8 to 64       | 13       | Size of the icon at a row's end.                                                     |
 
 Material tiers work as follows: T2 uses the full recipe. T1 halves the blur
 and drops the saturation boost. T0, and `reduce_transparency = true`, use an

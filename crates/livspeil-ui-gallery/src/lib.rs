@@ -30,6 +30,7 @@ mod containers;
 mod overlays;
 mod pages;
 mod scenario;
+mod settings_controls;
 
 use std::sync::Mutex;
 
@@ -120,7 +121,8 @@ pub enum Page {
     Toggles,
     /// Radio groups and segmented controls.
     Radios,
-    /// Sliders and number fields (drag to scrub).
+    /// Sliders and number fields (drag to scrub), and the Settings app's
+    /// controls.
     Sliders,
     /// Text fields, including Georgian and right-to-left text.
     TextFields,
