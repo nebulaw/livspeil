@@ -926,16 +926,6 @@ The stage: down toward the dock with a fade, back from there, turned round
 halfway, with its workspace, and under Reduce Motion only the fade
 (`stage/tests.rs`); Z01 and the stage's hostile orders have it too.
 
-## S. Settings (F14.5)
-
-`crates/livspeil-live/tests/app.rs` (S50); the kit's controls for it are
-tested in `crates/livspeil-ui-widgets/tests/settings_controls.rs` and seen
-in the `settings-controls-*` screenshot scenes.
-
-| Id | Do | Expect |
-|---|---|---|
-| S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
-
 ## Z. Guarantees under random use
 
 `z01`: random sequences (400 per run, 1 to 80 steps) of connecting,
@@ -1013,6 +1003,7 @@ temporary folders, never the owner's.
 | S18 | The schema's file names | The parsers' own |
 | S19 | Live mounted for each host | `Live::host` is that host; a seat setting applies only in the session |
 | S20 | No files | Every setting reads as its default |
+| S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window
 
