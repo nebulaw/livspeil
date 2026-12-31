@@ -91,6 +91,12 @@ impl Catalog {
         self.builtin.iter().any(|app| app.id == id)
     }
 
+    /// The apps built into the desktop.
+    #[must_use]
+    pub fn builtin(&self) -> &[AppEntry] {
+        &self.builtin
+    }
+
     /// Whether [`Catalog::refresh`] can find anything new.
     #[must_use]
     pub fn follows_the_disk(&self) -> bool {

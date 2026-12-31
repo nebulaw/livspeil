@@ -13,7 +13,7 @@ use livspeil_desk::clean_text;
 use livspeil_ui_core::ImageData;
 use livspeil_ui_theme::Theme;
 
-use crate::icons::{IconLayout, Icons};
+use crate::icons::{IconLayout, Icons, load};
 use crate::names::Names;
 
 /// One reading of them for every part of the shell.
@@ -49,6 +49,8 @@ pub(crate) struct Apps {
     icons: Icons,
     /// For the dock and the board.
     large: Icons,
+    /// The pictures of the apps built into the desktop.
+    builtin: Builtin,
     /// Another number whenever the apps or their icons are others.
     version: u64,
 }
@@ -80,13 +82,20 @@ impl Apps {
     /// another size, tile or scheme reads them again.
     pub(crate) fn icons_are_for(&self, sizes: IconSizes) -> bool {
         let read = (self.icons.layout(), self.large.layout());
-        !self.catalog.follows_the_disk() || read == (Some(sizes.row), Some(sizes.large))
+        self.builtin.sizes == Some(sizes)
+            && (!self.catalog.follows_the_disk() || read == (Some(sizes.row), Some(sizes.large)))
     }
 
     fn read_icons(&mut self, sizes: IconSizes) {
+        self.builtin = Builtin::draw(self.catalog.builtin(), sizes);
         // Without folders there is nothing to read them from.
         if self.catalog.follows_the_disk() {
-            let entries = self.catalog.entries().to_vec();
+            let catalog = &self.catalog;
+            let installed = catalog
+                .entries()
+                .iter()
+                .filter(|e| !catalog.is_builtin(&e.id));
+            let entries: Vec<AppEntry> = installed.cloned().collect();
             let dirs = self.catalog.data_dirs();
             self.large
                 .reload(entries.clone(), dirs.clone(), sizes.large);
@@ -156,12 +165,33 @@ impl Apps {
 
     /// The icon of the app `id`, if it has one that is read.
     pub(crate) fn icon(&self, id: &str) -> Option<&ImageData> {
-        self.icons.get(id)
+        self.builtin.row.get(id).or_else(|| self.icons.get(id))
     }
 
     /// The same for the dock and the board.
     pub(crate) fn large_icon(&self, id: &str) -> Option<&ImageData> {
-        self.large.get(id)
+        self.builtin.large.get(id).or_else(|| self.large.get(id))
+    }
+}
+
+/// Livspeil's pictures of the apps built into the desktop (Settings), drawn
+/// at once wherever the desktop runs: no folder holds them, so they wait
+/// for no reading of the disk, and an icon theme does not replace them.
+#[derive(Debug, Default)]
+struct Builtin {
+    /// What they were drawn for.
+    sizes: Option<IconSizes>,
+    row: HashMap<String, ImageData>,
+    large: HashMap<String, ImageData>,
+}
+
+impl Builtin {
+    fn draw(apps: &[AppEntry], sizes: IconSizes) -> Self {
+        Builtin {
+            sizes: Some(sizes),
+            row: load(apps, &[], sizes.row),
+            large: load(apps, &[], sizes.large),
+        }
     }
 }
 
@@ -206,5 +236,38 @@ mod tests {
         assert!(apps.icons_are_for(IconSizes::of(&light, 2.0)));
         // So does another scale.
         assert!(!apps.icons_are_for(IconSizes::of(&light, 1.5)));
+    }
+
+    #[test]
+    fn a_built_in_app_has_its_picture_at_once_from_any_catalog() {
+        // Built in: started without a program.
+        let settings = AppEntry {
+            id: "livspeil.settings.desktop".to_owned(),
+            name: "Settings".to_owned(),
+            generic_name: String::new(),
+            keywords: Vec::new(),
+            categories: vec!["Settings".to_owned()],
+            icon: Some("preferences-system".to_owned()),
+            exec: Vec::new(),
+            terminal: false,
+            try_exec: None,
+            window_class: None,
+        };
+        let theme = Theme::default();
+        let sizes = IconSizes::of(&theme, 2.0);
+        let mut apps = Apps::default();
+        apps.set(
+            Catalog::fixed(Vec::new()).with_builtin(vec![settings]),
+            sizes,
+        );
+        let picture = apps.large_icon("livspeil.settings.desktop");
+        assert!(picture.is_some(), "drawn, without reading the disk");
+        assert!(apps.icon("livspeil.settings.desktop").is_some());
+        assert!(!apps.reads_icons() && apps.icons_are_for(sizes));
+        // Another scale draws it again.
+        assert!(!apps.icons_are_for(IconSizes::of(&theme, 1.0)));
+        // Icons given for the installed apps leave it.
+        apps.set_icons(HashMap::new());
+        assert!(apps.large_icon("livspeil.settings.desktop").is_some());
     }
 }

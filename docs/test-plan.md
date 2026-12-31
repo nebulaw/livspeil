@@ -1045,6 +1045,7 @@ temporary folders, never the owner's.
 | S65 | About | It shows the release as the release commands name it (`Eden 0.1.20`, from the workspace's `Cargo.toml`) |
 | S66 | Export, Import… and a choice, Reset All Settings… and its confirmation; then an export with a refused file | A toast names the export; the import writes the file and its toast says which backup undoes it; the reset keeps the comment and makes another backup; the refused one opens a dialog naming `motion.toml` and writes nothing |
 | S67 | Golden: About, dark and light; the import popover; the reset's confirmation | `settings-about-{dark,light}.png`, `settings-about-import.png`, `settings-about-reset.png` |
+| S68 | Settings opened in the demo, whose catalog reads nothing from the disk | Its window's button in the dock draws Settings' picture, not the window's glyph (and in the shell, `apps::tests`: a built-in app has its picture at once from any catalog) |
 | S50 | A field that records a shortcut has the keyboard: the keys to show a workspace and to open the launcher; then the desktop has it | The field hears both and neither acts; then the key acts |
 
 ## M. For the owner, in a real window

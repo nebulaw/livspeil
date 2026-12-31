@@ -436,7 +436,10 @@ A134); the cases are section S of `docs/test-plan.md`.
    view (`Client::content_view`), which gets the keyboard when the desktop
    focuses the window. Asking for one that runs focuses its window. Each
    built-in app is one entry of one list: its id, name and picture, the
-   hosts it exists in, and how it starts. Settings is in every host; the
+   hosts it exists in, and how it starts. Its picture is Livspeil's own,
+   drawn at once wherever it runs (no folder holds it, so it waits for no
+   reading of the disk and an icon theme does not replace it): the
+   launcher, the board and its window's button in the dock show it. Settings is in every host; the
    sample window (`Blank`, `livspeil.blank.desktop`) only where sample
    clients exist (not on the seat), and each start opens a new one, titled
    with the launch key's count ("Window 3"). Its views send

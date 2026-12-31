@@ -748,3 +748,18 @@ fn k56_the_launcher_says_only_installed_apps_cannot_start_in_the_demo() {
     f.key(&format!("{MOD}-space"));
     assert!(f.says("Installed apps start only in nested Live"));
 }
+
+#[test]
+fn s68_the_dock_shows_settings_by_its_picture() {
+    // No installed app is read from the disk: the picture is Livspeil's.
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    let button = f.find("dock:Settings").expect("its window's button");
+    let at = f.h.app.visual_bounds(button).expect("drawn");
+    let scene = f.h.scene().expect("a frame");
+    let pictured = scene
+        .commands
+        .iter()
+        .any(|c| matches!(c, livspeil_ui_core::PaintCmd::Image(i) if at.contains(i.rect.center())));
+    assert!(pictured, "a picture, not the window's glyph");
+}
