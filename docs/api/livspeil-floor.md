@@ -2071,6 +2071,17 @@ pub enum Acceleration {
     Flat,
 }
 
+/// Whether fingers on a touchpad made a scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fingers {
+    /// Not a touchpad's (a wheel, a trackball).
+    Absent,
+    /// On the touchpad, moving.
+    Moving,
+    /// Lifted: libinput's axis stop, with no distance.
+    Lifted,
+}
+
 /// How the seat's pointing devices behave (`seat.toml`'s `[mouse]` and `[touchpad]`): a touchpad is a device that taps; every other pointing device (mice, trackballs, trackpoints) is a mouse.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct InputSettings {
@@ -2195,6 +2206,8 @@ pub enum PointerInput {
         y: f64,
         /// Wheel steps across and down, in 120ths.
         steps: Option<(i32, i32)>,
+        /// Whether fingers on a touchpad made it, and whether they lifted.
+        fingers: Fingers,
         /// libinput's time.
         time: Duration,
     },

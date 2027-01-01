@@ -39,7 +39,7 @@ use std::time::Duration;
 
 use livspeil_desk::Rect;
 use livspeil_floor::session::{
-    Fault, FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
+    Fault, Fingers, FlipTap, Frame, HeadlessOptions, HeadlessRecord, PointerInput, Vblank,
 };
 use livspeil_live::config::ConfigFiles;
 use livspeil_live::session_host::{Output, SessionEnd, Settings, run};
@@ -772,6 +772,7 @@ fn wheel_down(at: Duration, v120: i32) -> (Duration, PointerInput) {
             x: 0.0,
             y: 15.0 * f64::from(v120) / 120.0,
             steps: Some((0, v120)),
+            fingers: Fingers::Absent,
             time: at,
         },
     )

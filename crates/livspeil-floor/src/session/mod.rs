@@ -134,7 +134,7 @@ pub use headless::{
     FlipTap, FlippedFrame, HeadlessOptions, HeadlessRecord, MAX_RECORDED_VBLANKS, Vblank,
 };
 pub use input::{
-    Acceleration, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
+    Acceleration, Fingers, InputSettings, KeyInput, KeyOutcome, Keyboard, KeymapError, KeymapNames,
     PointerInput, PointerSettings, ScrollSource, absolute, axis, motion, vt_key,
 };
 pub use probe::{Connector, Gpu, ModeInfo, Plane, PlaneKind, ProbeError, gpus, probe};

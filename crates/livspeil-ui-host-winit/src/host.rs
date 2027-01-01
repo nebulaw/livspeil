@@ -1096,7 +1096,9 @@ impl<R: SceneRenderer> ApplicationHandler<HostEvent> for Host<R> {
             WindowEvent::CursorMoved { position, .. } => t.cursor_moved(position, now, out),
             WindowEvent::CursorLeft { .. } => t.cursor_left(out),
             WindowEvent::MouseInput { state, button, .. } => t.mouse_input(state, button, now, out),
-            WindowEvent::MouseWheel { delta, .. } => t.mouse_wheel(delta, now, out),
+            WindowEvent::MouseWheel { delta, phase, .. } => {
+                t.mouse_wheel(delta, phase, now, out);
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,

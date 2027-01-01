@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use common::{find, host_sized, pointer, wait};
 use livspeil_ui_core::{
-    Element, InputEvent, Modifiers, PointerKind, Render, ScrollDelta, SemanticRequest, TestHost,
-    View, ViewContext, div, text,
+    Element, InputEvent, Modifiers, PointerKind, Render, ScrollDelta, ScrollGesture,
+    SemanticRequest, TestHost, View, ViewContext, div, text,
 };
 use livspeil_ui_layout::{Point, Rect, Size, Vec2};
 use livspeil_ui_theme::{MotionClass, MotionConfig, MotionSpec, PropertyKind, SpringSpec, Style};
@@ -36,7 +36,12 @@ fn scroller() -> Scroller {
 fn flick(s: &mut Scroller, p: &ScrollPhysics, dy: f32, n: u64, t0: u64) -> u64 {
     let mut t = t0;
     for _ in 0..n {
-        s.pixel_scroll(Vec2::new(0.0, dy), Duration::from_millis(t), p);
+        s.pixel_scroll(
+            Vec2::new(0.0, dy),
+            ScrollGesture::Unknown,
+            Duration::from_millis(t),
+            p,
+        );
         s.tick(DT, p, spring());
         t += 16;
     }
@@ -245,7 +250,10 @@ fn wheel_lines_and_trackpad_pixels() {
     // Ctrl+scroll is not consumed.
     h.app
         .dispatch(InputEvent::Pointer(livspeil_ui_core::PointerEvent {
-            kind: PointerKind::Scroll(ScrollDelta::Pixels(Vec2::new(0.0, -50.0))),
+            kind: PointerKind::Scroll(ScrollDelta::Pixels(
+                Vec2::new(0.0, -50.0),
+                ScrollGesture::Unknown,
+            )),
             position: c,
             modifiers: Modifiers {
                 ctrl: true,
@@ -311,7 +319,12 @@ fn os_momentum_into_the_end(s: &mut Scroller, p: &ScrollPhysics) -> u64 {
     let mut t = 0;
     let mut dy = -40.0_f32;
     for _ in 0..80 {
-        s.pixel_scroll(Vec2::new(0.0, dy), Duration::from_millis(t), p);
+        s.pixel_scroll(
+            Vec2::new(0.0, dy),
+            ScrollGesture::Unknown,
+            Duration::from_millis(t),
+            p,
+        );
         s.tick(DT, p, spring());
         dy *= 0.95;
         t += 16;
@@ -472,4 +485,245 @@ fn a_scroll_to_never_passes_its_target() {
         }
         assert_eq!(s.offset().y, target);
     }
+}
+
+/// The scroll scope's spring as Live resolves it by default.
+fn standard() -> MotionSpec {
+    MotionConfig::default().resolve(
+        Some("scroll"),
+        MotionClass::Standard,
+        PropertyKind::Movement,
+    )
+}
+
+/// What a macOS trackpad sends for a flick toward the top from `from`: six
+/// finger deltas of 30 px, the lift, then at once the system's momentum,
+/// 80 decaying deltas one frame apart. `gesture` maps each phase to what
+/// the host reports. Returns the deepest overscroll, the frames spent past
+/// the top, and whether Livspeil's momentum ran; it ends at rest at the top.
+fn macos_flick_to_the_top(
+    from: f32,
+    gesture: impl Fn(ScrollGesture) -> ScrollGesture,
+    spec: MotionSpec,
+) -> (f32, usize, bool) {
+    let p = ScrollPhysics::default();
+    let mut s = scroller();
+    s.jump_to(Vec2::new(0.0, from));
+    let mut t = 0;
+    let (mut deepest, mut past, mut glided) = (0.0_f32, 0, false);
+    let mut watch = |s: &Scroller| {
+        deepest = deepest.min(s.offset().y);
+        past += usize::from(s.offset().y < 0.0);
+        glided |= s.is_gliding();
+    };
+    for _ in 0..6 {
+        s.pixel_scroll(
+            Vec2::new(0.0, 30.0),
+            gesture(ScrollGesture::Finger),
+            Duration::from_millis(t),
+            &p,
+        );
+        s.tick(DT, &p, spec);
+        watch(&s);
+        t += 16;
+    }
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: true,
+    };
+    s.pixel_scroll(Vec2::ZERO, gesture(lifted), Duration::from_millis(t), &p);
+    let mut frames = 0;
+    let mut dy = 40.0_f32;
+    for _ in 0..80 {
+        s.pixel_scroll(
+            Vec2::new(0.0, dy),
+            gesture(ScrollGesture::Momentum),
+            Duration::from_millis(t),
+            &p,
+        );
+        s.tick(DT, &p, spec);
+        watch(&s);
+        frames += 1;
+        dy *= 0.95;
+        t += 16;
+    }
+    while s.is_moving() && frames < 1000 {
+        s.tick(DT, &p, spec);
+        watch(&s);
+        frames += 1;
+    }
+    assert!(!s.is_moving() && s.offset().y == 0.0, "{s:?}");
+    (deepest, past, glided)
+}
+
+#[test]
+fn macos_momentum_into_the_top_bounces_briefly_and_never_pulls() {
+    for spec in [spring(), standard()] {
+        let (deepest, past, glided) = macos_flick_to_the_top(300.0, |g| g, spec);
+        // A short bounce: under 15 % of the 200 px view, over in 0.25 s.
+        assert!(deepest > -30.0, "bounced {deepest} px past the top");
+        assert!(past <= 15, "{past} frames past the top");
+        assert!(!glided, "Livspeil's momentum ran beside the system's");
+        // The same stream without phases (what the host sent before) pulls
+        // the rubber band to its limit and holds it there for over a second.
+        let (deepest, past, _) = macos_flick_to_the_top(300.0, |_| ScrollGesture::Unknown, spec);
+        assert!(deepest < -45.0 && past > 60, "{deepest} px, {past} frames");
+    }
+}
+
+/// Finger deltas of `dy` px, one frame apart from `t0`, as `gesture`.
+fn fingers(s: &mut Scroller, p: &ScrollPhysics, dy: f32, n: u64, t0: u64) -> u64 {
+    let mut t = t0;
+    for _ in 0..n {
+        s.pixel_scroll(
+            Vec2::new(0.0, dy),
+            ScrollGesture::Finger,
+            Duration::from_millis(t),
+            p,
+        );
+        s.tick(DT, p, spring());
+        t += 16;
+    }
+    t
+}
+
+#[test]
+fn a_slow_finger_pausing_keeps_tracking_and_lifts_without_momentum() {
+    let p = ScrollPhysics::default();
+    let mut s = scroller();
+    let t = fingers(&mut s, &p, -10.0, 6, 0);
+    // 80 ms without a delta, fingers still down.
+    for _ in 0..5 {
+        s.tick(DT, &p, spring());
+    }
+    assert!(s.is_tracking() && !s.is_gliding(), "{s:?}");
+    assert!((s.offset().y - 60.0).abs() < 1e-3);
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: false,
+    };
+    s.pixel_scroll(Vec2::ZERO, lifted, Duration::from_millis(t + 80), &p);
+    // The fingers had stopped: they release where they are.
+    assert!(!s.is_moving(), "{s:?}");
+    assert!((s.offset().y - 60.0).abs() < 1e-3);
+}
+
+#[test]
+fn a_finger_stop_glides_at_once_without_system_momentum() {
+    let p = ScrollPhysics::default();
+    let mut s = scroller();
+    let t = fingers(&mut s, &p, -10.0, 6, 0);
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: false,
+    };
+    s.pixel_scroll(Vec2::ZERO, lifted, Duration::from_millis(t), &p);
+    assert!(s.is_gliding(), "{s:?}");
+    assert!(s.velocity().y > 400.0, "{}", s.velocity().y);
+}
+
+#[test]
+fn a_lift_before_system_momentum_starts_no_momentum_of_its_own() {
+    let p = ScrollPhysics::default();
+    let mut s = scroller();
+    let t = fingers(&mut s, &p, -10.0, 6, 0);
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: true,
+    };
+    s.pixel_scroll(Vec2::ZERO, lifted, Duration::from_millis(t), &p);
+    assert!(!s.is_moving(), "{s:?}");
+    // The system's momentum glides it, one delta at a time.
+    s.pixel_scroll(
+        Vec2::new(0.0, -12.0),
+        ScrollGesture::Momentum,
+        Duration::from_millis(t),
+        &p,
+    );
+    assert!((s.offset().y - 72.0).abs() < 1e-3, "{}", s.offset().y);
+    assert!(!s.is_gliding());
+}
+
+#[test]
+fn fingers_hold_a_stretch_and_a_lift_springs_it_back_through_system_momentum() {
+    let p = ScrollPhysics::default();
+    let mut s = scroller();
+    // Past the limit (120 px of travel): fingers hold the stretch.
+    let t = fingers(&mut s, &p, 30.0, 8, 0);
+    for _ in 0..10 {
+        s.tick(DT, &p, spring());
+    }
+    let held = rubber_band(-120.0, 200.0, 0.55);
+    assert!(
+        s.is_tracking() && (s.offset().y - held).abs() < 1e-3,
+        "{s:?}"
+    );
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: true,
+    };
+    s.pixel_scroll(Vec2::ZERO, lifted, Duration::from_millis(t), &p);
+    // Momentum further out is dropped; the spring back runs at once.
+    let mut frames = 0;
+    for _ in 0..30 {
+        s.pixel_scroll(
+            Vec2::new(0.0, 20.0),
+            ScrollGesture::Momentum,
+            Duration::from_millis(t),
+            &p,
+        );
+        assert!(
+            s.offset().y >= held - 1e-3,
+            "pulled further: {}",
+            s.offset().y
+        );
+        s.tick(DT, &p, spring());
+        frames += 1;
+        if !s.is_moving() {
+            break;
+        }
+    }
+    assert!(frames < 30 && s.offset().y == 0.0, "{frames} frames, {s:?}");
+}
+
+#[test]
+fn a_scroll_view_releases_when_the_host_reports_the_lift() {
+    let (mut h, list) = list_host(1000);
+    let c = Point::new(150.0, 200.0);
+    for _ in 0..5 {
+        h.scroll_gesture(c.x, c.y, Vec2::new(0.0, -12.0), ScrollGesture::Finger);
+        h.step();
+    }
+    assert!(list.read(&h.app).scroller().is_tracking());
+    let lifted = ScrollGesture::Lifted {
+        system_momentum: false,
+    };
+    h.scroll_gesture(c.x, c.y, Vec2::ZERO, lifted);
+    assert!(list.read(&h.app).scroller().is_gliding());
+}
+
+#[test]
+fn system_momentum_stops_at_the_end_without_rubber_band() {
+    let p = ScrollPhysics {
+        rubber_band: false,
+        ..ScrollPhysics::default()
+    };
+    let mut s = scroller();
+    s.jump_to(Vec2::new(0.0, 20.0));
+    s.pixel_scroll(
+        Vec2::new(0.0, 15.0),
+        ScrollGesture::Momentum,
+        Duration::ZERO,
+        &p,
+    );
+    s.pixel_scroll(
+        Vec2::new(0.0, 15.0),
+        ScrollGesture::Momentum,
+        Duration::from_millis(16),
+        &p,
+    );
+    assert_eq!(s.offset().y, 0.0);
+    assert!(!s.is_moving());
+    s.pixel_scroll(
+        Vec2::new(0.0, -15.0),
+        ScrollGesture::Momentum,
+        Duration::from_millis(32),
+        &p,
+    );
+    assert_eq!(s.offset().y, 0.0, "the rest of the stream is dropped");
 }

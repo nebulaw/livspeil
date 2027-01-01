@@ -9,7 +9,7 @@ mod common;
 use common::{down, find, host_sized, moved, pointer, scene, up};
 use livspeil_ui_core::{
     Element, InputEvent, Key, Model, Modifiers, MouseButton, NamedKey, PointerKind, ScrollDelta,
-    SharedString, TestHost, View, div,
+    ScrollGesture, SharedString, TestHost, View, div,
 };
 use livspeil_ui_layout::{Canvas, Point, Size, Vec2};
 use livspeil_ui_theme::MotionConfig;
@@ -108,7 +108,10 @@ fn zoom_keeps_the_point_under_the_cursor() {
     let under = f.canvas().to_canvas(p);
     pointer(
         &mut f.h,
-        PointerKind::Scroll(ScrollDelta::Pixels(Vec2::new(0.0, 40.0))),
+        PointerKind::Scroll(ScrollDelta::Pixels(
+            Vec2::new(0.0, 40.0),
+            ScrollGesture::Unknown,
+        )),
         p,
         CTRL,
     );

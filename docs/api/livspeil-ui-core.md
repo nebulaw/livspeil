@@ -967,8 +967,16 @@ impl TestHost {
     pub fn pointer_up(&mut self, x: f32, y: f32);
     /// Move, press and release at a point.
     pub fn click(&mut self, x: f32, y: f32);
-    /// Scroll by precise pixel deltas.
+    /// Scroll by precise pixel deltas of a source with no phases.
     pub fn scroll(&mut self, x: f32, y: f32, delta: Vec2);
+    /// Scroll by precise pixel deltas at `gesture`'s point of a gesture.
+    pub fn scroll_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        delta: Vec2,
+        gesture: ScrollGesture,
+    );
     /// Drag from `from` to `to` in `steps` moves, one frame interval apart (frames are stepped in between), then release.
     pub fn drag(&mut self, from: Point, to: Point, steps: usize);
     /// Press and release a keystroke such as `shift-tab`.
@@ -1218,14 +1226,30 @@ pub enum PointerKind {
 /// Scroll amount.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScrollDelta {
-    /// Precise (trackpad) deltas in logical pixels.
-    Pixels(Vec2),
+    /// Precise (trackpad) deltas in logical pixels, and where in a gesture they are, as far as the host knows.
+    Pixels(Vec2, ScrollGesture),
     /// Coarse wheel deltas in lines.
     Lines(Vec2),
 }
 impl ScrollDelta {
     /// The delta in pixels, converting lines at `line_height`.
     pub fn pixels(&self, line_height: f32) -> Vec2;
+}
+
+/// Where a precise scroll delta is in the gesture that made it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollGesture {
+    /// The host reports no phases (a precise wheel, a host that cannot tell): a pause is the only sign of an end.
+    Unknown,
+    /// The fingers are on the surface (touching or moving).
+    Finger,
+    /// The fingers lifted; this delta (usually zero) is their last.
+    Lifted {
+        /// The platform sends momentum after a lift (macOS).
+        system_momentum: bool,
+    },
+    /// The platform's own momentum after the fingers lifted (macOS): a glide to follow, never a pull past an end.
+    Momentum,
 }
 
 /// Estimates pointer velocity by a least-squares fit over the samples of the last 100 ms.

@@ -284,9 +284,22 @@ pub enum PointerInput {
         y: f64,
         /// Wheel steps across and down, in 120ths.
         steps: Option<(i32, i32)>,
+        /// Whether fingers on a touchpad made it, and whether they lifted.
+        fingers: Fingers,
         /// libinput's time.
         time: Duration,
     },
+}
+
+/// Whether fingers on a touchpad made a scroll.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Fingers {
+    /// Not a touchpad's (a wheel, a trackball).
+    Absent,
+    /// On the touchpad, moving.
+    Moving,
+    /// Lifted: libinput's axis stop, with no distance.
+    Lifted,
 }
 
 /// How the pointer speeds up with the hand.
@@ -342,13 +355,20 @@ impl PointerSettings {
             .filter(|k| (0.1..=10.0).contains(k))
             .unwrap_or(1.0);
         match input {
-            PointerInput::Axis { x, y, steps, time } => PointerInput::Axis {
+            PointerInput::Axis {
+                x,
+                y,
+                steps,
+                fingers,
+                time,
+            } => PointerInput::Axis {
                 x: x * k,
                 y: y * k,
                 steps: steps.map(|(sx, sy)| {
                     let by = |s: i32| (f64::from(s) * k).round() as i32;
                     (by(sx), by(sy))
                 }),
+                fingers,
                 time,
             },
             other => other,
@@ -401,8 +421,9 @@ pub enum ScrollSource {
 
 /// A scroll from `source`: `amount` across and down in pixels, and for a
 /// wheel `v120` in 120ths of a step (each `None` when the axis did not
-/// move). `None` when nothing moved (the stop a touchpad sends when the
-/// fingers lift: Live has no use for it).
+/// move). The stop a touchpad sends when the fingers lift (no distance on
+/// an axis it reports) is [`Fingers::Lifted`]; `None` when nothing else
+/// moved.
 #[must_use]
 #[allow(clippy::cast_possible_truncation)]
 pub fn axis(
@@ -419,10 +440,24 @@ pub fn axis(
         }
         _ => None,
     };
-    if x == 0.0 && y == 0.0 && steps.is_none_or(|s| s == (0, 0)) {
+    let still = x == 0.0 && y == 0.0 && steps.is_none_or(|s| s == (0, 0));
+    let fingers = match source {
+        ScrollSource::Finger if still && (amount.0.is_some() || amount.1.is_some()) => {
+            Fingers::Lifted
+        }
+        ScrollSource::Finger => Fingers::Moving,
+        ScrollSource::Wheel | ScrollSource::Continuous => Fingers::Absent,
+    };
+    if still && fingers != Fingers::Lifted {
         return None;
     }
-    Some(PointerInput::Axis { x, y, steps, time })
+    Some(PointerInput::Axis {
+        x,
+        y,
+        steps,
+        fingers,
+        time,
+    })
 }
 
 /// An absolute position (`x`, `y`, each a fraction of the device's
@@ -660,6 +695,7 @@ mod tests {
                 x: 0.0,
                 y: 15.0,
                 steps: Some((0, 120)),
+                fingers: Fingers::Absent,
                 time: T,
             })
         );
@@ -675,6 +711,7 @@ mod tests {
                 x: -3.75,
                 y: 0.0,
                 steps: Some((-30, 0)),
+                fingers: Fingers::Absent,
                 time: T,
             })
         );
@@ -690,10 +727,11 @@ mod tests {
                 x: 1.5,
                 y: -4.0,
                 steps: None,
+                fingers: Fingers::Moving,
                 time: T,
             })
         );
-        // The stop when fingers lift, and nothing at all: no message.
+        // The stop when fingers lift: their lift; nothing at all: no message.
         assert_eq!(
             axis(
                 ScrollSource::Finger,
@@ -701,6 +739,16 @@ mod tests {
                 (None, None),
                 T
             ),
+            Some(PointerInput::Axis {
+                x: 0.0,
+                y: 0.0,
+                steps: None,
+                fingers: Fingers::Lifted,
+                time: T,
+            })
+        );
+        assert_eq!(
+            axis(ScrollSource::Finger, (None, None), (None, None), T),
             None
         );
         assert_eq!(
@@ -734,6 +782,7 @@ mod tests {
                 x: 0.0,
                 y: 7.5,
                 steps: Some((0, 60)),
+                fingers: Fingers::Absent,
                 time: T,
             }
         );
@@ -745,6 +794,7 @@ mod tests {
                 x: 3.0,
                 y: 0.0,
                 steps: None,
+                fingers: Fingers::Moving,
                 time: T,
             }
         );

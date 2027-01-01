@@ -914,6 +914,7 @@ desktop runs one session in a process.
 | T98 | A `theme.toml` that cannot apply is saved while the session is at rest, with no input (A90) | The notice is drawn: no frame before the save, its frames after it |
 | T100 | In a session, with keys pressed as on the seat: fill a window, then Super+Shift+Left (`presentation/keys.rs`, A114) | On the screen the window goes about 24 px to the left, for more than 80 ms, and back |
 | T101 | In a session under Reduce Motion: a new workspace, and back (`presentation/keys.rs`, A114) | Frame by frame the picture gets only darker, then only brighter; each takes less than 0.4 s |
+| T102 | A touchpad's two fingers and their lift (libinput's axis stop) through the seat: the Floor's `axis` (`t45_wheels_scroll_in_steps_and_fingers_in_pixels`) and Live's `wheel_steps_and_buttons_use_core_vocabulary` (A137) | Moving fingers are `Finger` pixels, the stop a zero `Lifted` with no system momentum; a wheel's and a trackball's scrolls carry no fingers |
 
 Not automated: the seat, the modeset, flips and vblanks themselves
 (`SessionOutput` needs the screen), pause and resume by a VT switch.
@@ -1128,6 +1129,7 @@ build: `cargo run --release -p livspeil-live` (M28 to M44:
 | M55 | In Settings: change the scheme, the accent (and a colour of your own), density, a slider while dragging | Each applies as it is made, with no Apply; a refused colour says why under the field |
 | M56 | Type in search, choose a result; Cmd+[ and Cmd+]; up and down in the sidebar; Tab through a pane; hold Option | The row is lit briefly; back and forward; the focus ring is always visible; keys, defaults and plan ids show while Option is held |
 | M57 | Displays and Mouse & Trackpad in the demo; Sound | Dimmed, locked in the sidebar, and the note says why; nothing changes |
+| M58 | On macOS with the trackpad, Settings: flick a long pane into its top, then its bottom; scroll slowly with pauses; rest the fingers past the top, then lift (A137) | A short bounce at the end that settles at once, never a slow stretch; no glide while the fingers rest; the stretch holds under the fingers and springs back at the lift |
 
 Follow-up to the notes above (2026-12-03):
 

@@ -937,6 +937,7 @@ impl InputTranslator {
     pub fn mouse_wheel(
         &mut self,
         delta: MouseScrollDelta,
+        phase: TouchPhase,
         time: Duration,
         out: &mut Vec<InputEvent>,
     );

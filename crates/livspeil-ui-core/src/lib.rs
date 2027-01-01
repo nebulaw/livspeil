@@ -85,7 +85,7 @@ pub use host::{FrameScheduler, TestHost};
 pub use image::ImageData;
 pub use input::{
     ClickEvent, DragEvent, DragPhase, ImeEvent, Key, KeyEvent, KeyLabels, Keystroke, Modifiers,
-    MouseButton, NamedKey, PointerEvent, PointerKind, ScrollDelta, VelocityTracker,
+    MouseButton, NamedKey, PointerEvent, PointerKind, ScrollDelta, ScrollGesture, VelocityTracker,
 };
 pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;

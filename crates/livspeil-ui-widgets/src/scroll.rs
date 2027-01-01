@@ -13,8 +13,8 @@ use std::time::Duration;
 
 use livspeil_ui_core::{
     Animated, App, DragPhase, Element, ElementId, EventCx, Layer, PointerKind, Render,
-    Role as CoreRole, SCROLL_INTO_VIEW, ScrollDelta, SharedString, VelocityTracker, View,
-    ViewContext, div,
+    Role as CoreRole, SCROLL_INTO_VIEW, ScrollDelta, ScrollGesture, SharedString, VelocityTracker,
+    View, ViewContext, div,
 };
 use livspeil_ui_layout::style::{Dimension, LengthPercentageAuto, Position};
 use livspeil_ui_layout::{Rect, Size, Transform2D, Vec2};
@@ -85,12 +85,15 @@ pub struct ScrollPhysics {
     pub rubber_band: bool,
     /// Rubber-band stiffness (UIKit's 0.55: lower is stiffer).
     pub rubber_coefficient: f32,
-    /// A gesture counts as released after this long without a pixel delta.
+    /// A gesture from a source with no phases counts as released after
+    /// this long without a pixel delta; fingers that lift after a pause this
+    /// long had stopped, and release with no momentum.
     pub release_delay: f32,
     /// Most a gesture can pull past an end, as a fraction of the viewport
-    /// extent (unresisted distance). Further outward deltas (for example the
-    /// operating system's momentum events after a hard flick) start the
-    /// spring-back and are dropped until the stream pauses or reverses.
+    /// extent (unresisted distance). Fingers hold there; from a source with
+    /// no phases, further outward deltas (they may be an operating system's
+    /// momentum) start the spring-back and are dropped until the stream
+    /// pauses or reverses.
     pub overscroll_limit: f32,
     /// Scrollbars stay this long after the last scroll or hover (seconds).
     pub bar_linger: f32,
@@ -150,12 +153,41 @@ fn rubber_band_inverse(y: f32, d: f32, c: f32) -> f32 {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ScrollPhase {
     Idle,
-    /// A trackpad gesture: pixel deltas arriving; seconds since the last.
-    Tracking(f32),
+    /// A trackpad gesture: pixel deltas arriving.
+    Tracking(Track),
     /// Gliding with the release velocity.
     Momentum,
     /// Moving to a target (animated scrolls, rubber-band return).
     Settling(Settle),
+}
+
+/// A gesture in progress.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Track {
+    /// Seconds since the last delta, counted by ticks.
+    idle: f32,
+    /// Host time of the last delta.
+    last: Duration,
+    /// The host reports the fingers, and says when they lift.
+    fingers: bool,
+}
+
+/// Fingers the host reported and never lifted (a lift lost with the focus)
+/// release after this many seconds without a delta, with no momentum.
+const LOST_LIFT: f32 = 1.0;
+
+/// What becomes of the deltas that follow, whatever the phase.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stream {
+    /// They apply as they come.
+    Open,
+    /// A source with no phases hit the overscroll limit and is springing
+    /// back: outward deltas are dropped; seconds since the last dropped one.
+    Draining(f32),
+    /// The platform's momentum is gliding the content.
+    Gliding,
+    /// The platform's momentum met an end: the rest of it is dropped.
+    Spent,
 }
 
 /// The way to a resting place. `run` starts at the first tick, when the
@@ -206,10 +238,7 @@ pub struct Scroller {
     content: Size,
     phase: ScrollPhase,
     tracker: VelocityTracker,
-    /// While `Some(idle)`: a hard pull hit the overscroll limit and is
-    /// springing back; outward deltas are dropped; `idle` is the time since
-    /// the last dropped delta.
-    drain: Option<f32>,
+    stream: Stream,
 }
 
 impl Scroller {
@@ -225,7 +254,7 @@ impl Scroller {
             content: Size::new(0.0, 0.0),
             phase: ScrollPhase::Idle,
             tracker: VelocityTracker::default(),
-            drain: None,
+            stream: Stream::Open,
         }
     }
 
@@ -286,7 +315,8 @@ impl Scroller {
         matches!(self.phase, ScrollPhase::Tracking(_))
     }
 
-    /// Whether gliding with momentum.
+    /// Whether gliding with Livspeil's momentum (the platform's momentum
+    /// moves the content by its own deltas and does not count).
     #[must_use]
     pub fn is_gliding(&self) -> bool {
         matches!(self.phase, ScrollPhase::Momentum)
@@ -320,27 +350,63 @@ impl Scroller {
         }
     }
 
-    /// A trackpad (pixel) delta at host time `time`. Positive deltas move
-    /// the content down/right (scroll toward the start), as winit reports.
-    pub fn pixel_scroll(&mut self, delta: Vec2, time: Duration, p: &ScrollPhysics) {
+    /// A trackpad (pixel) delta at host time `time`, at `gesture`'s point
+    /// of its gesture. Positive deltas move the content down/right (scroll
+    /// toward the start), as winit reports.
+    ///
+    /// Fingers move the content 1:1 (resisted past the ends) and release
+    /// when they lift: into Livspeil's momentum, or into none when the
+    /// platform sends its own, which glides inside the ends and bounces
+    /// once at one. A source with no phases releases after
+    /// [`ScrollPhysics::release_delay`] without a delta.
+    pub fn pixel_scroll(
+        &mut self,
+        delta: Vec2,
+        gesture: ScrollGesture,
+        time: Duration,
+        p: &ScrollPhysics,
+    ) {
         let m = self.axis.mask();
-        let max = self.max();
         let step = Vec2::new(delta.x * m.x, delta.y * m.y);
-        if let Some(idle) = self.drain {
-            // Springing back from the limit: more of the same stream (OS
-            // momentum) is dropped; a pause or a reversal is a new gesture.
-            let before = self.offset;
-            let outward = (before.x < 0.0 && step.x > 0.0)
-                || (before.x > max.x && step.x < 0.0)
-                || (before.y < 0.0 && step.y > 0.0)
-                || (before.y > max.y && step.y < 0.0);
-            let same_stream = idle < p.release_delay && (outward || step == Vec2::ZERO);
-            if same_stream {
-                self.drain = Some(0.0);
-                return;
+        match gesture {
+            ScrollGesture::Unknown => self.track(step, time, false, p),
+            ScrollGesture::Finger => self.track(step, time, true, p),
+            ScrollGesture::Lifted { system_momentum } => {
+                if step != Vec2::ZERO {
+                    self.track(step, time, true, p);
+                }
+                self.lift(time, system_momentum, p);
             }
-            self.drain = None;
+            ScrollGesture::Momentum => self.follow_momentum(step, time, p),
         }
+    }
+
+    /// Whether `step` moves the content further past an end it is past.
+    fn outward(&self, step: Vec2) -> bool {
+        let (o, max) = (self.offset, self.max());
+        (o.x < 0.0 && step.x > 0.0)
+            || (o.x > max.x && step.x < 0.0)
+            || (o.y < 0.0 && step.y > 0.0)
+            || (o.y > max.y && step.y < 0.0)
+    }
+
+    /// A delta of a gesture: fingers (`fingers`) or a source with no phases.
+    fn track(&mut self, step: Vec2, time: Duration, fingers: bool, p: &ScrollPhysics) {
+        let max = self.max();
+        match self.stream {
+            Stream::Draining(idle) if !fingers => {
+                // Springing back from the limit: more of the same stream (OS
+                // momentum) is dropped; a pause or a reversal is a new gesture.
+                let same_stream =
+                    idle < p.release_delay && (self.outward(step) || step == Vec2::ZERO);
+                if same_stream {
+                    self.stream = Stream::Draining(0.0);
+                    return;
+                }
+            }
+            _ => {}
+        }
+        self.stream = Stream::Open;
         if !self.is_tracking() {
             self.raw = Vec2::new(
                 self.raw_from_offset(self.offset.x, max.x, self.viewport.width, p),
@@ -370,11 +436,71 @@ impl Scroller {
             self.overscroll_view(self.raw.y, max.y, self.viewport.height, p),
         );
         self.velocity = Vec2::ZERO;
-        if hit_limit {
+        if hit_limit && !fingers {
             self.settle_at(self.clamp(self.offset));
-            self.drain = Some(0.0);
+            self.stream = Stream::Draining(0.0);
         } else {
-            self.phase = ScrollPhase::Tracking(0.0);
+            self.phase = ScrollPhase::Tracking(Track {
+                idle: 0.0,
+                last: time,
+                fingers,
+            });
+        }
+    }
+
+    /// The fingers lifted at `time`: release now, with Livspeil's momentum
+    /// unless the platform sends its own or the fingers had stopped.
+    fn lift(&mut self, time: Duration, system_momentum: bool, p: &ScrollPhysics) {
+        let ScrollPhase::Tracking(track) = self.phase else {
+            return;
+        };
+        let paused = time.saturating_sub(track.last).as_secs_f32() >= p.release_delay;
+        if system_momentum || paused {
+            self.tracker.reset();
+        }
+        self.release(p);
+    }
+
+    /// A delta of the platform's momentum: a glide inside the ends. At an
+    /// end its velocity turns into a bounce and the rest of it is dropped;
+    /// past an end (the fingers lifted there) only deltas back inward move.
+    fn follow_momentum(&mut self, step: Vec2, time: Duration, p: &ScrollPhysics) {
+        if !p.momentum || self.stream == Stream::Spent || step == Vec2::ZERO {
+            return;
+        }
+        if self.outward(step) {
+            self.stream = Stream::Spent;
+            return;
+        }
+        if self.stream != Stream::Gliding {
+            self.stream = Stream::Gliding;
+            self.tracker.reset();
+            self.tracker.push(time, self.offset);
+        }
+        let was_inside = self.clamp(self.offset) == self.offset;
+        let target = self.offset - step;
+        self.tracker.push(time, target);
+        let clamped = self.clamp(target);
+        if clamped == target {
+            self.offset = target;
+            self.velocity = Vec2::ZERO;
+            self.phase = ScrollPhase::Idle;
+        } else if was_inside {
+            // Bounce: from the end, with the momentum's velocity.
+            self.offset = clamped;
+            self.stream = Stream::Spent;
+            if p.rubber_band {
+                self.velocity = self.tracker.velocity();
+                self.settle_at(clamped);
+            } else {
+                self.velocity = Vec2::ZERO;
+                self.phase = ScrollPhase::Idle;
+            }
+        } else {
+            // Still past the end, on the way back: the spring goes on.
+            self.offset = target;
+            self.velocity = Vec2::ZERO;
+            self.settle_at(clamped);
         }
     }
 
@@ -420,16 +546,24 @@ impl Scroller {
     /// Advance by `dt` seconds with springs from `spring` (an `Instant`
     /// spec jumps). Returns whether still moving.
     pub fn tick(&mut self, dt: f32, p: &ScrollPhysics, spring: MotionSpec) -> bool {
-        if let Some(idle) = self.drain {
-            self.drain = Some(idle + dt);
+        if let Stream::Draining(idle) = self.stream {
+            self.stream = Stream::Draining(idle + dt);
         }
         match self.phase {
             ScrollPhase::Idle => return false,
-            ScrollPhase::Tracking(idle) => {
-                let idle = idle + dt;
-                if idle < p.release_delay {
-                    self.phase = ScrollPhase::Tracking(idle);
+            ScrollPhase::Tracking(track) => {
+                let idle = track.idle + dt;
+                let wait = if track.fingers {
+                    LOST_LIFT
+                } else {
+                    p.release_delay
+                };
+                if idle < wait {
+                    self.phase = ScrollPhase::Tracking(Track { idle, ..track });
                     return true;
+                }
+                if track.fingers {
+                    self.tracker.reset();
                 }
                 self.release(p);
             }
@@ -610,10 +744,14 @@ const REVEAL_MARGIN: f32 = 8.0;
 /// A scroll container (UI spec §9 ScrollView).
 ///
 /// - Trackpad pixel deltas move the content 1:1, with rubber-band
-///   resistance past the ends; after the gesture ends (no delta for
+///   resistance past the ends; after the gesture ends (the host reports
+///   the lift, or, from a source with no phases, no delta for
 ///   [`ScrollPhysics::release_delay`]) the content glides with the release
 ///   velocity and decays, bouncing at the ends, or springs back from
-///   overscroll. Wheel lines animate by [`ScrollPhysics::line`] px.
+///   overscroll. Where the platform sends its own momentum (macOS) that
+///   glide is the platform's, bounded by the ends the same way
+///   ([`Scroller::pixel_scroll`]). Wheel lines animate by
+///   [`ScrollPhysics::line`] px.
 ///   Ctrl+scroll is left to ancestors (zoom).
 /// - Reduce Motion: no overscroll or bounce, scrolls to targets jump
 ///   (momentum is kept: it follows the gesture's own velocity).
@@ -855,7 +993,7 @@ fn on_scroll(view: View<ScrollView>, ev: &livspeil_ui_core::PointerEvent, cx: &m
     let sv = cx.element_id();
     measure(view, cx, sv);
     poke(view, cx, |s, p| match delta {
-        ScrollDelta::Pixels(d) => s.scroller.pixel_scroll(d, ev.time, p),
+        ScrollDelta::Pixels(d, gesture) => s.scroller.pixel_scroll(d, gesture, ev.time, p),
         ScrollDelta::Lines(l) => s.scroller.line_scroll(l, p),
     });
     cx.stop_propagation();

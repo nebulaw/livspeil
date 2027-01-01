@@ -72,7 +72,7 @@ const PIXEL_ZOOM: f32 = 0.01;
 #[must_use]
 pub fn scroll_zoom(delta: ScrollDelta) -> f32 {
     match delta {
-        ScrollDelta::Pixels(d) => (d.y * PIXEL_ZOOM).exp(),
+        ScrollDelta::Pixels(d, _) => (d.y * PIXEL_ZOOM).exp(),
         ScrollDelta::Lines(l) => WHEEL_ZOOM.powf(l.y),
     }
 }
@@ -768,7 +768,7 @@ fn on_scroll<M: NodeGraphModel>(
     };
     let zoom_mod = ev.modifiers.ctrl || ev.modifiers.cmd;
     match delta {
-        ScrollDelta::Pixels(d) if !zoom_mod => NodeCanvas::pan_by(view, cx, d),
+        ScrollDelta::Pixels(d, _) if !zoom_mod => NodeCanvas::pan_by(view, cx, d),
         _ => NodeCanvas::zoom_about(view, cx, ev.position, scroll_zoom(delta)),
     }
 }

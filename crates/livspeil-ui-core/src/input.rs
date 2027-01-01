@@ -54,10 +54,34 @@ pub enum MouseButton {
 /// Scroll amount.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ScrollDelta {
-    /// Precise (trackpad) deltas in logical pixels.
-    Pixels(Vec2),
+    /// Precise (trackpad) deltas in logical pixels, and where in a gesture
+    /// they are, as far as the host knows.
+    Pixels(Vec2, ScrollGesture),
     /// Coarse wheel deltas in lines.
     Lines(Vec2),
+}
+
+/// Where a precise scroll delta is in the gesture that made it. Hosts that
+/// know the fingers (macOS, libinput, Wayland) say so, and the receiver
+/// need not guess the end of a gesture from a pause.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollGesture {
+    /// The host reports no phases (a precise wheel, a host that cannot
+    /// tell): a pause is the only sign of an end.
+    #[default]
+    Unknown,
+    /// The fingers are on the surface (touching or moving).
+    Finger,
+    /// The fingers lifted; this delta (usually zero) is their last.
+    /// `system_momentum`: the platform may send its own momentum next
+    /// ([`ScrollGesture::Momentum`]), so the receiver starts none.
+    Lifted {
+        /// The platform sends momentum after a lift (macOS).
+        system_momentum: bool,
+    },
+    /// The platform's own momentum after the fingers lifted (macOS): a
+    /// glide to follow, never a pull past an end.
+    Momentum,
 }
 
 impl ScrollDelta {
@@ -65,7 +89,7 @@ impl ScrollDelta {
     #[must_use]
     pub fn pixels(&self, line_height: f32) -> Vec2 {
         match *self {
-            ScrollDelta::Pixels(v) => v,
+            ScrollDelta::Pixels(v, _) => v,
             ScrollDelta::Lines(v) => v * line_height,
         }
     }

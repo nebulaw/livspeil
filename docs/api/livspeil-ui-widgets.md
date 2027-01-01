@@ -1007,7 +1007,7 @@ pub struct ScrollPhysics {
     pub rubber_band: bool,
     /// Rubber-band stiffness (UIKit's 0.55: lower is stiffer).
     pub rubber_coefficient: f32,
-    /// A gesture counts as released after this long without a pixel delta.
+    /// A gesture from a source with no phases counts as released after this long without a pixel delta; fingers that lift after a pause this long had stopped, and release with no momentum.
     pub release_delay: f32,
     /// Most a gesture can pull past an end, as a fraction of the viewport extent (unresisted distance).
     pub overscroll_limit: f32,
@@ -1088,10 +1088,16 @@ impl Scroller {
     pub fn is_moving(&self) -> bool;
     /// Whether a trackpad gesture is in progress.
     pub fn is_tracking(&self) -> bool;
-    /// Whether gliding with momentum.
+    /// Whether gliding with Livspeil's momentum (the platform's momentum moves the content by its own deltas and does not count).
     pub fn is_gliding(&self) -> bool;
-    /// A trackpad (pixel) delta at host time `time`.
-    pub fn pixel_scroll(&mut self, delta: Vec2, time: Duration, p: &ScrollPhysics);
+    /// A trackpad (pixel) delta at host time `time`, at `gesture`'s point of its gesture.
+    pub fn pixel_scroll(
+        &mut self,
+        delta: Vec2,
+        gesture: ScrollGesture,
+        time: Duration,
+        p: &ScrollPhysics,
+    );
     /// A wheel delta in lines: an animated scroll (no overscroll).
     pub fn line_scroll(&mut self, lines: Vec2, p: &ScrollPhysics);
     /// Scroll by `delta` from the current target (animated).

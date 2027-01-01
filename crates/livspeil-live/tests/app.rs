@@ -2025,7 +2025,10 @@ fn j55_in_debug_mode_a_drag_on_the_shrunk_window_moves_it_by_what_the_pointer_di
 /// A scroll at `at` with the desktop modifier held or not.
 fn scroll(f: &mut Fx, at: Point, by: Vec2, held: bool) {
     let mut ev = livspeil_ui_core::pointer(
-        livspeil_ui_core::PointerKind::Scroll(livspeil_ui_core::ScrollDelta::Pixels(by)),
+        livspeil_ui_core::PointerKind::Scroll(livspeil_ui_core::ScrollDelta::Pixels(
+            by,
+            livspeil_ui_core::ScrollGesture::Unknown,
+        )),
         at.x,
         at.y,
         f.h.now(),

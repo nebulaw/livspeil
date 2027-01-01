@@ -510,11 +510,32 @@ live in `Scroller` (pure, testable):
 
 - Trackpad pixel deltas move the content 1:1. Past an end they are resisted
   like UIKit's rubber band (`x → (1 − 1/(x·0.55/d + 1))·d`, `d` the viewport
-  extent). Without a delta for 60 ms the gesture counts as released: the
-  content glides with the tracked release velocity, decaying as
-  `v·e^(−t/0.325 s)` until below 20 px/s, bounces at the ends with a
-  critically damped spring, or springs back from overscroll. (Hosts that
-  already deliver OS momentum events can turn `momentum` off.)
+  extent). Each delta carries its `ScrollGesture`, what the host knows of
+  the gesture, and the physics follow one rule per kind:
+  - `Finger`: the fingers are down. They may pause (no release while
+    down) and hold a stretch at the overscroll limit (0.6 of the extent,
+    unresisted). A lift that never comes releases after 1 s, still.
+  - `Lifted`: released at once: the content glides with the tracked
+    release velocity, decaying as `v·e^(−t/0.325 s)` until below 20 px/s,
+    bounces at the ends, or springs back from overscroll. Fingers that
+    had not moved for 60 ms release where they are. With
+    `system_momentum` (macOS) Livspeil starts no glide of its own.
+  - `Momentum`: the platform's glide (macOS), followed delta by delta
+    inside the ends. At an end its velocity becomes the same bounce as
+    Livspeil's own glide and the rest of the stream is dropped; past an
+    end (the fingers lifted there) only deltas back inward move. It never
+    pulls the rubber band.
+  - `Unknown` (a source with no phases): without a delta for 60 ms the
+    gesture counts as released, as above; an outward pull past the limit
+    springs back and drops the rest of that stream until it pauses or
+    reverses.
+
+  host-winit learns the gesture from winit's `TouchPhase`: Started and
+  Moved are the fingers', Ended their lift, and on macOS a Started within
+  50 ms of the lift (`MOMENTUM_FOLLOWS`) and what follows it until its
+  Ended is the system's momentum (winit folds AppKit's `momentumPhase`
+  into the same phases). Live's seat maps libinput's touchpad source and
+  axis stop to `Finger` and `Lifted` with no system momentum.
 - Wheel lines (40 px each), keys and scroll-into-view spring to a target
   (Standard spring of the `scroll` motion scope, never overshooting).
 - Reduce Motion: no overscroll and no bounce; targets jump. Speed 0 also

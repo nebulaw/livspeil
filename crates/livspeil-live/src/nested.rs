@@ -1659,7 +1659,7 @@ fn axis(delta: ScrollDelta) -> ToFloor {
                 steps: Some(((sx * 120.0).round() as i32, (sy * 120.0).round() as i32)),
             }
         }
-        ScrollDelta::Pixels(v) => ToFloor::PointerAxis {
+        ScrollDelta::Pixels(v, _) => ToFloor::PointerAxis {
             x: -f64::from(v.x),
             y: -f64::from(v.y),
             steps: None,

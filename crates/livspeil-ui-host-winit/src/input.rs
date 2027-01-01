@@ -14,9 +14,11 @@ use livspeil_ui_core::{
     GrabEvent, ImeEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, NamedKey, PointerEvent,
     PointerKind, RawMotion, ScrollDelta,
 };
+
+use crate::scroll_phases::ScrollPhases;
 use livspeil_ui_layout::{Point, Vec2};
 use winit::dpi::{PhysicalPosition, PhysicalSize};
-use winit::event::{ElementState, Ime, MouseScrollDelta};
+use winit::event::{ElementState, Ime, MouseScrollDelta, TouchPhase};
 use winit::keyboard::{self, KeyCode, ModifiersState, PhysicalKey, SmolStr};
 
 /// The public fields of a winit `KeyEvent` (which cannot be built outside
@@ -72,6 +74,8 @@ pub struct InputTranslator {
     composing: bool,
     /// The host holds the pointer for the app: raw motion goes out.
     grabbed: bool,
+    /// Where the trackpad's gesture is.
+    scroll: ScrollPhases,
 }
 
 impl Default for InputTranslator {
@@ -294,6 +298,7 @@ impl InputTranslator {
             keys: Vec::new(),
             composing: false,
             grabbed: false,
+            scroll: ScrollPhases::for_platform(),
         }
     }
 
@@ -459,12 +464,15 @@ impl InputTranslator {
     }
 
     /// `WindowEvent::MouseWheel`. Line deltas (mouse wheels) stay lines;
-    /// pixel deltas (trackpads, precise wheels) become logical pixels. Signs
-    /// follow winit: positive moves the content right and down.
+    /// pixel deltas (trackpads, precise wheels) become logical pixels with
+    /// the gesture `phase` places them in (fingers, the lift, macOS's
+    /// momentum; see `scroll_phases`). Signs follow winit: positive moves
+    /// the content right and down.
     #[allow(clippy::cast_possible_truncation)]
     pub fn mouse_wheel(
         &mut self,
         delta: MouseScrollDelta,
+        phase: TouchPhase,
         time: Duration,
         out: &mut Vec<InputEvent>,
     ) {
@@ -473,10 +481,10 @@ impl InputTranslator {
         };
         let d = match delta {
             MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines(Vec2::new(x, y)),
-            MouseScrollDelta::PixelDelta(v) => ScrollDelta::Pixels(Vec2::new(
-                (v.x / self.scale) as f32,
-                (v.y / self.scale) as f32,
-            )),
+            MouseScrollDelta::PixelDelta(v) => ScrollDelta::Pixels(
+                Vec2::new((v.x / self.scale) as f32, (v.y / self.scale) as f32),
+                self.scroll.classify(phase, time),
+            ),
         };
         out.push(self.pointer(PointerKind::Scroll(d), p, time));
     }
@@ -691,9 +699,15 @@ mod tests {
     fn scroll_lines_and_pixels() {
         let (mut t, mut out) = translator();
         t.cursor_moved(PhysicalPosition::new(0.0, 0.0), T, &mut out);
-        t.mouse_wheel(MouseScrollDelta::LineDelta(0.0, -3.0), T, &mut out);
+        t.mouse_wheel(
+            MouseScrollDelta::LineDelta(0.0, -3.0),
+            TouchPhase::Moved,
+            T,
+            &mut out,
+        );
         t.mouse_wheel(
             MouseScrollDelta::PixelDelta(PhysicalPosition::new(4.0, 10.0)),
+            TouchPhase::Moved,
             T,
             &mut out,
         );
@@ -703,7 +717,26 @@ mod tests {
         );
         assert_eq!(
             ptr(&out[2]).kind,
-            PointerKind::Scroll(ScrollDelta::Pixels(Vec2::new(2.0, 5.0)))
+            PointerKind::Scroll(ScrollDelta::Pixels(
+                Vec2::new(2.0, 5.0),
+                livspeil_ui_core::ScrollGesture::Unknown
+            ))
+        );
+        // Fingers: a started gesture is the fingers', its end their lift.
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            t.mouse_wheel(
+                MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, 0.0)),
+                phase,
+                T,
+                &mut out,
+            );
+        }
+        let lifted = livspeil_ui_core::ScrollGesture::Lifted {
+            system_momentum: cfg!(target_os = "macos"),
+        };
+        assert_eq!(
+            ptr(&out[4]).kind,
+            PointerKind::Scroll(ScrollDelta::Pixels(Vec2::ZERO, lifted))
         );
     }
 

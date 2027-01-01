@@ -29,10 +29,10 @@
 use std::time::Duration;
 
 use livspeil_floor::server::RelativeMove;
-use livspeil_floor::session::{FromSession, KeyInput, Mods, PointerInput};
+use livspeil_floor::session::{Fingers, FromSession, KeyInput, Mods, PointerInput};
 use livspeil_ui_core::{
     GrabEvent, InputEvent, Key, KeyEvent, Modifiers, MouseButton, PointerEvent, PointerGrab,
-    PointerKind, RawMotion, ScrollDelta,
+    PointerKind, RawMotion, ScrollDelta, ScrollGesture,
 };
 use livspeil_ui_layout::{Point, Size, Vec2};
 
@@ -263,13 +263,29 @@ impl SessionInput {
                     time,
                 )
             }
-            PointerInput::Axis { x, y, steps, time } => {
+            PointerInput::Axis {
+                x,
+                y,
+                steps,
+                fingers,
+                time,
+            } => {
                 // libinput's way round, the host's: down is negative here.
+                // libinput sends no momentum after the fingers lift.
+                let gesture = match fingers {
+                    Fingers::Absent => ScrollGesture::Unknown,
+                    Fingers::Moving => ScrollGesture::Finger,
+                    Fingers::Lifted => ScrollGesture::Lifted {
+                        system_momentum: false,
+                    },
+                };
                 let delta = steps
                     .map(|(x, y)| {
                         ScrollDelta::Lines(Vec2::new(-x as f32 / 120.0, -y as f32 / 120.0))
                     })
-                    .unwrap_or_else(|| ScrollDelta::Pixels(Vec2::new(-x as f32, -y as f32)));
+                    .unwrap_or_else(|| {
+                        ScrollDelta::Pixels(Vec2::new(-x as f32, -y as f32), gesture)
+                    });
                 (PointerKind::Scroll(delta), time)
             }
         };
@@ -521,6 +537,7 @@ mod tests {
             x: 0.0,
             y: -15.0,
             steps: Some((0, -120)),
+            fingers: Fingers::Absent,
             time: T,
         });
         assert!(matches!(
@@ -534,14 +551,36 @@ mod tests {
             x: 4.0,
             y: 10.0,
             steps: None,
+            fingers: Fingers::Moving,
             time: T,
         });
         assert!(matches!(
             input.event(&swipe, T).first(),
             Some(&InputEvent::Pointer(PointerEvent {
-                kind: PointerKind::Scroll(ScrollDelta::Pixels(v)),
+                kind: PointerKind::Scroll(ScrollDelta::Pixels(v, ScrollGesture::Finger)),
                 ..
             })) if v == Vec2::new(-4.0, -10.0)
+        ));
+        // The stop when the fingers lift: their lift, with no momentum to
+        // follow.
+        let stop = FromSession::Pointer(PointerInput::Axis {
+            x: 0.0,
+            y: 0.0,
+            steps: None,
+            fingers: Fingers::Lifted,
+            time: T,
+        });
+        assert!(matches!(
+            input.event(&stop, T).first(),
+            Some(&InputEvent::Pointer(PointerEvent {
+                kind: PointerKind::Scroll(ScrollDelta::Pixels(
+                    v,
+                    ScrollGesture::Lifted {
+                        system_momentum: false
+                    }
+                )),
+                ..
+            })) if v == Vec2::ZERO
         ));
         let button = FromSession::Pointer(PointerInput::Button {
             button: 0x110,

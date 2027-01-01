@@ -10,7 +10,7 @@ use livspeil_ui_layout::{Point, Size, Vec2};
 use crate::app::{App, Frame, InputEvent};
 use crate::input::{
     ImeEvent, Key, KeyEvent, Keystroke, Modifiers, MouseButton, PointerEvent, PointerKind,
-    ScrollDelta,
+    ScrollDelta, ScrollGesture,
 };
 use crate::paint::{Painter, Scene};
 
@@ -272,10 +272,15 @@ impl TestHost {
         self.pointer_up(x, y);
     }
 
-    /// Scroll by precise pixel deltas.
+    /// Scroll by precise pixel deltas of a source with no phases.
     pub fn scroll(&mut self, x: f32, y: f32, delta: Vec2) {
+        self.scroll_gesture(x, y, delta, ScrollGesture::Unknown);
+    }
+
+    /// Scroll by precise pixel deltas at `gesture`'s point of a gesture.
+    pub fn scroll_gesture(&mut self, x: f32, y: f32, delta: Vec2, gesture: ScrollGesture) {
         self.pointer(
-            PointerKind::Scroll(ScrollDelta::Pixels(delta)),
+            PointerKind::Scroll(ScrollDelta::Pixels(delta, gesture)),
             Point::new(x, y),
         );
     }
