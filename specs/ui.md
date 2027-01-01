@@ -56,8 +56,8 @@ License: **MPL-2.0** (D33, "choose the loose option, relicense later if needed")
 
 ## 4. Text
 - Shaping/layout on Parley 0.13 with skrifa/zeno rasterization; variable fonts.
-- Families (D99): Cal Sans UI (`Cal Sans Text UI`) for interface and body text, with `tnum` for parameter fields; Cal Sans for headings and display (`Element::heading`, `FamilySpec::Heading`); Geist Mono, Fraunces and Caveat are the monospace, serif and cursive generics where present. Inter draws what the two sans faces lack (Cyrillic, whole Greek runs, key symbols); Noto Sans Georgian and Arabic cover those scripts. The optical size axis follows the text size.
-- Compiled in (`bundled-fonts`): the three defaults and the fallbacks. Every family ships as files with a release, each with its `OFL.txt`.
+- Families (D99, D127): IBM Plex Sans (the variable file's family is `IBM Plex Sans Var`, weight 100 to 700, with its drawn italic) for interface and body text, with `tnum` for parameter fields (Plex's figures are all tabular already), and for headings and display (`Element::heading`, `FamilySpec::Heading` keep their role and draw in the same face); Geist Mono, Fraunces and Caveat are the monospace, serif and cursive generics where present. Plex covers Latin, Cyrillic and monotonic Greek; Inter draws what the bundled faces lack (key symbols, the mono's Greek); Noto Sans Georgian and Arabic cover those scripts. A face with an optical size axis (Fraunces) follows the text size; Plex has none.
+- Compiled in (`bundled-fonts`): the two defaults and the fallbacks. Every family ships as files with a release, each with its `OFL.txt`.
 - Glyph atlas with grayscale antialiasing (no LCD subpixel), gamma-correct blending, subpixel positioning on HiDPI.
 - Text input: caret, selection, IME (winit IME events; Wayland text-input v3 in the layer-shell host later), bidi, clipboard.
 - Never hand-roll shaping or bidi.
@@ -108,12 +108,12 @@ speed = 1.2
 ## 7. Tokens (starting values)
 - **Spacing**: 2, 4, 8, 12, 16, 24, 32 (4 px base).
 - **Radii**: xs 4, sm 6, md 10, lg 14, window 12 (continuous corners).
-- **Type** (Cal Sans UI; headings Cal Sans): 11, 12, 13, 15, 17, 22, 28; weights 400, 500, 600; Simple density uses 13/15 body, Pro density 12/13 with tighter rows.
+- **Type** (IBM Plex Sans, headings too): 11, 12, 13, 15, 17, 22, 28; weights 400, 500, 600; Simple density uses 13/15 body, Pro density 12/13 with tighter rows.
 - **Row heights**: Simple 32, Pro 24.
 - **Icon sizes**: 14, 16, 20, 24.
 - **Color roles (dark-first, OKLCH)**: `surface.0..3` neutral (chroma 0): dark L ~0.10, 0.15, 0.19, 0.23; light #FAFAFA then L ~0.95, 0.92, 0.89 (D59, D62). `text.primary/secondary/tertiary` (high, 62%, 42% alpha), `accent` (neutral by D84: near white in dark, near black in light; clamped for contrast), `danger`, `warning`, `success`, `focus-ring`.
 - **Elevation** (shadow stacks): e1 `0 1 2` + low alpha; e2 `0 4 12` + `0 1 2`; e3 `0 12 32` + `0 2 6`; e4 `0 24 64` + `0 4 12`. Always two layers: ambient plus contact. The dark scheme has its own, stronger stack; on black, depth also comes from neutral light: `highlight.top` (white 0.08), `edge.focused` / `edge.unfocused` (white 0.14 / 0.06), and list highlights use `highlight.row`.
-- **Tracking**: none added: the faces cut their own spacing by size.
+- **Tracking**: none added at any size: Plex is set at its own spacing (D127).
 
 ## 8. Materials
 | Material | Use | Recipe (T2) |

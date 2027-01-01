@@ -113,13 +113,16 @@ components.
 
 ## Type
 
-- **Cal Sans is Livspeil's sans: Cal Sans UI for interface and body text,
-  Cal Sans for headings and display (D99). Geist Mono is the mono by
-  default (SUSE Mono, Space Mono and PT Mono are the other choices),
+- **IBM Plex Sans is Livspeil's sans, for interface and body text and for
+  headings and display (D127, in place of Cal Sans, D99). Geist Mono is the
+  mono by default (SUSE Mono, Space Mono and PT Mono are the other choices),
   Fraunces the serif, Caveat the informal handwriting face.**
-  Why: the owner's taste; they like Cal Sans enough to make it the face of
-  the whole system.
-  <!-- 2026-12-13: "I like cal sans so much I think it should be main font for sans" -->
+  Why: the owner's taste; Plex is the face of the whole system now.
+  <!-- 2027-01-02: the owner chose IBM Plex in place of Cal Sans everywhere -->
+- **Plex is set at its own spacing: no tracking is added at any size, not
+  even at display sizes.** Why: IBM draws Plex to be set with default
+  tracking, and one rule for every size keeps text from looking tuned per
+  place (D127).
 
 ## Motion
 

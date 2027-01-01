@@ -15,19 +15,22 @@ use parley::{FontContext, LayoutContext};
 use crate::error::TextError;
 use crate::style::ColorRole;
 
-/// The UI and body face: Cal Sans UI (D99), by the name in its file.
-pub const UI_FAMILY: &str = "Cal Sans Text UI";
-/// The face for headings and display, with an optical size axis.
-pub const HEADING_FAMILY: &str = "Cal Sans";
+/// The UI and body face: IBM Plex Sans (D127), by the name in its variable
+/// file, which also keeps it apart from a system-installed static "IBM Plex
+/// Sans".
+pub const UI_FAMILY: &str = "IBM Plex Sans Var";
+/// The face for headings and display: the UI face too (D127); a role of its
+/// own, so a display face can come back without touching the callers.
+pub const HEADING_FAMILY: &str = UI_FAMILY;
 /// The default monospace face.
 pub const MONO_FAMILY: &str = "Geist Mono";
 /// The serif face. Not compiled in: it is used where it is installed.
 pub const SERIF_FAMILY: &str = "Fraunces";
 /// The handwriting face. Not compiled in: it is used where it is installed.
 pub const HANDWRITING_FAMILY: &str = "Caveat";
-/// Draws what the D99 faces lack: Cyrillic, Greek and the key symbols. Its
-/// name table says "Inter Variable", which also keeps it apart from a
-/// system-installed static "Inter".
+/// Draws what the bundled faces lack: the key symbols, and the Greek the
+/// mono lacks. Its name table says "Inter Variable", which also keeps it
+/// apart from a system-installed static "Inter".
 pub(crate) const FALLBACK_FAMILY: &str = "Inter Variable";
 
 /// A bundled font file.
@@ -47,11 +50,12 @@ macro_rules! bundled {
     };
 }
 
-/// The faces compiled in (D99): the UI's defaults and what they fall back to.
+/// The faces compiled in (D99, D127): the UI's defaults and what they fall
+/// back to.
 #[cfg(feature = "bundled-fonts")]
 const BUNDLED: &[Bundled] = &[
-    bundled!("cal-sans-ui", "CalSansTextUIVF.ttf"),
-    bundled!("cal-sans", "CalSansVF.ttf"),
+    bundled!("ibm-plex-sans", "IBMPlexSansVar-Roman.ttf"),
+    bundled!("ibm-plex-sans", "IBMPlexSansVar-Italic.ttf"),
     bundled!("geist-mono", "GeistMono[wght].ttf"),
     bundled!("geist-mono", "GeistMono-Italic[wght].ttf"),
     bundled!("inter", "InterVariable.ttf"),

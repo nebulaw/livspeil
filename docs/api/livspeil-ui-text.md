@@ -257,8 +257,8 @@ impl FontSystem {
 /// The handwriting face.
 pub const HANDWRITING_FAMILY: &str = "Caveat";
 
-/// The face for headings and display, with an optical size axis.
-pub const HEADING_FAMILY: &str = "Cal Sans";
+/// The face for headings and display: the UI face too (D127); a role of its own, so a display face can come back without touching the callers.
+pub const HEADING_FAMILY: &str = UI_FAMILY;
 
 /// The default monospace face.
 pub const MONO_FAMILY: &str = "Geist Mono";
@@ -266,8 +266,8 @@ pub const MONO_FAMILY: &str = "Geist Mono";
 /// The serif face.
 pub const SERIF_FAMILY: &str = "Fraunces";
 
-/// The UI and body face: Cal Sans UI (D99), by the name in its file.
-pub const UI_FAMILY: &str = "Cal Sans Text UI";
+/// The UI and body face: IBM Plex Sans (D127), by the name in its variable file, which also keeps it apart from a system-installed static "IBM Plex Sans".
+pub const UI_FAMILY: &str = "IBM Plex Sans Var";
 
 /// Which side of a line or direction boundary a cursor sticks to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -605,7 +605,7 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000; a variable face clamps it to its axis (Cal Sans UI spans 400..=700).
+    /// CSS weight, 1..=1000; a variable face clamps it to its axis (IBM Plex Sans spans 100..=700).
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,

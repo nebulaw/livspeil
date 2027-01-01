@@ -41,21 +41,19 @@ fn faces(text: &str, family: FamilySpec) -> Vec<String> {
 }
 
 #[test]
-fn ui_text_is_cal_sans_ui() {
-    assert_eq!(UI_FAMILY, "Cal Sans Text UI");
+fn ui_text_is_ibm_plex_sans() {
+    assert_eq!(UI_FAMILY, "IBM Plex Sans Var");
     assert_eq!(faces("Livspeil 0123 éàœ", FamilySpec::Ui), [UI_FAMILY]);
     assert_eq!(faces("Settings", FamilySpec::SansSerif), [UI_FAMILY]);
 }
 
-/// Cal Sans UI covers Latin; every other script and the key symbols it
-/// lacks come from the bundled faces that have them.
+/// Plex covers Latin, Cyrillic and Greek; the other scripts and the key
+/// symbols it lacks come from the bundled faces that have them.
 #[test]
-fn what_cal_sans_ui_lacks_falls_back() {
+fn what_plex_lacks_falls_back() {
     for family in [FamilySpec::Ui, FamilySpec::Heading] {
-        assert_eq!(faces("Привет", family.clone()), [FALLBACK]);
-        // Cal Sans has λ, ξ and π: the whole word still comes from one face.
-        for greek in ["λόγος", "ξένη", "πόλη", "α\u{301}"] {
-            assert_eq!(faces(greek, family.clone()), [FALLBACK], "{greek}");
+        for word in ["Привет", "λόγος", "ξένη", "πόλη", "α\u{301}"] {
+            assert_eq!(faces(word, family.clone()), [UI_FAMILY], "{word}");
         }
         assert_eq!(faces("თბილისი", family.clone()), ["Noto Sans Georgian"]);
         assert_eq!(faces("مرحبا", family.clone()), ["Noto Sans Arabic"]);
@@ -80,23 +78,44 @@ fn other_families_fall_back_too() {
     assert_eq!(mono.last().unwrap(), "Noto Sans Georgian");
 }
 
+/// Headings keep their role and are drawn in the UI face (D127).
 #[test]
-fn headings_are_cal_sans_at_their_optical_size() {
-    assert_eq!(faces("Settings", FamilySpec::Heading), [HEADING_FAMILY]);
+fn headings_are_the_ui_face() {
+    assert_eq!(HEADING_FAMILY, UI_FAMILY);
+    assert_eq!(faces("Settings", FamilySpec::Heading), [UI_FAMILY]);
+}
+
+fn fraunces() -> FontSystem {
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
     let mut fs = FontSystem::test();
-    let coords = |fs: &mut FontSystem, size| {
-        runs(fs, "Settings", &style(FamilySpec::Heading, size))[0]
-            .coords
-            .clone()
+    fs.load_font_file(&fonts.join("fraunces/Fraunces[SOFT,WONK,opsz,wght].ttf"))
+        .unwrap();
+    fs
+}
+
+/// A face with an optical size axis takes the cut of the text size; Plex,
+/// without one, draws every size from the same outlines.
+#[test]
+fn the_optical_size_follows_the_text_size() {
+    let mut fs = fraunces();
+    let coords = |fs: &mut FontSystem, family: FamilySpec, size| {
+        runs(fs, "Settings", &style(family, size))[0].coords.clone()
     };
-    assert_ne!(coords(&mut fs, 15.0), coords(&mut fs, 28.0));
+    assert_ne!(
+        coords(&mut fs, FamilySpec::Serif, 15.0),
+        coords(&mut fs, FamilySpec::Serif, 28.0)
+    );
+    assert_eq!(
+        coords(&mut fs, FamilySpec::Heading, 15.0),
+        coords(&mut fs, FamilySpec::Heading, 28.0)
+    );
 }
 
 /// A span with its own size takes that size's optical cut.
 #[test]
 fn a_span_size_sets_its_optical_size() {
-    let mut fs = FontSystem::test();
-    let base = style(FamilySpec::Heading, 13.0);
+    let mut fs = fraunces();
+    let base = style(FamilySpec::Serif, 13.0);
     let layout = TextLayout::rich(
         &mut fs,
         "ab",
@@ -105,7 +124,7 @@ fn a_span_size_sets_its_optical_size() {
         LayoutOptions::default(),
     )
     .unwrap();
-    let alone = runs(&mut fs, "b", &style(FamilySpec::Heading, 28.0));
+    let alone = runs(&mut fs, "b", &style(FamilySpec::Serif, 28.0));
     assert_eq!(layout.glyph_runs()[1].coords, alone[0].coords);
 }
 
@@ -120,7 +139,8 @@ fn italic_ui_text_uses_the_drawn_italic() {
     let a = runs(&mut fs, "a", &upright);
     let b = runs(&mut fs, "a", &italic);
     assert_eq!(b[0].font_family(), UI_FAMILY);
-    assert_ne!(a[0].coords, b[0].coords);
+    assert!(!a[0].italic && b[0].italic);
+    assert_ne!(a[0].font_data().0, b[0].font_data().0, "the italic file");
 }
 
 /// The serif and the handwriting face are files, not compiled in: they are

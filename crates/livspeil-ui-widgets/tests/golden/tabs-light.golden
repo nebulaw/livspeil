@@ -1,36 +1,36 @@
-quad plain 16,16 224x32 r=6 fill=oklch(0.92 0 0 / 1) border=1 oklch(0 0 0 / 0.1)
-clip 16,16 224x32 r=6
-  clip 17,16 222x32 r=0
+quad plain 16,16 213x32 r=6 fill=oklch(0.92 0 0 / 1) border=1 oklch(0 0 0 / 0.1)
+clip 16,16 213x32 r=6
+  clip 17,16 211x32 r=0
     transform [1 0 0 1 -1 0]
-      quad tab-pill 83,18 75x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
-      clip 19,18 64x28 r=4
-        text label 33,24 36x17 "Scene" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+      quad tab-pill 80,18 71x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
+      clip 19,18 61x28 r=4
+        text label 32,24 35x17 "Scene" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
-      clip 83,18 75x28 r=4
-        text label 99,24 43x17 "Charms" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
+      clip 80,18 71x28 r=4
+        text label 94,24 43x17 "Charms" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
       pop
-      clip 158,18 81x28 r=4
-        text label 170,24 57x17 "Timeline" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+      clip 151,18 77x28 r=4
+        text label 161,24 57x17 "Timeline" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
     pop
   pop
 pop
-quad closable 16,60 286x32 r=6 fill=oklch(0.92 0 0 / 1) border=1 oklch(0 0 0 / 0.1)
-clip 16,60 286x32 r=6
-  clip 17,60 284x32 r=0
+quad closable 16,60 272x32 r=6 fill=oklch(0.92 0 0 / 1) border=1 oklch(0 0 0 / 0.1)
+clip 16,60 272x32 r=6
+  clip 17,60 270x32 r=0
     transform [1 0 0 1 -1 0]
-      quad tab-pill 19,62 122x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
-      clip 19,62 122x28 r=4
-        text label 31,68 78x17 "Living room" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
-        text x 117,67 8x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
+      quad tab-pill 19,62 114x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
+      clip 19,62 114x28 r=4
+        text label 29,59 74x34 "Living room" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
+        text x 111,67 8x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
       pop
-      clip 141,62 94x28 r=4
-        text label 153,68 50x17 "Kitchen" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
-        text x 211,67 8x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
+      clip 133,62 91x28 r=4
+        text label 143,68 51x17 "Kitchen" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+        text x 202,67 7x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
       pop
-      clip 235,62 66x28 r=4
-        text label 247,68 22x17 "Off" size=13 weight=500 color=oklch(0.16 0 0 / 0.42)
-        text x 277,67 8x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
+      clip 224,62 63x28 r=4
+        text label 235,68 21x17 "Off" size=13 weight=500 color=oklch(0.16 0 0 / 0.42)
+        text x 264,67 8x18 "×" size=14 color=oklch(0.16 0 0 / 0.42)
       pop
     pop
   pop
@@ -38,22 +38,22 @@ pop
 quad overflow 16,104 190x32 r=6 fill=oklch(0.92 0 0 / 1) border=1 oklch(0 0 0 / 0.1)
 clip 16,104 190x32 r=6
   clip 17,104 188x32 r=0
-    transform [1 0 0 1 -182 0]
-      quad tab-pill 307,106 79x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
-      clip 19,106 64x28 r=4
-        text label 33,112 36x17 "Scene" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+    transform [1 0 0 1 -163 0]
+      quad tab-pill 293,106 74x28 r=4 fill=oklch(0.99 0 0 / 1) shadow=E1
+      clip 19,106 61x28 r=4
+        text label 32,112 35x17 "Scene" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
-      clip 83,106 75x28 r=4
-        text label 99,112 43x17 "Charms" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+      clip 80,106 71x28 r=4
+        text label 94,112 43x17 "Charms" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
-      clip 158,106 81x28 r=4
-        text label 170,112 57x17 "Timeline" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+      clip 151,106 77x28 r=4
+        text label 161,112 57x17 "Timeline" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
-      clip 239,106 68x28 r=4
-        text label 252,112 42x17 "Assets" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
+      clip 228,106 65x28 r=4
+        text label 239,112 43x17 "Assets" size=13 weight=500 color=oklch(0.16 0 0 / 0.62)
       pop
-      clip 307,106 79x28 r=4
-        text label 318,112 57x17 "Settings" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
+      clip 293,106 74x28 r=4
+        text label 301,112 58x17 "Settings" size=13 weight=600 color=oklch(0.16 0 0 / 0.9)
       pop
     pop
   pop

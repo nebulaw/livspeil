@@ -65,8 +65,8 @@ pub struct Radii {
     pub window: f32,
 }
 
-/// Type scale. Letter spacing is the face's own: Cal Sans cuts it per size
-/// (D99).
+/// Type scale. Letter spacing is the face's own: IBM Plex Sans is spaced
+/// for every size and is set without added tracking (D127).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
     /// 11, 12, 13, 15, 17, 22, 28.

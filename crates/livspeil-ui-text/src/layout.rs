@@ -306,7 +306,6 @@ impl TextLayout {
     ) -> Self {
         let mut b = fs.layout.ranged_builder(&mut fs.fonts, text, 1.0, true);
         style.push_defaults(&mut b);
-        style.push_script_faces(&mut b, text);
         for span in spans {
             let range = span.range.start.min(text.len())..span.range.end.min(text.len());
             if !range.is_empty() {

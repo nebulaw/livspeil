@@ -3,8 +3,8 @@
 
 //! Livspeil UI text stack (UI spec §4), built on [Parley].
 //!
-//! - [`FontSystem`]: font collection (the D99 defaults Cal Sans UI, Cal
-//!   Sans and Geist Mono, with Inter, Noto Georgian and Noto Arabic as
+//! - [`FontSystem`]: font collection (the defaults IBM Plex Sans, D127, and
+//!   Geist Mono, D99, with Inter, Noto Georgian and Noto Arabic as
 //!   fallbacks, optionally system fonts) and layout scratch space. Use
 //!   [`FontSystem::test`] for deterministic output: only bundled fonts.
 //! - [`TextStyle`] and [`StyleSpan`]: what text looks like.

@@ -1,77 +1,77 @@
-layout width=117.109375 height=66 lines=4 rtl=false
-line 0 text=0..16 "The quick brown " top=0 height=15 baseline=12 x=8.5625 width=102.875
-  run text=0..16 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g152 x=8.5625 y=12 adv=7.828125
-    g344 x=16.390625 y=12 adv=7.890625
-    g318 x=24.28125 y=12 adv=7.765625
-    g1195 x=32.046875 y=12 adv=2.78125
-    g419 x=34.828125 y=12 adv=8.5625
-    g442 x=43.390625 y=12 adv=7.765625
-    g350 x=51.15625 y=12 adv=3.34375
-    g307 x=54.5 y=12 adv=7.28125
-    g368 x=61.78125 y=12 adv=7.03125
-    g1195 x=68.8125 y=12 adv=2.78125
-    g306 x=71.59375 y=12 adv=8.5625
-    g420 x=80.15625 y=12 adv=4.734375
-    g393 x=84.890625 y=12 adv=7.71875
-    g467 x=92.609375 y=12 adv=10.9375
-    g384 x=103.546875 y=12 adv=7.890625
-    g1195 x=111.4375 y=12 adv=2.78125
-line 1 text=16..35 "fox jumps over the " top=15 height=15 baseline=27 x=2.671875 width=114.640625
-  run text=16..35 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g337 x=2.671875 y=27 adv=4.984375
-    g393 x=7.65625 y=27 adv=7.578125
-    g472 x=15.25 y=27 adv=7.359375
-    g1195 x=22.609375 y=27 adv=2.78125
-    g364 x=25.40625 y=27 adv=3.34375
-    g442 x=28.75 y=27 adv=7.765625
-    g381 x=36.515625 y=27 adv=12.234375
-    g417 x=48.75 y=27 adv=8.4375
-    g427 x=57.1875 y=27 adv=6.53125
-    g1195 x=63.71875 y=27 adv=2.78125
-    g393 x=66.5 y=27 adv=7.515625
-    g466 x=74.03125 y=27 adv=6.8125
-    g318 x=80.828125 y=27 adv=7.765625
-    g420 x=88.59375 y=27 adv=4.9375
-    g1195 x=93.53125 y=27 adv=2.78125
-    g435 x=96.3125 y=27 adv=5.359375
-    g344 x=101.671875 y=27 adv=7.890625
-    g318 x=109.5625 y=27 adv=7.765625
-    g1195 x=117.328125 y=27 adv=2.78125
-line 2 text=35..52 "lazy dog. ის " top=30 height=18 baseline=44 x=22.59375 width=74.8125
-  run text=35..45 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g372 x=22.59375 y=44 adv=3.34375
-    g281 x=25.9375 y=44 adv=7.421875
-    g482 x=33.359375 y=44 adv=7.125
-    g473 x=40.484375 y=44 adv=7.15625
-    g1195 x=47.640625 y=44 adv=2.78125
-    g313 x=50.4375 y=44 adv=8.5625
-    g393 x=59 y=44 adv=7.90625
-    g338 x=66.90625 y=44 adv=8.75
-    g1213 x=75.65625 y=44 adv=3.640625
-    g1195 x=79.296875 y=44 adv=2.78125
+layout width=117.421875 height=70 lines=4 rtl=false
+line 0 text=0..20 "The quick brown fox " top=0 height=17 baseline=13 x=1.28125 width=117.421875
+  run text=0..20 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g49 x=1.28125 y=13 adv=7.4375
+    g11 x=8.71875 y=13 adv=7.390625
+    g6 x=16.109375 y=13 adv=7.140625
+    g1001 x=23.25 y=13 adv=3.0625
+    g20 x=26.3125 y=13 adv=7.546875
+    g24 x=33.84375 y=13 adv=7.390625
+    g12 x=41.234375 y=13 adv=3.25
+    g4 x=44.484375 y=13 adv=6.53125
+    g14 x=51.03125 y=13 adv=6.84375
+    g1001 x=57.875 y=13 adv=3.0625
+    g3 x=60.9375 y=13 adv=7.546875
+    g21 x=68.484375 y=13 adv=4.703125
+    g18 x=73.1875 y=13 adv=7.21875
+    g26 x=80.40625 y=13 adv=9.984375
+    g17 x=90.390625 y=13 adv=7.390625
+    g1001 x=97.765625 y=13 adv=3.0625
+    g7 x=100.84375 y=13 adv=4.15625
+    g18 x=105 y=13 adv=7.125
+    g27 x=112.125 y=13 adv=6.59375
+    g1001 x=118.71875 y=13 adv=3.0625
+line 1 text=20..40 "jumps over the lazy " top=17 height=17 baseline=30 x=3.75 width=112.515625
+  run text=20..40 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g13 x=3.75 y=30 adv=3.25
+    g24 x=7 y=30 adv=7.390625
+    g16 x=14.375 y=30 adv=11.34375
+    g19 x=25.71875 y=30 adv=7.546875
+    g22 x=33.265625 y=30 adv=6.328125
+    g1001 x=39.59375 y=30 adv=3.0625
+    g18 x=42.671875 y=30 adv=7.171875
+    g25 x=49.84375 y=30 adv=6.296875
+    g6 x=56.125 y=30 adv=7.140625
+    g21 x=63.265625 y=30 adv=4.765625
+    g1001 x=68.046875 y=30 adv=3.0625
+    g23 x=71.109375 y=30 adv=4.5625
+    g11 x=75.671875 y=30 adv=7.390625
+    g6 x=83.0625 y=30 adv=7.140625
+    g1001 x=90.1875 y=30 adv=3.0625
+    g15 x=93.265625 y=30 adv=3.53125
+    g1 x=96.796875 y=30 adv=6.9375
+    g29 x=103.734375 y=30 adv=6.03125
+    g28 x=109.765625 y=30 adv=6.484375
+    g1001 x=116.25 y=30 adv=3.0625
+line 2 text=40..71 "dog. ის ძალიან " top=34 height=18 baseline=48 x=10.765625 width=98.46875
+  run text=40..45 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g5 x=10.765625 y=48 adv=7.546875
+    g18 x=18.296875 y=48 adv=7.28125
+    g8 x=25.578125 y=48 adv=7.03125
+    g90 x=32.609375 y=48 adv=3.53125
+    g1001 x=36.15625 y=48 adv=3.0625
   run text=45..51 ltr font="Noto Sans Georgian" size=13 coords=[] color=TextPrimary
-    g127 x=82.078125 y=44 adv=7.46875
-    g159 x=89.546875 y=44 adv=7.859375
-  run text=51..52 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g1195 x=97.40625 y=44 adv=2.78125
-line 3 text=52..93 "ძალიან სწრაფია." top=48 height=18 baseline=62 x=1.453125 width=117.109375
+    g127 x=39.21875 y=48 adv=7.46875
+    g159 x=46.6875 y=48 adv=7.859375
+  run text=51..52 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g1001 x=54.546875 y=48 adv=3.0625
   run text=52..70 ltr font="Noto Sans Georgian" size=13 coords=[] color=TextPrimary
-    g131 x=1.453125 y=62 adv=7.859375
-    g92 x=9.3125 y=62 adv=7.140625
-    g139 x=16.453125 y=62 adv=14.15625
-    g127 x=30.609375 y=62 adv=7.46875
-    g92 x=38.0625 y=62 adv=7.140625
-    g143 x=45.203125 y=62 adv=7.859375
-  run text=70..71 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g1195 x=53.078125 y=62 adv=2.78125
+    g131 x=57.609375 y=48 adv=7.859375
+    g92 x=65.484375 y=48 adv=7.140625
+    g139 x=72.609375 y=48 adv=14.15625
+    g127 x=86.78125 y=48 adv=7.46875
+    g92 x=94.234375 y=48 adv=7.140625
+    g143 x=101.375 y=48 adv=7.859375
+  run text=70..71 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g1001 x=109.234375 y=48 adv=3.0625
+line 3 text=71..93 "სწრაფია." top=52 height=18 baseline=66 x=28.703125 width=62.59375
   run text=71..92 ltr font="Noto Sans Georgian" size=13 coords=[] color=TextPrimary
-    g159 x=55.859375 y=62 adv=7.859375
-    g102 x=63.71875 y=62 adv=7.859375
-    g157 x=71.59375 y=62 adv=10.421875
-    g92 x=82.015625 y=62 adv=7.140625
-    g153 x=89.15625 y=62 adv=11.171875
-    g127 x=100.3125 y=62 adv=7.46875
-    g92 x=107.78125 y=62 adv=7.140625
-  run text=92..93 ltr font="Cal Sans Text UI" size=13 coords=[] color=TextPrimary
-    g1213 x=114.921875 y=62 adv=3.640625
+    g159 x=28.703125 y=66 adv=7.859375
+    g102 x=36.5625 y=66 adv=7.859375
+    g157 x=44.4375 y=66 adv=10.421875
+    g92 x=54.859375 y=66 adv=7.140625
+    g153 x=62 y=66 adv=11.171875
+    g127 x=73.15625 y=66 adv=7.46875
+    g92 x=80.625 y=66 adv=7.140625
+  run text=92..93 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
+    g90 x=87.765625 y=66 adv=3.53125

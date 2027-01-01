@@ -318,10 +318,10 @@ fn core_text_weight_and_features_reach_the_shaper() {
         },
     );
     assert!(bold.width > regular.width, "{bold:?} vs {regular:?}");
-    let digits = |f: Vec<FontFeature>| {
+    let fraction = |f: Vec<FontFeature>| {
         measurer
             .measure(
-                "1111",
+                "1/2",
                 &FontSpec {
                     features: f,
                     ..FontSpec::sized(13.0)
@@ -329,21 +329,22 @@ fn core_text_weight_and_features_reach_the_shaper() {
             )
             .width
     };
-    // Inter's proportional 1 is narrower than its tabular 1.
-    assert!(digits(vec![FontFeature::TNUM]) > digits(Vec::new()));
+    // Plex's figures are all tabular; its drawn fraction is narrower than
+    // the figures and slash it replaces.
+    assert!(fraction(vec![FontFeature::on(*b"frac")]) < fraction(Vec::new()));
 
-    // Runs with different fonts shape separately and both paint.
+    // Runs with different features shape separately and both paint: the
+    // slashed zero is another glyph.
     let rect = Rect::new(0.0, 0.0, 200.0, 20.0);
     let scene = Scene {
         commands: vec![
-            run("1111", rect),
+            run("0", rect),
             PaintCmd::Text(TextRun {
                 element: ElementId::ROOT,
                 rect,
-                text: "1111".into(),
+                text: "0".into(),
                 font: FontSpec {
-                    weight: 600.0,
-                    features: vec![FontFeature::TNUM],
+                    features: vec![FontFeature::ZERO],
                     ..FontSpec::sized(13.0)
                 },
                 color: Color::WHITE,

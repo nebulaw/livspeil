@@ -149,8 +149,8 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000; a variable face clamps it to its axis (Cal
-    /// Sans UI spans 400..=700).
+    /// CSS weight, 1..=1000; a variable face clamps it to its axis (IBM
+    /// Plex Sans spans 100..=700).
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,
@@ -230,39 +230,6 @@ impl TextStyle {
         b.push_default(StyleProperty::Brush(self.color));
         b.push_default(StyleProperty::Underline(self.underline));
     }
-
-    /// Cal Sans has a few Greek letters (λ, ξ, π and capitals) and not the
-    /// rest, so font selection alone would split a Greek word between two
-    /// faces: its families give whole Greek runs to the fallback face.
-    /// Spans push after this, so a span's own family still wins.
-    pub(crate) fn push_script_faces(&self, b: &mut RangedBuilder<'_, ColorRole>, text: &str) {
-        if !matches!(self.family, FamilySpec::Ui | FamilySpec::Heading) {
-            return;
-        }
-        for range in greek_runs(text) {
-            let face = FontFamilyName::Named(Cow::Borrowed(FALLBACK_FAMILY));
-            let family = FontFamily::List(Cow::Owned(vec![face]));
-            b.push(StyleProperty::FontFamily(family), range);
-        }
-    }
-}
-
-/// The byte ranges of `text` written in Greek, with the combining marks
-/// that sit on those letters.
-fn greek_runs(text: &str) -> Vec<Range<usize>> {
-    let mut runs: Vec<Range<usize>> = Vec::new();
-    for (at, c) in text.char_indices() {
-        let end = at + c.len_utf8();
-        let follows = runs.last().is_some_and(|r| r.end == at);
-        let greek = matches!(c, '\u{370}'..='\u{3FF}' | '\u{1F00}'..='\u{1FFF}');
-        let mark = matches!(c, '\u{300}'..='\u{36F}');
-        match runs.last_mut() {
-            Some(run) if follows && (greek || mark) => run.end = end,
-            _ if greek => runs.push(at..end),
-            _ => {}
-        }
-    }
-    runs
 }
 
 /// A rich-text override applied to a byte range of the text. Unset fields

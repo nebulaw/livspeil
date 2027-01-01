@@ -281,7 +281,6 @@ impl SearchList {
         let field = app.new_view(
             TextField::new(env, "")
                 .sized_by(query_size)
-                .tracking(-0.015)
                 .bare()
                 .fill()
                 .name(format!("{name}-query"))

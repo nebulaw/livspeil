@@ -31,8 +31,7 @@ fn bundled_families_are_registered() {
     let mut fs = FontSystem::test();
     let names = fs.family_names();
     for family in [
-        "Cal Sans Text UI",
-        "Cal Sans",
+        "IBM Plex Sans Var",
         "Geist Mono",
         "Inter Variable",
         "Noto Sans Georgian",
@@ -105,7 +104,7 @@ fn rich_spans_weight_and_color() {
     assert_ne!(bold.coords, runs[0].coords, "weight axis differs");
     assert!(
         runs.iter()
-            .any(|r| r.font_family() == "Cal Sans Text UI" && r.text_range.start == 13)
+            .any(|r| r.font_family() == "IBM Plex Sans Var" && r.text_range.start == 13)
     );
     assert!(
         runs.iter()
@@ -136,7 +135,7 @@ fn georgian_falls_back_to_noto() {
     golden("georgian", &l);
     let fonts: Vec<String> = l.glyph_runs().iter().map(|r| r.font_family()).collect();
     assert!(fonts.contains(&"Noto Sans Georgian".to_owned()));
-    assert!(fonts.contains(&"Cal Sans Text UI".to_owned()));
+    assert!(fonts.contains(&"IBM Plex Sans Var".to_owned()));
     assert!(
         l.glyph_runs()
             .iter()
@@ -340,5 +339,5 @@ fn bundled_fallbacks_win_in_system_mode() {
         fonts.first().map(String::as_str),
         Some("Noto Sans Georgian")
     );
-    assert!(fonts.iter().any(|f| f == "Cal Sans Text UI"), "{fonts:?}");
+    assert!(fonts.iter().any(|f| f == "IBM Plex Sans Var"), "{fonts:?}");
 }
