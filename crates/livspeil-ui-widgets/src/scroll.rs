@@ -1362,6 +1362,44 @@ pub fn visible_range(
     start..end
 }
 
+/// The content of a virtualized list of `count` rows, each `row_height`
+/// high and `pitch` from the start of one to the next: a box as high as all
+/// of them with only the rows of the region `info` asks to build (the view
+/// and a margin) as children, each placed at its place and keyed by index
+/// (`row-<i>`). `row` is called only for those.
+pub(crate) fn virtual_rows(
+    info: &ScrollInfo,
+    count: usize,
+    pitch: f32,
+    row_height: f32,
+    row: impl Fn(usize) -> Element,
+) -> Element {
+    #[allow(clippy::cast_precision_loss)]
+    let total = (count as f32 * pitch - (pitch - row_height)).max(0.0);
+    let region = info.region();
+    // The region already reaches past the view.
+    let top = region.y.max(0.0);
+    let range = visible_range(top, region.bottom() - top, pitch, count, 0);
+    let mut spacer = div().h(total).cull_offscreen();
+    for i in range {
+        #[allow(clippy::cast_precision_loss)]
+        let y = i as f32 * pitch;
+        spacer = spacer.child(
+            div()
+                .key(format!("row-{i}"))
+                .style(move |s| {
+                    s.position = Position::Absolute;
+                    s.inset.left = LengthPercentageAuto::length(0.0);
+                    s.inset.top = LengthPercentageAuto::length(y);
+                    s.size.width = Dimension::percent(1.0);
+                    s.size.height = Dimension::length(row_height);
+                })
+                .child(row(i)),
+        );
+    }
+    spacer
+}
+
 /// A virtualized list of `count` rows of one height: a [`ScrollView`] whose
 /// content is a spacer of the full height with only the rows of the built
 /// region (the view and a margin of at least [`OVERSCAN`] rows) as
@@ -1383,32 +1421,11 @@ impl VirtualList {
         row: impl Fn(&App, usize) -> Element + 'static,
     ) -> ScrollView {
         #[allow(clippy::cast_precision_loss)]
-        let total = count as f32 * row_height;
-        #[allow(clippy::cast_precision_loss)]
         let overscan = OVERSCAN as f32 * row_height;
         ScrollView::new(env, move |app, info| {
-            let region = info.region();
-            // The region already reaches past the view.
-            let top = region.y.max(0.0);
-            let range = visible_range(top, region.bottom() - top, row_height, count, 0);
-            let mut spacer = div().name("virtual-list").h(total).cull_offscreen();
-            for i in range {
-                #[allow(clippy::cast_precision_loss)]
-                let y = i as f32 * row_height;
-                spacer = spacer.child(
-                    div()
-                        .key(format!("row-{i}"))
-                        .style(move |s| {
-                            s.position = Position::Absolute;
-                            s.inset.left = LengthPercentageAuto::length(0.0);
-                            s.inset.top = LengthPercentageAuto::length(y);
-                            s.size.width = Dimension::percent(1.0);
-                            s.size.height = Dimension::length(row_height);
-                        })
-                        .child(row(app, i)),
-                );
-            }
-            spacer.semantics(|s| s.role(CoreRole::List))
+            virtual_rows(info, count, row_height, row_height, |i| row(app, i))
+                .name("virtual-list")
+                .semantics(|s| s.role(CoreRole::List))
         })
         .overscan(overscan)
     }
