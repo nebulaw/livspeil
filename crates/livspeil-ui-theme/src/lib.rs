@@ -15,6 +15,10 @@
 //!   [`Theme::material`] the [`MaterialRecipe`] of a [`Material`] at the
 //!   active tier (T0 no blur, T1 reduced, T2 full), [`Theme::metrics`] the
 //!   [`DensityMetrics`].
+//! - [`Typography`] (in the tokens) names the family of each [`FontRole`]
+//!   (sans, display, mono) with its [`FaceProfile`]: what Livspeil knows
+//!   about a family as data (tracking, [`Weights`], [`OpticalSize`], axes,
+//!   [`FontFeature`]s), D128. The text engine draws from profiles only.
 //! - [`Color`] is OKLab with straight alpha, written in config as OKLCH.
 //! - [`MotionConfig`] says how things move: three classes ([`MotionClass`]:
 //!   micro, standard, large), each a [`Style`] in the active
@@ -55,6 +59,7 @@ mod error;
 mod motion;
 mod theme_file;
 mod tokens;
+mod typography;
 mod watch;
 
 pub use color::{Color, ColorParseError};
@@ -75,6 +80,10 @@ pub use tokens::{
     COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Elevation, IconSizes, Material,
     MaterialRecipe, Radii, Scheme, Shadow, ShadowLayer, Spacing, Theme, Tier, Tokens, TypeScale,
     clamp_contrast, material_recipe,
+};
+pub use typography::{
+    FALLBACKS, FaceProfile, Fallbacks, FontAxis, FontFeature, FontRole, OpticalSize,
+    SHIPPED_FAMILIES, Typography, Weights,
 };
 pub use watch::{
     Clock, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, StdFs, SystemClock, config_dir,

@@ -7,11 +7,19 @@
 use std::path::Path;
 
 use livspeil_ui_text::{
-    FamilySpec, FontSystem, GlyphRun, HANDWRITING_FAMILY, HEADING_FAMILY, LayoutOptions,
-    MONO_FAMILY, SERIF_FAMILY, StyleSpan, TextLayout, TextStyle, UI_FAMILY,
+    FamilySpec, FontSystem, GlyphRun, LayoutOptions, StyleSpan, TextLayout, TextStyle,
 };
+use livspeil_ui_theme::{FALLBACKS, FontRole, SHIPPED_FAMILIES, Typography};
 
-const FALLBACK: &str = "Inter Variable";
+const FALLBACK: &str = FALLBACKS.symbols;
+const UI_FAMILY: &str = "IBM Plex Sans Var";
+const MONO_FAMILY: &str = "Geist Mono";
+const SERIF_FAMILY: &str = FALLBACKS.serif;
+const HANDWRITING_FAMILY: &str = FALLBACKS.handwriting;
+
+fn role(role: FontRole) -> FamilySpec {
+    FamilySpec::role(Typography::livspeil(), role)
+}
 
 fn style(family: FamilySpec, size: f32) -> TextStyle {
     TextStyle {
@@ -42,8 +50,11 @@ fn faces(text: &str, family: FamilySpec) -> Vec<String> {
 
 #[test]
 fn ui_text_is_ibm_plex_sans() {
-    assert_eq!(UI_FAMILY, "IBM Plex Sans Var");
-    assert_eq!(faces("Livspeil 0123 éàœ", FamilySpec::Ui), [UI_FAMILY]);
+    assert_eq!(Typography::livspeil().sans.family, UI_FAMILY);
+    assert_eq!(
+        faces("Livspeil 0123 éàœ", role(FontRole::Sans)),
+        [UI_FAMILY]
+    );
     assert_eq!(faces("Settings", FamilySpec::SansSerif), [UI_FAMILY]);
 }
 
@@ -51,7 +62,7 @@ fn ui_text_is_ibm_plex_sans() {
 /// symbols it lacks come from the bundled faces that have them.
 #[test]
 fn what_plex_lacks_falls_back() {
-    for family in [FamilySpec::Ui, FamilySpec::Heading] {
+    for family in [role(FontRole::Sans), role(FontRole::Display)] {
         for word in ["Привет", "λόγος", "ξένη", "πόλη", "α\u{301}"] {
             assert_eq!(faces(word, family.clone()), [UI_FAMILY], "{word}");
         }
@@ -81,8 +92,8 @@ fn other_families_fall_back_too() {
 /// Headings keep their role and are drawn in the UI face (D127).
 #[test]
 fn headings_are_the_ui_face() {
-    assert_eq!(HEADING_FAMILY, UI_FAMILY);
-    assert_eq!(faces("Settings", FamilySpec::Heading), [UI_FAMILY]);
+    assert_eq!(Typography::livspeil().display.family, UI_FAMILY);
+    assert_eq!(faces("Settings", role(FontRole::Display)), [UI_FAMILY]);
 }
 
 fn fraunces() -> FontSystem {
@@ -106,8 +117,8 @@ fn the_optical_size_follows_the_text_size() {
         coords(&mut fs, FamilySpec::Serif, 28.0)
     );
     assert_eq!(
-        coords(&mut fs, FamilySpec::Heading, 15.0),
-        coords(&mut fs, FamilySpec::Heading, 28.0)
+        coords(&mut fs, role(FontRole::Display), 15.0),
+        coords(&mut fs, role(FontRole::Display), 28.0)
     );
 }
 
@@ -131,7 +142,7 @@ fn a_span_size_sets_its_optical_size() {
 #[test]
 fn italic_ui_text_uses_the_drawn_italic() {
     let mut fs = FontSystem::test();
-    let upright = style(FamilySpec::Ui, 13.0);
+    let upright = style(role(FontRole::Sans), 13.0);
     let italic = TextStyle {
         italic: true,
         ..upright.clone()
@@ -180,16 +191,17 @@ fn every_vendored_family_loads_under_its_name() {
         }
     }
     let names = fs.family_names();
-    for family in [
-        UI_FAMILY,
-        HEADING_FAMILY,
-        MONO_FAMILY,
-        "SUSE Mono",
-        "Space Mono",
-        "PT Mono",
-        SERIF_FAMILY,
-        HANDWRITING_FAMILY,
-    ] {
+    let type_ = Typography::livspeil();
+    let roles = [
+        &type_.sans.family,
+        &type_.display.family,
+        &type_.mono.family,
+    ];
+    for family in roles
+        .into_iter()
+        .map(String::as_str)
+        .chain(SHIPPED_FAMILIES.iter().copied())
+    {
         assert!(names.iter().any(|n| n == family), "{family} in {names:?}");
     }
 }

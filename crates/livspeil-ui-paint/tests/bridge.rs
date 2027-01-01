@@ -4,8 +4,8 @@
 //! Scene conversion, text caching and atlas uploads.
 
 use livspeil_ui_core::{
-    App, Element, ElementId, Face, FontFeature, FontSpec, PaintCmd, Quad, Render, Scene, TestHost,
-    TextRun, ViewContext, div, text,
+    App, Element, ElementId, FontFeature, FontRole, FontSpec, PaintCmd, Quad, Render, Scene,
+    TestHost, TextRun, ViewContext, div, text,
 };
 use livspeil_ui_layout::{Corners, Rect, Size, Transform2D, Vec2};
 use livspeil_ui_paint::{FontSystem, PaintBridge, PaintError, TextContext, text_style};
@@ -50,11 +50,18 @@ fn glyph_runs(list: &DisplayList) -> usize {
 fn a_heading_is_shaped_in_the_heading_face() {
     let body = FontSpec::sized(15.0);
     let heading = FontSpec {
-        face: Face::Heading,
+        face: FontRole::Display,
         ..body.clone()
     };
-    assert_eq!(text_style(&body).family, FamilySpec::Ui);
-    assert_eq!(text_style(&heading).family, FamilySpec::Heading);
+    let type_ = livspeil_ui_theme::Typography::livspeil();
+    assert_eq!(
+        text_style(&body).family,
+        FamilySpec::role(type_, FontRole::Sans)
+    );
+    assert_eq!(
+        text_style(&heading).family,
+        FamilySpec::Face(FontRole::Display, type_.sans.clone())
+    );
 }
 
 #[test]

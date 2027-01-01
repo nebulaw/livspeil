@@ -90,6 +90,7 @@ pub use input::{
 pub use keymap::{Binding, KEYMAP_FILE, Keymap, actions};
 pub use layer::Layer;
 pub use livspeil_ui_theme::Easing;
+pub use livspeil_ui_theme::{FaceProfile, FontFeature, FontRole};
 pub use paint::{
     Border, CornerShape, Fill, GradientStops, IconRun, ImageRun, PaintCmd, PaintStats, Painter,
     Quad, QuadShadow, RecordingPainter, Scene, SurfaceId, SurfaceRun, TextRun,
@@ -99,6 +100,6 @@ pub use semantics::{
     ActionSet, Role, SCROLL_INTO_VIEW, SemanticAction, SemanticActionError, SemanticNode,
     SemanticRequest, SemanticValue, Semantics, Toggled, ValueRequest,
 };
-pub use text_measure::{Face, FontFeature, FontSpec, TextMeasurer};
+pub use text_measure::{FontSpec, TextMeasurer};
 pub use window::{DOUBLE_PRESS_SLOP, DOUBLE_PRESS_TIME, WindowRequest};
 pub use wire::Wire;

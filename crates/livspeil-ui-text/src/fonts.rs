@@ -3,35 +3,19 @@
 
 //! Font collection and layout scratch space.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::path::Path;
 use std::sync::Arc;
 
+use livspeil_ui_theme::{FALLBACKS, FaceProfile, Typography};
 use parley::fontique::{
     Blob, Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Script, SourceCache,
 };
 use parley::{FontContext, LayoutContext};
 
 use crate::error::TextError;
-use crate::style::ColorRole;
-
-/// The UI and body face: IBM Plex Sans (D127), by the name in its variable
-/// file, which also keeps it apart from a system-installed static "IBM Plex
-/// Sans".
-pub const UI_FAMILY: &str = "IBM Plex Sans Var";
-/// The face for headings and display: the UI face too (D127); a role of its
-/// own, so a display face can come back without touching the callers.
-pub const HEADING_FAMILY: &str = UI_FAMILY;
-/// The default monospace face.
-pub const MONO_FAMILY: &str = "Geist Mono";
-/// The serif face. Not compiled in: it is used where it is installed.
-pub const SERIF_FAMILY: &str = "Fraunces";
-/// The handwriting face. Not compiled in: it is used where it is installed.
-pub const HANDWRITING_FAMILY: &str = "Caveat";
-/// Draws what the bundled faces lack: the key symbols, and the Greek the
-/// mono lacks. Its name table says "Inter Variable", which also keeps it
-/// apart from a system-installed static "Inter".
-pub(crate) const FALLBACK_FAMILY: &str = "Inter Variable";
+use crate::style::{ColorRole, FamilySpec};
 
 /// A bundled font file.
 #[cfg(feature = "bundled-fonts")]
@@ -64,22 +48,23 @@ const BUNDLED: &[Bundled] = &[
     bundled!("noto-sans-arabic", "NotoSansArabic-Variable.ttf"),
 ];
 
-/// The families put first in each generic family, where present.
-const GENERIC_DEFAULTS: &[(GenericFamily, &[&str])] = &[
-    (GenericFamily::SansSerif, &[UI_FAMILY, FALLBACK_FAMILY]),
-    (GenericFamily::Monospace, &[MONO_FAMILY, FALLBACK_FAMILY]),
-    (GenericFamily::Serif, &[SERIF_FAMILY]),
-    (GenericFamily::Cursive, &[HANDWRITING_FAMILY]),
-];
-
-/// Script fallbacks that bundled fonts provide, tried before any system
-/// fallback: (ISO 15924 script, family name).
-const SCRIPT_FALLBACKS: &[([u8; 4], &str)] = &[
-    (*b"Cyrl", FALLBACK_FAMILY),
-    (*b"Grek", FALLBACK_FAMILY),
-    (*b"Geor", "Noto Sans Georgian"),
-    (*b"Arab", "Noto Sans Arabic"),
-];
+/// The families put first in each generic family, where present: Livspeil's
+/// type and its fallbacks (D128's data).
+fn generic_defaults() -> [(GenericFamily, Vec<&'static str>); 4] {
+    let type_ = Typography::livspeil();
+    [
+        (
+            GenericFamily::SansSerif,
+            vec![type_.sans.family.as_str(), FALLBACKS.symbols],
+        ),
+        (
+            GenericFamily::Monospace,
+            vec![type_.mono.family.as_str(), FALLBACKS.symbols],
+        ),
+        (GenericFamily::Serif, vec![FALLBACKS.serif]),
+        (GenericFamily::Cursive, vec![FALLBACKS.handwriting]),
+    ]
+}
 
 /// Fonts plus layout scratch space. Create one per UI thread and reuse it:
 /// font discovery and the shaping caches live here.
@@ -87,6 +72,9 @@ pub struct FontSystem {
     pub(crate) fonts: FontContext,
     pub(crate) layout: LayoutContext<ColorRole>,
     system_fonts: bool,
+    /// Whether each family asked for is there and can be read, found once
+    /// per name; forgotten when fonts are added.
+    usable: HashMap<String, bool>,
 }
 
 impl fmt::Debug for FontSystem {
@@ -113,6 +101,7 @@ impl FontSystem {
             },
             layout: LayoutContext::new(),
             system_fonts,
+            usable: HashMap::new(),
         }
     }
 
@@ -169,6 +158,7 @@ impl FontSystem {
                 label: label.to_owned(),
             });
         }
+        self.usable.clear();
         self.refresh_fallbacks();
         Ok(faces)
     }
@@ -204,10 +194,47 @@ impl FontSystem {
         self.fonts.collection.family_id(name)
     }
 
-    /// Put the D99 faces first in the generic families and in the script
+    /// The profile of the face that draws text in `family`: its own, or
+    /// for a role whose family is not installed or cannot be read, the
+    /// role's default in Livspeil's type with that one's profile.
+    pub fn face(&mut self, family: &FamilySpec) -> Arc<FaceProfile> {
+        let profile = family.profile();
+        match family {
+            FamilySpec::Face(role, _) if !self.is_usable(&profile.family) => {
+                Arc::clone(Typography::livspeil().get(*role))
+            }
+            _ => Arc::clone(profile),
+        }
+    }
+
+    /// Whether `family` is in the collection and its default face reads.
+    ///
+    /// The first ask for a name looks it up in the names the collection
+    /// already has and parses one face; later asks are a map lookup.
+    pub fn is_usable(&mut self, family: &str) -> bool {
+        if let Some(known) = self.usable.get(family) {
+            return *known;
+        }
+        let usable = self.reads(family);
+        self.usable.insert(family.to_owned(), usable);
+        usable
+    }
+
+    fn reads(&mut self, family: &str) -> bool {
+        let Some(info) = self.fonts.collection.family_by_name(family) else {
+            return false;
+        };
+        let Some(font) = info.default_font() else {
+            return false;
+        };
+        font.load(Some(&mut self.fonts.source_cache))
+            .is_some_and(|blob| skrifa::FontRef::from_index(blob.as_ref(), font.index()).is_ok())
+    }
+
+    /// Put Livspeil's faces first in the generic families and in the script
     /// fallback lists they cover, keeping system entries after them.
     fn refresh_fallbacks(&mut self) {
-        for (generic, names) in GENERIC_DEFAULTS {
+        for (generic, names) in generic_defaults() {
             let first: Vec<FamilyId> = names.iter().filter_map(|n| self.family(n)).collect();
             if first.is_empty() {
                 continue;
@@ -215,14 +242,14 @@ impl FontSystem {
             let rest: Vec<FamilyId> = self
                 .fonts
                 .collection
-                .generic_families(*generic)
+                .generic_families(generic)
                 .filter(|id| !first.contains(id))
                 .collect();
             self.fonts
                 .collection
-                .set_generic_families(*generic, first.into_iter().chain(rest));
+                .set_generic_families(generic, first.into_iter().chain(rest));
         }
-        for (script, name) in SCRIPT_FALLBACKS {
+        for (script, name) in FALLBACKS.scripts {
             let Some(id) = self.family(name) else {
                 continue;
             };

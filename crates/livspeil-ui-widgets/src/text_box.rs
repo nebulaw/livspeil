@@ -5,14 +5,15 @@
 //! [`Editor`] plus its [`TextLayout`], horizontal scroll, pointer
 //! selection, action handling and the caret/selection/preedit elements.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use livspeil_ui_core::{Element, ImeEvent, div, text};
 use livspeil_ui_layout::{Point, Rect};
 use livspeil_ui_text::{
-    Direction, Editor, FontFeature, LayoutOptions, TextCursor, TextLayout, TextStyle,
+    Direction, Editor, FamilySpec, FontFeature, LayoutOptions, TextCursor, TextLayout, TextStyle,
 };
-use livspeil_ui_theme::{Color, Theme};
+use livspeil_ui_theme::{Color, FaceProfile, FontRole, Theme, Typography};
 
 use crate::env::Env;
 use crate::keymap::actions;
@@ -40,6 +41,8 @@ struct Cache {
     size: f32,
     /// Letter spacing the layout was built with (em); part of the cache key.
     tracking: f32,
+    /// The face the layout was built with; part of the cache key.
+    face: Arc<FaceProfile>,
     layout: TextLayout,
 }
 
@@ -53,6 +56,8 @@ pub(crate) struct TextBox {
     tnum: bool,
     /// Extra letter spacing in em; feeds both the layout and the drawn text.
     tracking: f32,
+    /// The theme's interface face, as of the last render.
+    face: Arc<FaceProfile>,
     cache: Cache,
     last_press: Option<(Duration, Point, u8)>,
 }
@@ -69,8 +74,11 @@ impl std::fmt::Debug for TextBox {
 
 /// The editing layout's style: the font the text elements drawn from it
 /// use, so carets and selections sit on the glyphs.
-fn style_for(size: f32, tnum: bool, tracking: f32) -> TextStyle {
-    let s = TextStyle::sized(size).with_tracking(tracking);
+fn style_for(face: &Arc<FaceProfile>, size: f32, tnum: bool, tracking: f32) -> TextStyle {
+    let s = TextStyle {
+        family: FamilySpec::Face(FontRole::Sans, Arc::clone(face)),
+        ..TextStyle::sized(size).with_tracking(tracking)
+    };
     if tnum {
         s.with_feature(FontFeature::TNUM)
     } else {
@@ -92,10 +100,11 @@ pub(crate) fn single_line(s: &str) -> String {
 
 impl TextBox {
     pub(crate) fn new(env: &Env, text: &str, size: f32, tnum: bool) -> Self {
+        let face = Arc::clone(&Typography::livspeil().sans);
         let layout = TextLayout::new(
             &mut env.fonts(),
             text,
-            &style_for(size, tnum, 0.0),
+            &style_for(&face, size, tnum, 0.0),
             LayoutOptions::default(),
         );
         TextBox {
@@ -104,10 +113,12 @@ impl TextBox {
             caret_width: CARET_WIDTH,
             tnum,
             tracking: 0.0,
+            face: Arc::clone(&face),
             cache: Cache {
                 text: text.to_owned(),
                 size,
                 tracking: 0.0,
+                face,
                 layout,
             },
             last_press: None,
@@ -120,24 +131,33 @@ impl TextBox {
         self.tracking = tracking;
     }
 
-    /// Rebuild the layout if the display text, size or tracking changed.
+    /// The theme's interface face; the layout is rebuilt on the next
+    /// [`Self::refresh`] when it changed.
+    pub(crate) fn set_face(&mut self, theme: &Theme) {
+        self.face = Arc::clone(&theme.tokens.typography.sans);
+    }
+
+    /// Rebuild the layout if the display text, size, tracking or face
+    /// changed.
     pub(crate) fn refresh(&mut self, env: &Env, size: f32) {
         let display = self.editor.display_text();
         if self.cache.text != *display
             || (self.cache.size - size).abs() > f32::EPSILON
             || self.cache.tracking != self.tracking
+            || self.cache.face != self.face
         {
             let display = display.into_owned();
             let layout = TextLayout::new(
                 &mut env.fonts(),
                 &display,
-                &style_for(size, self.tnum, self.tracking),
+                &style_for(&self.face, size, self.tnum, self.tracking),
                 LayoutOptions::default(),
             );
             self.cache = Cache {
                 text: display,
                 size,
                 tracking: self.tracking,
+                face: Arc::clone(&self.face),
                 layout,
             };
         }

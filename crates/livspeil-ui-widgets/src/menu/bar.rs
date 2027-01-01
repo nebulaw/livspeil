@@ -237,7 +237,7 @@ impl MenuBar {
                 Some((_, side)) => side.ceil(),
                 None => {
                     let weight = title_weight(i, self.mark.is_some());
-                    let style = style::ui_text_style(m.font, weight);
+                    let style = style::ui_text_style(app.theme(), m.font, weight);
                     TextLayout::new(&mut fonts, title, &style, LayoutOptions::default())
                         .width()
                         .ceil()

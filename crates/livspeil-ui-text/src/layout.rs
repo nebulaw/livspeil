@@ -304,12 +304,18 @@ impl TextLayout {
         spans: &[StyleSpan],
         options: LayoutOptions,
     ) -> Self {
+        let face = fs.face(&style.family);
+        let span_faces: Vec<_> = spans
+            .iter()
+            .map(|span| span.family.as_ref().map(|family| fs.face(family)))
+            .collect();
         let mut b = fs.layout.ranged_builder(&mut fs.fonts, text, 1.0, true);
-        style.push_defaults(&mut b);
-        for span in spans {
+        style.push_defaults(&face, &mut b);
+        for (span, span_face) in spans.iter().zip(&span_faces) {
             let range = span.range.start.min(text.len())..span.range.end.min(text.len());
             if !range.is_empty() {
-                span.push(&mut b, range);
+                let faces = (span_face.as_deref().unwrap_or(&face), &*face);
+                span.push(&mut b, range, style, faces);
             }
         }
         let inner = b.build(text);

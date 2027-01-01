@@ -5,6 +5,7 @@
 
 use crate::color::Color;
 use crate::components::Components;
+use crate::typography::Typography;
 
 /// Light or dark color scheme. Dark is the default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
@@ -65,8 +66,8 @@ pub struct Radii {
     pub window: f32,
 }
 
-/// Type scale. Letter spacing is the face's own: IBM Plex Sans is spaced
-/// for every size and is set without added tracking (D127).
+/// Type scale. Letter spacing and the weights drawn are the family's
+/// profile's ([`Typography`], D128).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TypeScale {
     /// 11, 12, 13, 15, 17, 22, 28.
@@ -382,6 +383,8 @@ pub struct Tokens {
     pub light: ColorRoles,
     /// Sizes that belong to one widget.
     pub components: Components,
+    /// The family of each role, with its profile (D128).
+    pub typography: Typography,
 }
 
 impl Default for Tokens {
@@ -451,6 +454,7 @@ impl Default for Tokens {
             dark: ColorRoles::dark(),
             light: ColorRoles::light(),
             components: Components::default(),
+            typography: Typography::default(),
         }
     }
 }

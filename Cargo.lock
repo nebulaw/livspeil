@@ -2696,6 +2696,7 @@ version = "0.1.20"
 dependencies = [
  "etagere",
  "livspeil-testkit",
+ "livspeil-ui-theme",
  "parley",
  "png",
  "proptest",

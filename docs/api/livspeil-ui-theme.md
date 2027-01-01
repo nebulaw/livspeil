@@ -799,6 +799,8 @@ pub struct Tokens {
     pub light: ColorRoles,
     /// Sizes that belong to one widget.
     pub components: Components,
+    /// The family of each role, with its profile (D128).
+    pub typography: Typography,
 }
 // impl Default
 
@@ -821,6 +823,159 @@ pub fn material_recipe(
     reduce_transparency: bool,
     colors: &ColorRoles,
 ) -> MaterialRecipe;
+
+/// Livspeil's fallbacks (D99, D127).
+pub const FALLBACKS: Fallbacks = _;
+
+/// What Livspeil knows about a family: how text in it is set.
+#[derive(Clone, Debug)]
+pub struct FaceProfile {
+    /// The family, as its fonts name it.
+    pub family: String,
+    /// Letter spacing added at every size, in em.
+    pub tracking: f32,
+    /// The weights the named weights draw at.
+    pub weights: Weights,
+    /// Whether the optical size follows the text size.
+    pub optical_size: OpticalSize,
+    /// Axes held at one value.
+    pub axes: Vec<FontAxis>,
+    /// Features on in all text of the family, before the text's own.
+    pub features: Vec<FontFeature>,
+}
+impl FaceProfile {
+    /// The profile of a family Livspeil does not describe: its own spacing, its own weights, the optical size following the text size, no axes or features set.
+    pub fn new(family: impl Into<String>) -> Self;
+    /// Livspeil's profile of `family`, for the families it ships: the defaults (Plex, Geist Mono), the serif and handwriting faces, the other monos and the fallbacks.
+    pub fn shipped(family: &str) -> Option<FaceProfile>;
+    /// Livspeil's profile of `family` if it ships one, else [`FaceProfile::new`]'s.
+    pub fn of(family: &str) -> FaceProfile;
+    /// The letter spacing in pixels of text at `size` with `extra` em of its own.
+    pub fn letter_spacing(&self, size: f32, extra: f32) -> f32;
+}
+// impl PartialEq, Eq, Hash
+
+/// The families behind every role: what draws the symbols and scripts a role's family lacks, and the serif and handwriting generics.
+#[derive(Clone, Copy, Debug)]
+pub struct Fallbacks {
+    /// Named after every role's family: the key symbols and the mono's Greek.
+    pub symbols: &'static str,
+    /// Tried before any system fallback: (ISO 15924 script, family).
+    pub scripts: &'static [([u8; 4], &'static str)],
+    /// The serif generic's first family, where it is installed.
+    pub serif: &'static str,
+    /// The cursive generic's first family, where it is installed.
+    pub handwriting: &'static str,
+}
+
+/// A variation axis held at one value (`wdth=90`).
+#[derive(Clone, Copy, Debug)]
+pub struct FontAxis {
+    /// The four-byte axis tag.
+    pub tag: [u8; 4],
+    /// Its value, in the axis's own units.
+    pub value: f32,
+}
+
+/// An OpenType feature setting, e.g.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FontFeature {
+    /// The four-byte feature tag.
+    pub tag: [u8; 4],
+    /// Its value (0 off, 1 on, or an alternate index).
+    pub value: u16,
+}
+impl FontFeature {
+    /// Tabular figures (numbers in parameter fields line up).
+    pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
+    /// Stylistic set 1; what it changes is the face's own.
+    pub const SS01: FontFeature = FontFeature::on(*b"ss01");
+    /// Slashed zero.
+    pub const ZERO: FontFeature = FontFeature::on(*b"zero");
+    /// `tag` turned on.
+    pub const fn on(tag: [u8; 4]) -> Self;
+    /// `tag` turned off.
+    pub const fn off(tag: [u8; 4]) -> Self;
+    /// `features` after `defaults`, a later setting of a tag replacing an earlier one.
+    pub fn merged(
+        defaults: &[FontFeature],
+        features: &[FontFeature],
+    ) -> Vec<FontFeature>;
+}
+// impl Display
+
+/// What a run of text is: the role picks the family from the theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum FontRole {
+    /// Interface and body text.
+    Sans,
+    /// Headings and display.
+    Display,
+    /// Monospaced text: code, figures in the Debug modes.
+    Mono,
+}
+impl FontRole {
+    /// Every role, in the order Settings shows them.
+    pub const ALL: [FontRole; 3] = [FontRole::Sans, FontRole::Display, FontRole::Mono];
+    /// The role's table in `theme.toml` (`[fonts.sans]`).
+    pub const fn key(self) -> &'static str;
+}
+
+/// Whether the optical size axis follows the text size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum OpticalSize {
+    /// It follows the text size, as CSS `font-optical-sizing: auto`; a face without the axis ignores it.
+    Auto,
+    /// The face's default optical size at every size.
+    Off,
+}
+
+/// The families Livspeil ships (D99, D127), each set by the profile of [`FaceProfile::shipped`].
+pub const SHIPPED_FAMILIES: &[&str] = _;
+
+/// The family of each role, with its profile.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Typography {
+    /// Interface and body text.
+    pub sans: Arc<FaceProfile>,
+    /// Headings and display.
+    pub display: Arc<FaceProfile>,
+    /// Monospaced text.
+    pub mono: Arc<FaceProfile>,
+}
+impl Typography {
+    /// Livspeil's type, compiled in: IBM Plex Sans for the interface and headings (D127), Geist Mono for mono (D99).
+    pub fn livspeil() -> &'static Typography;
+    /// The profile of `role`.
+    pub fn get(&self, role: FontRole) -> &Arc<FaceProfile>;
+    /// The profile of `role`, to change.
+    pub fn get_mut(&mut self, role: FontRole) -> &mut Arc<FaceProfile>;
+}
+// impl Default
+
+/// The CSS weights the four named weights draw at in one family.
+#[derive(Clone, Copy, Debug)]
+pub struct Weights {
+    /// What 400 draws at.
+    pub regular: f32,
+    /// What 500 draws at.
+    pub medium: f32,
+    /// What 600 draws at.
+    pub semibold: f32,
+    /// What 700 draws at.
+    pub bold: f32,
+}
+impl Weights {
+    /// Each named weight at its CSS value.
+    pub const CSS: Weights = Weights {
+        regular: 400.0,
+        medium: 500.0,
+        semibold: 600.0,
+        bold: 700.0,
+    };
+    /// The weight `css` draws at: a named weight (400, 500, 600, 700) at its value here, any other as asked.
+    pub fn resolve(&self, css: f32) -> f32;
+}
 
 /// A monotonic clock.
 pub trait Clock {

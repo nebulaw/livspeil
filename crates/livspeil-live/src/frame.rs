@@ -159,12 +159,15 @@ pub(crate) fn window_name(surface: &Surface) -> String {
 }
 
 /// Whether `title` is wider than `room` in the title's type.
-fn cut(env: &Env, title: &str, room: f32) -> bool {
-    use livspeil_ui_text::{LayoutOptions, TextLayout, TextStyle};
+fn cut(env: &Env, theme: &Theme, title: &str, room: f32) -> bool {
+    use livspeil_ui_text::{FamilySpec, LayoutOptions, TextLayout, TextStyle};
     if title.is_empty() {
         return false;
     }
-    let style = TextStyle::sized(TITLE_SIZE).with_weight(TITLE_WEIGHT);
+    let style = TextStyle {
+        family: FamilySpec::role(&theme.tokens.typography, livspeil_ui_theme::FontRole::Sans),
+        ..TextStyle::sized(TITLE_SIZE).with_weight(TITLE_WEIGHT)
+    };
     let mut fonts = env.fonts();
     TextLayout::new(&mut fonts, title, &style, LayoutOptions::default()).width() > room + 0.5
 }
@@ -362,7 +365,7 @@ fn title_bar_of(
         .text_color(title_color)
         .truncate()
         .grow();
-    let title = if interactive && cut(&shared.env, surface.title(), room) {
+    let title = if interactive && cut(&shared.env, theme, surface.title(), room) {
         Tooltip::new(surface.title().to_owned()).attach(&shared.env, title)
     } else {
         title.hit_test(false)

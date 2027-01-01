@@ -10,71 +10,31 @@
 use std::fmt;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use std::sync::Arc;
 
 use livspeil_ui_layout::{Measure, Size, TextBlock};
+use livspeil_ui_theme::{FaceProfile, FontFeature, FontRole, Typography};
 
 use crate::app::App;
 use crate::element::TextSpec;
 
-/// An OpenType feature setting, e.g. `tnum=1` (tabular figures).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FontFeature {
-    /// The four-byte feature tag.
-    pub tag: [u8; 4],
-    /// Its value (0 off, 1 on, or an alternate index).
-    pub value: u16,
-}
-
-impl FontFeature {
-    /// Tabular figures (numbers in parameter fields line up).
-    pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Stylistic set 1; what it changes is the face's own.
-    pub const SS01: FontFeature = FontFeature::on(*b"ss01");
-    /// Slashed zero.
-    pub const ZERO: FontFeature = FontFeature::on(*b"zero");
-
-    /// `tag` turned on.
-    #[must_use]
-    pub const fn on(tag: [u8; 4]) -> Self {
-        FontFeature { tag, value: 1 }
-    }
-
-    /// `tag` turned off.
-    #[must_use]
-    pub const fn off(tag: [u8; 4]) -> Self {
-        FontFeature { tag, value: 0 }
-    }
-}
-
-impl fmt::Display for FontFeature {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}={}", String::from_utf8_lossy(&self.tag), self.value)
-    }
-}
-
-/// Which of the UI's two sans faces draws a run (D99).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Face {
-    /// The interface and body face.
-    #[default]
-    Body,
-    /// The face for headings and display.
-    Heading,
-}
-
-/// The font of a text run: face, size, weight and OpenType features (the
-/// renderer picks the family).
+/// The font of a text run: its role and the theme's profile for it, size,
+/// weight and OpenType features (the renderer picks the family the profile
+/// names, or the role's default where it is not installed).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpec {
-    /// Body or heading.
-    pub face: Face,
+    /// Body, heading or mono.
+    pub face: FontRole,
+    /// The family and how it is set (D128).
+    pub profile: Arc<FaceProfile>,
     /// Size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold).
+    /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold); the
+    /// profile says what a named weight draws at.
     pub weight: f32,
-    /// OpenType features.
+    /// OpenType features, after the profile's.
     pub features: Vec<FontFeature>,
-    /// Letter spacing in em (0: the font's own spacing).
+    /// Letter spacing in em, added to the profile's.
     pub tracking: f32,
 }
 
@@ -82,15 +42,29 @@ impl FontSpec {
     /// Regular weight.
     pub const REGULAR: f32 = 400.0;
 
-    /// Regular text at `size` with no features and no tracking.
+    /// Regular text at `size` in Livspeil's sans, with no features and no
+    /// tracking.
     #[must_use]
     pub fn sized(size: f32) -> Self {
         FontSpec {
-            face: Face::Body,
+            face: FontRole::Sans,
+            profile: Arc::clone(&Typography::livspeil().sans),
             size,
             weight: Self::REGULAR,
             features: Vec::new(),
             tracking: 0.0,
+        }
+    }
+
+    /// Hash everything that changes how the run is shaped.
+    pub(crate) fn hash_shape(&self, h: &mut impl Hasher) {
+        self.profile.hash(h);
+        self.size.to_bits().hash(h);
+        self.weight.to_bits().hash(h);
+        self.tracking.to_bits().hash(h);
+        self.face.hash(h);
+        for f in &self.features {
+            (f.tag, f.value).hash(h);
         }
     }
 }
@@ -186,13 +160,7 @@ pub(crate) fn text_measure(app: &App, t: &TextSpec) -> Measure {
             let natural = m.measure(&t.text, &font);
             let mut key = DefaultHasher::new();
             t.text.hash(&mut key);
-            font.face.hash(&mut key);
-            font.size.to_bits().hash(&mut key);
-            font.weight.to_bits().hash(&mut key);
-            font.tracking.to_bits().hash(&mut key);
-            for f in &font.features {
-                (f.tag, f.value).hash(&mut key);
-            }
+            font.hash_shape(&mut key);
             if t.truncate {
                 return Measure::Text(
                     TextBlock::new(natural, key.finish(), move |_| natural.height).truncating(),

@@ -13,6 +13,10 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 
 ## Crate root
 
+Also re-exported here, not expanded (from another crate, or made by a macro):
+
+- `style::FontFeature`
+
 ```rust
 /// Where a glyph lives in the atlas and how to place it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -251,23 +255,12 @@ impl FontSystem {
     pub fn load_font_file(&mut self, path: &Path) -> Result<usize, TextError>;
     /// Names of all known families, sorted (includes system families when enabled).
     pub fn family_names(&mut self) -> Vec<String>;
+    /// The profile of the face that draws text in `family`: its own, or for a role whose family is not installed or cannot be read, the role's default in Livspeil's type with that one's profile.
+    pub fn face(&mut self, family: &FamilySpec) -> Arc<FaceProfile>;
+    /// Whether `family` is in the collection and its default face reads.
+    pub fn is_usable(&mut self, family: &str) -> bool;
 }
 // impl Debug, Default
-
-/// The handwriting face.
-pub const HANDWRITING_FAMILY: &str = "Caveat";
-
-/// The face for headings and display: the UI face too (D127); a role of its own, so a display face can come back without touching the callers.
-pub const HEADING_FAMILY: &str = UI_FAMILY;
-
-/// The default monospace face.
-pub const MONO_FAMILY: &str = "Geist Mono";
-
-/// The serif face.
-pub const SERIF_FAMILY: &str = "Fraunces";
-
-/// The UI and body face: IBM Plex Sans (D127), by the name in its variable file, which also keeps it apart from a system-installed static "IBM Plex Sans".
-pub const UI_FAMILY: &str = "IBM Plex Sans Var";
 
 /// Which side of a line or direction boundary a cursor sticks to.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -532,35 +525,21 @@ pub enum ColorRole {
 }
 
 /// Which font family to use.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FamilySpec {
-    /// The UI and body face, [`UI_FAMILY`].
-    Ui,
-    /// The face for headings and display, [`HEADING_FAMILY`].
-    Heading,
+    /// A role's family, set by its profile (D128); where the family is not installed or cannot be read, the role's default draws with its own profile.
+    Face(FontRole, Arc<FaceProfile>),
     /// A family by name (e.g.
     Named(String),
     SansSerif,
     Serif,
     Monospace,
 }
-
-/// An OpenType feature setting, e.g.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FontFeature {
-    pub tag: [u8; 4],
-    pub value: u16,
+impl FamilySpec {
+    /// The family `typography` gives `role`.
+    pub fn role(typography: &Typography, role: FontRole) -> Self;
 }
-impl FontFeature {
-    /// Tabular figures (parameter fields, UI spec §4).
-    pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Stylistic set 1; what it changes is the face's own.
-    pub const SS01: FontFeature = FontFeature::on(*b"ss01");
-    /// Slashed zero.
-    pub const ZERO: FontFeature = FontFeature::on(*b"zero");
-    pub const fn on(tag: [u8; 4]) -> Self;
-    pub const fn off(tag: [u8; 4]) -> Self;
-}
+// impl Default
 
 /// Line height.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -605,12 +584,12 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000; a variable face clamps it to its axis (IBM Plex Sans spans 100..=700).
+    /// CSS weight, 1..=1000.
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,
     pub line_height: LineHeight,
-    /// Extra advance after each character, in logical pixels.
+    /// Extra advance after each character, in logical pixels, added to the family profile's tracking.
     pub letter_spacing: f32,
     pub color: ColorRole,
     pub underline: bool,

@@ -394,6 +394,7 @@ impl Render for NumberField {
             .transition(MotionClass::Micro);
         let editing = self.edit.is_some();
         if let Some(tb) = &mut self.edit {
+            tb.set_face(&theme);
             tb.refresh(&self.env, m.font);
             tb.keep_caret_visible(self.width - 2.0 * pad);
             el = el.key_context("TextField").children(tb.elements(

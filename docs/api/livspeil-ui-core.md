@@ -16,6 +16,9 @@ What the crate is for, its main types and the rules it keeps are in its crate do
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
 - `livspeil_ui_theme::Easing`
+- `livspeil_ui_theme::FaceProfile`
+- `livspeil_ui_theme::FontFeature`
+- `livspeil_ui_theme::FontRole`
 
 ```rust
 /// A value that can be animated: it maps to a small vector of floats in a space where linear interpolation looks right (OKLab for colors).
@@ -585,6 +588,10 @@ impl Element {
     pub fn font_feature(mut self, feature: FontFeature) -> Self;
     /// Draw in the face for headings and display (text elements).
     pub fn heading(mut self) -> Self;
+    /// Draw in the mono face (text elements).
+    pub fn mono(mut self) -> Self;
+    /// Draw in `family`, set by Livspeil's profile of it, in place of the role's family (text elements): a family's name shown in that family.
+    pub fn font_family(mut self, family: &str) -> Self;
     /// Extra letter spacing in em (text elements; unset, the face's own).
     pub fn tracking(mut self, em: f32) -> Self;
     /// Keep the text on one line and, when its box is narrower than the text, cut it at a grapheme boundary and end it with an ellipsis (text elements).
@@ -1875,55 +1882,26 @@ pub enum ValueRequest {
     Number(f64),
 }
 
-/// Which of the UI's two sans faces draws a run (D99).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum Face {
-    /// The interface and body face.
-    Body,
-    /// The face for headings and display.
-    Heading,
-}
-
-/// An OpenType feature setting, e.g.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FontFeature {
-    /// The four-byte feature tag.
-    pub tag: [u8; 4],
-    /// Its value (0 off, 1 on, or an alternate index).
-    pub value: u16,
-}
-impl FontFeature {
-    /// Tabular figures (numbers in parameter fields line up).
-    pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Stylistic set 1; what it changes is the face's own.
-    pub const SS01: FontFeature = FontFeature::on(*b"ss01");
-    /// Slashed zero.
-    pub const ZERO: FontFeature = FontFeature::on(*b"zero");
-    /// `tag` turned on.
-    pub const fn on(tag: [u8; 4]) -> Self;
-    /// `tag` turned off.
-    pub const fn off(tag: [u8; 4]) -> Self;
-}
-// impl Display
-
-/// The font of a text run: face, size, weight and OpenType features (the renderer picks the family).
+/// The font of a text run: its role and the theme's profile for it, size, weight and OpenType features (the renderer picks the family the profile names, or the role's default where it is not installed).
 #[derive(Clone, Debug, PartialEq)]
 pub struct FontSpec {
-    /// Body or heading.
-    pub face: Face,
+    /// Body, heading or mono.
+    pub face: FontRole,
+    /// The family and how it is set (D128).
+    pub profile: Arc<FaceProfile>,
     /// Size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold).
+    /// CSS weight, 1..=1000 (400 regular, 500 medium, 600 semibold); the profile says what a named weight draws at.
     pub weight: f32,
-    /// OpenType features.
+    /// OpenType features, after the profile's.
     pub features: Vec<FontFeature>,
-    /// Letter spacing in em (0: the font's own spacing).
+    /// Letter spacing in em, added to the profile's.
     pub tracking: f32,
 }
 impl FontSpec {
     /// Regular weight.
     pub const REGULAR: f32 = 400.0;
-    /// Regular text at `size` with no features and no tracking.
+    /// Regular text at `size` in Livspeil's sans, with no features and no tracking.
     pub fn sized(size: f32) -> Self;
 }
 

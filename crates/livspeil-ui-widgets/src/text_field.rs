@@ -355,6 +355,7 @@ impl Render for TextField {
         } = (self.size)(&theme);
         self.tb.caret_width = caret;
         let pad = if self.bare { 0.0 } else { m.pad_x };
+        self.tb.set_face(&theme);
         self.tb.refresh(&self.env, font);
         // A field that fills knows its width once it has been laid out.
         let width = self.width.or_else(|| {

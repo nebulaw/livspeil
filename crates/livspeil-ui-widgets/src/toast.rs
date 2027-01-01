@@ -380,7 +380,7 @@ impl Toasts {
                 .actions
                 .iter()
                 .map(|(l, _)| {
-                    style::measure_text(&self.env, l, m.font, 500.0).0
+                    style::measure_text(&self.env, theme, l, m.font, 500.0).0
                         + 2.0 * m.pad_x
                         + look.content_gap
                 })
@@ -397,11 +397,13 @@ impl Toasts {
         let words = Words::new(&look, m.font);
         let mut h = 0.0;
         if let Some(t) = &toast.title {
-            h += style::measure_wrapped(&self.env, t, words.title, look.title_weight, text_w);
+            h +=
+                style::measure_wrapped(&self.env, theme, t, words.title, look.title_weight, text_w);
             h += look.title_gap;
         }
         h += style::measure_wrapped(
             &self.env,
+            theme,
             &toast.message,
             words.description,
             look.description_weight,
@@ -627,7 +629,7 @@ impl Render for Toasts {
             } else {
                 (words.description, look.description_weight)
             };
-            let line = style::measure_text(&self.env, "X", first, weight).1;
+            let line = style::measure_text(&self.env, &theme, "X", first, weight).1;
             let mut col = div()
                 .key("text")
                 .flex_col()

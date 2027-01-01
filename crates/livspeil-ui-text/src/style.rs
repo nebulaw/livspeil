@@ -5,51 +5,72 @@
 
 use std::borrow::Cow;
 use std::ops::Range;
+use std::sync::{Arc, LazyLock};
 
+pub use livspeil_ui_theme::FontFeature;
+use livspeil_ui_theme::{FALLBACKS, FaceProfile, FontRole, OpticalSize, Typography};
 use parley::{
     FontFamily, FontFamilyName, FontFeatures, FontStyle, FontVariation, FontVariations, FontWeight,
     GenericFamily, RangedBuilder, StyleProperty,
 };
 
-use crate::fonts::{FALLBACK_FAMILY, HEADING_FAMILY, UI_FAMILY};
-
 /// Which font family to use. Fallback for scripts the family does not
 /// cover (Georgian, Arabic, CJK, ...) is automatic.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum FamilySpec {
-    /// The UI and body face, [`UI_FAMILY`].
-    #[default]
-    Ui,
-    /// The face for headings and display, [`HEADING_FAMILY`].
-    Heading,
-    /// A family by name (e.g. "Noto Sans Georgian").
+    /// A role's family, set by its profile (D128); where the family is not
+    /// installed or cannot be read, the role's default draws with its own
+    /// profile.
+    Face(FontRole, Arc<FaceProfile>),
+    /// A family by name (e.g. "Noto Sans Georgian"), then Livspeil's sans.
     Named(String),
     SansSerif,
     Serif,
     Monospace,
 }
 
+impl Default for FamilySpec {
+    /// Livspeil's sans.
+    fn default() -> Self {
+        FamilySpec::role(Typography::livspeil(), FontRole::Sans)
+    }
+}
+
+/// How a family without a profile is set: as a family Livspeil does not
+/// describe.
+static PLAIN: LazyLock<Arc<FaceProfile>> = LazyLock::new(|| Arc::new(FaceProfile::new("")));
+
 impl FamilySpec {
-    fn to_parley(&self) -> FontFamily<'static> {
+    /// The family `typography` gives `role`.
+    #[must_use]
+    pub fn role(typography: &Typography, role: FontRole) -> Self {
+        FamilySpec::Face(role, Arc::clone(typography.get(role)))
+    }
+
+    /// The profile text in this family is set by, before the collection is
+    /// asked whether the family is there.
+    pub(crate) fn profile(&self) -> &Arc<FaceProfile> {
+        match self {
+            FamilySpec::Face(_, profile) => profile,
+            _ => &PLAIN,
+        }
+    }
+
+    /// The family list Parley is given, once `profile` is the face that
+    /// draws (the role's default where its family is missing).
+    fn to_parley(&self, profile: &FaceProfile) -> FontFamily<'static> {
         // No generic sans-serif at the end of a stack: a system sans that
         // covers more scripts (e.g. DejaVu Sans) would then win over the
         // bundled script fallbacks. The fallback face is named for the
         // symbols no script fallback reaches.
-        let stack = |first: &[&'static str]| {
-            first
-                .iter()
-                .chain([&FALLBACK_FAMILY])
-                .map(|&name| FontFamilyName::Named(Cow::Borrowed(name)))
-                .collect::<Vec<_>>()
-        };
+        let named = |name: &str| FontFamilyName::Named(Cow::Owned(name.to_owned()));
         let names = match self {
-            FamilySpec::Ui => stack(&[UI_FAMILY]),
-            FamilySpec::Heading => stack(&[HEADING_FAMILY]),
-            FamilySpec::Named(name) => {
-                let mut names = vec![FontFamilyName::Named(Cow::Owned(name.clone()))];
-                names.extend(stack(&[UI_FAMILY]));
-                names
-            }
+            FamilySpec::Face(..) => vec![named(&profile.family), named(FALLBACKS.symbols)],
+            FamilySpec::Named(name) => vec![
+                named(name),
+                named(&Typography::livspeil().sans.family),
+                named(FALLBACKS.symbols),
+            ],
             FamilySpec::SansSerif => vec![FontFamilyName::Generic(GenericFamily::SansSerif)],
             FamilySpec::Serif => vec![FontFamilyName::Generic(GenericFamily::Serif)],
             FamilySpec::Monospace => vec![FontFamilyName::Generic(GenericFamily::Monospace)],
@@ -58,45 +79,29 @@ impl FamilySpec {
     }
 }
 
-/// The optical size axis follows the text size, as CSS
-/// `font-optical-sizing: auto` does; a face without the axis ignores it.
-fn optical_size(size: f32) -> StyleProperty<'static, ColorRole> {
-    let opsz = FontVariation::new(parley::setting::Tag::new(b"opsz"), size);
-    StyleProperty::FontVariations(FontVariations::List(Cow::Owned(vec![opsz])))
+/// The axes `profile` sets at `size`: the optical size following the size
+/// where it says so (CSS `font-optical-sizing: auto`; a face without the
+/// axis ignores it), then the axes it holds.
+fn variations(profile: &FaceProfile, size: f32) -> StyleProperty<'static, ColorRole> {
+    let opsz = (profile.optical_size == OpticalSize::Auto)
+        .then(|| FontVariation::new(parley::setting::Tag::new(b"opsz"), size));
+    let held = profile
+        .axes
+        .iter()
+        .map(|a| FontVariation::new(parley::setting::Tag::new(&a.tag), a.value));
+    StyleProperty::FontVariations(FontVariations::List(Cow::Owned(
+        opsz.into_iter().chain(held).collect(),
+    )))
 }
 
-/// An OpenType feature setting, e.g. `tnum=1`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct FontFeature {
-    pub tag: [u8; 4],
-    pub value: u16,
+fn feature_to_parley(f: FontFeature) -> parley::FontFeature {
+    parley::FontFeature::new(parley::setting::Tag::new(&f.tag), f.value)
 }
 
-impl FontFeature {
-    /// Tabular figures (parameter fields, UI spec §4).
-    pub const TNUM: FontFeature = FontFeature::on(*b"tnum");
-    /// Stylistic set 1; what it changes is the face's own.
-    pub const SS01: FontFeature = FontFeature::on(*b"ss01");
-    /// Slashed zero.
-    pub const ZERO: FontFeature = FontFeature::on(*b"zero");
-
-    #[must_use]
-    pub const fn on(tag: [u8; 4]) -> Self {
-        Self { tag, value: 1 }
-    }
-
-    #[must_use]
-    pub const fn off(tag: [u8; 4]) -> Self {
-        Self { tag, value: 0 }
-    }
-
-    fn to_parley(self) -> parley::FontFeature {
-        parley::FontFeature::new(parley::setting::Tag::new(&self.tag), self.value)
-    }
-}
-
-fn features_to_parley(features: &[FontFeature]) -> FontFeatures<'static> {
-    FontFeatures::List(Cow::Owned(features.iter().map(|f| f.to_parley()).collect()))
+/// `profile`'s features, then `features`.
+fn features_to_parley(profile: &FaceProfile, features: &[FontFeature]) -> FontFeatures<'static> {
+    let all = FontFeature::merged(&profile.features, features);
+    FontFeatures::List(Cow::Owned(all.into_iter().map(feature_to_parley).collect()))
 }
 
 /// Line height.
@@ -149,13 +154,15 @@ pub struct TextStyle {
     pub family: FamilySpec,
     /// Font size in logical pixels.
     pub size: f32,
-    /// CSS weight, 1..=1000; a variable face clamps it to its axis (IBM
-    /// Plex Sans spans 100..=700).
+    /// CSS weight, 1..=1000. The family's profile says what a named weight
+    /// draws at; a variable face clamps it to its axis (IBM Plex Sans spans
+    /// 100..=700), a family of static faces draws its nearest.
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,
     pub line_height: LineHeight,
-    /// Extra advance after each character, in logical pixels.
+    /// Extra advance after each character, in logical pixels, added to
+    /// the family profile's tracking.
     pub letter_spacing: f32,
     pub color: ColorRole,
     pub underline: bool,
@@ -164,7 +171,7 @@ pub struct TextStyle {
 impl Default for TextStyle {
     fn default() -> Self {
         Self {
-            family: FamilySpec::Ui,
+            family: FamilySpec::default(),
             size: 13.0,
             weight: 400.0,
             italic: false,
@@ -212,21 +219,28 @@ impl TextStyle {
         self
     }
 
-    pub(crate) fn push_defaults(&self, b: &mut RangedBuilder<'_, ColorRole>) {
-        b.push_default(StyleProperty::FontFamily(self.family.to_parley()));
+    /// Push the base style, set by `face`, the profile of the face that
+    /// draws (see [`FontSystem::face`](crate::FontSystem::face)).
+    pub(crate) fn push_defaults(&self, face: &FaceProfile, b: &mut RangedBuilder<'_, ColorRole>) {
+        b.push_default(StyleProperty::FontFamily(self.family.to_parley(face)));
         b.push_default(StyleProperty::FontSize(self.size));
-        b.push_default(optical_size(self.size));
-        b.push_default(StyleProperty::FontWeight(FontWeight::new(self.weight)));
+        b.push_default(variations(face, self.size));
+        b.push_default(StyleProperty::FontWeight(FontWeight::new(
+            face.weights.resolve(self.weight),
+        )));
         b.push_default(StyleProperty::FontStyle(if self.italic {
             FontStyle::Italic
         } else {
             FontStyle::Normal
         }));
         b.push_default(StyleProperty::FontFeatures(features_to_parley(
+            face,
             &self.features,
         )));
         b.push_default(StyleProperty::LineHeight(self.line_height.to_parley()));
-        b.push_default(StyleProperty::LetterSpacing(self.letter_spacing));
+        b.push_default(StyleProperty::LetterSpacing(
+            self.letter_spacing + face.letter_spacing(self.size, 0.0),
+        ));
         b.push_default(StyleProperty::Brush(self.color));
         b.push_default(StyleProperty::Underline(self.underline));
     }
@@ -299,15 +313,33 @@ impl StyleSpan {
         self
     }
 
-    pub(crate) fn push(&self, b: &mut RangedBuilder<'_, ColorRole>, range: Range<usize>) {
+    /// Push the span over `range` of text in `base`. `face` is the profile
+    /// of the face that draws the span, `base_face` the base's: what the
+    /// span does not set follows the span's face where it changes it.
+    pub(crate) fn push(
+        &self,
+        b: &mut RangedBuilder<'_, ColorRole>,
+        range: Range<usize>,
+        base: &TextStyle,
+        faces: (&FaceProfile, &FaceProfile),
+    ) {
+        let (face, base_face) = faces;
+        let other_face = face != base_face;
+        let size = self.size.unwrap_or(base.size);
         if let Some(family) = &self.family {
-            b.push(StyleProperty::FontFamily(family.to_parley()), range.clone());
+            b.push(
+                StyleProperty::FontFamily(family.to_parley(face)),
+                range.clone(),
+            );
+        }
+        if self.size.is_some() || other_face {
+            b.push(variations(face, size), range.clone());
         }
         if let Some(size) = self.size {
             b.push(StyleProperty::FontSize(size), range.clone());
-            b.push(optical_size(size), range.clone());
         }
-        if let Some(weight) = self.weight {
+        if self.weight.is_some() || other_face {
+            let weight = face.weights.resolve(self.weight.unwrap_or(base.weight));
             b.push(
                 StyleProperty::FontWeight(FontWeight::new(weight)),
                 range.clone(),
@@ -321,14 +353,19 @@ impl StyleSpan {
             };
             b.push(StyleProperty::FontStyle(style), range.clone());
         }
-        if let Some(features) = &self.features {
+        if self.features.is_some() || other_face {
+            let features = self.features.as_deref().unwrap_or(&base.features);
             b.push(
-                StyleProperty::FontFeatures(features_to_parley(features)),
+                StyleProperty::FontFeatures(features_to_parley(face, features)),
                 range.clone(),
             );
         }
-        if let Some(spacing) = self.letter_spacing {
-            b.push(StyleProperty::LetterSpacing(spacing), range.clone());
+        if self.letter_spacing.is_some() || other_face {
+            let own = self.letter_spacing.unwrap_or(base.letter_spacing);
+            b.push(
+                StyleProperty::LetterSpacing(own + face.letter_spacing(size, 0.0)),
+                range.clone(),
+            );
         }
         if let Some(color) = self.color {
             b.push(StyleProperty::Brush(color), range.clone());

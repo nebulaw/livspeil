@@ -7,7 +7,11 @@
 //!   Geist Mono, D99, with Inter, Noto Georgian and Noto Arabic as
 //!   fallbacks, optionally system fonts) and layout scratch space. Use
 //!   [`FontSystem::test`] for deterministic output: only bundled fonts.
-//! - [`TextStyle`] and [`StyleSpan`]: what text looks like.
+//! - [`TextStyle`] and [`StyleSpan`]: what text looks like. A role's family
+//!   ([`FamilySpec::Face`]) is set by its profile, the theme's data
+//!   (`livspeil_ui_theme::Typography`, D128): tracking, the weights named
+//!   weights draw at, the axes and features. A role whose family is not
+//!   installed draws in Livspeil's default for it ([`FontSystem::face`]).
 //! - [`TextLayout`]: shaped, broken and aligned text with metrics, glyph
 //!   runs, hit testing, caret and selection geometry.
 //! - [`Editor`]: a text editing model (grapheme/word movement, selection,
@@ -37,9 +41,7 @@ mod truncate;
 pub use atlas::{AtlasEntry, AtlasKey, AtlasRect, DirtyRect, GlyphAtlas};
 pub use editor::{Direction, EditKind, EditOp, Editor, Preedit, Selection};
 pub use error::TextError;
-pub use fonts::{
-    FontSystem, HANDWRITING_FAMILY, HEADING_FAMILY, MONO_FAMILY, SERIF_FAMILY, UI_FAMILY,
-};
+pub use fonts::FontSystem;
 pub use layout::{
     Affinity, Alignment, GlyphQuad, GlyphRun, LayoutOptions, LineInfo, PositionedGlyph, Rect,
     TextCursor, TextLayout,

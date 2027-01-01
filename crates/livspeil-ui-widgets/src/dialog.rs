@@ -337,10 +337,10 @@ impl Dialog {
         let titled = !self.floating;
         let mut h = 2.0 * pad;
         if titled {
-            h += title_height(&self.env, &self.title, tsize, inner);
+            h += title_height(&self.env, theme, &self.title, tsize, inner);
         }
         if let Some(msg) = &self.message {
-            h += 6.0 + style::measure_wrapped(&self.env, msg, m.font, 400.0, inner);
+            h += 6.0 + style::measure_wrapped(&self.env, theme, msg, m.font, 400.0, inner);
         }
         if let Some((height, _)) = &self.content {
             h += if titled { 12.0 } else { 0.0 } + height(app);
@@ -460,10 +460,14 @@ fn title_size(theme: &Theme) -> (f32, f32) {
 }
 
 /// Height of the title, a heading, wrapped at `width`.
-fn title_height(env: &Env, title: &str, size: f32, width: f32) -> f32 {
-    use livspeil_ui_text::{FamilySpec, LayoutOptions, TextLayout};
-    let mut style = style::ui_text_style(size, TITLE_WEIGHT);
-    style.family = FamilySpec::Heading;
+fn title_height(env: &Env, theme: &Theme, title: &str, size: f32, width: f32) -> f32 {
+    use livspeil_ui_text::{LayoutOptions, TextLayout};
+    let style = style::role_text_style(
+        theme,
+        livspeil_ui_theme::FontRole::Display,
+        size,
+        TITLE_WEIGHT,
+    );
     let mut fonts = env.fonts();
     let layout = TextLayout::new(&mut fonts, title, &style, LayoutOptions::wrap(width));
     layout.height().ceil()
@@ -553,7 +557,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
 
     let mut body = div().key("body").flex_col().gap(6.0);
     if !d.floating {
-        let title_h = title_height(&d.env, &d.title, tsize, inner);
+        let title_h = title_height(&d.env, theme, &d.title, tsize, inner);
         body = body.child(
             text(d.title.clone())
                 .key("title")
@@ -568,7 +572,7 @@ fn layer(view: View<Dialog>, app: &App, look: Look) -> Vec<Element> {
         );
     }
     if let Some(msg) = &d.message {
-        let mh = style::measure_wrapped(&d.env, msg, m.font, 400.0, inner);
+        let mh = style::measure_wrapped(&d.env, theme, msg, m.font, 400.0, inner);
         body = body.child(
             text(msg.clone())
                 .key("message")

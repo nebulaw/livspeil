@@ -22,6 +22,8 @@ default = ["bundled-fonts"]
 bundled-fonts = []
 
 [dependencies]
+# The type as data: roles and font profiles (D128).
+livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 # Text layout (shaping via HarfRust, bidi, line breaking, fontique fallback).
 parley = "0.13"
 # Glyph outlines; same version as Parley's own read-fonts so the font data

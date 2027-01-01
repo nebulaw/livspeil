@@ -6,6 +6,7 @@
 
 use std::fmt;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use livspeil_ui_layout::style::{
@@ -21,7 +22,8 @@ use crate::image::ImageData;
 use crate::input::{ClickEvent, DragEvent, ImeEvent, KeyEvent, PointerEvent};
 use crate::layer::Layer;
 use crate::paint::{CornerShape, GradientStops};
-use crate::text_measure::{Face, FontFeature, FontSpec};
+use crate::text_measure::FontSpec;
+use livspeil_ui_theme::{FaceProfile, FontFeature, FontRole};
 
 /// Cheaply clonable string.
 pub type SharedString = Rc<str>;
@@ -257,7 +259,10 @@ impl fmt::Debug for Handlers {
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextSpec {
     pub(crate) text: SharedString,
-    pub(crate) face: Face,
+    pub(crate) face: FontRole,
+    /// A family of its own in place of the role's (a preview of a
+    /// family); where it is missing the role's default draws.
+    pub(crate) family: Option<Arc<FaceProfile>>,
     pub(crate) size: Option<f32>,
     pub(crate) weight: Option<f32>,
     pub(crate) features: Vec<FontFeature>,
@@ -273,6 +278,10 @@ impl TextSpec {
         let size = self.size.unwrap_or_else(|| theme.metrics().body);
         FontSpec {
             face: self.face,
+            profile: self
+                .family
+                .clone()
+                .unwrap_or_else(|| Arc::clone(theme.tokens.typography.get(self.face))),
             size,
             weight: self.weight.unwrap_or(FontSpec::REGULAR),
             features: self.features.clone(),
@@ -334,7 +343,8 @@ pub fn div() -> Element {
 pub fn text(text: impl Into<SharedString>) -> Element {
     Element::new(ElementKind::Text(TextSpec {
         text: text.into(),
-        face: Face::Body,
+        face: FontRole::Sans,
+        family: None,
         size: None,
         weight: None,
         features: Vec::new(),
@@ -801,7 +811,27 @@ impl Element {
     #[must_use]
     pub fn heading(mut self) -> Self {
         if let ElementKind::Text(t) = &mut self.kind {
-            t.face = Face::Heading;
+            t.face = FontRole::Display;
+        }
+        self
+    }
+
+    /// Draw in the mono face (text elements).
+    #[must_use]
+    pub fn mono(mut self) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.face = FontRole::Mono;
+        }
+        self
+    }
+
+    /// Draw in `family`, set by Livspeil's profile of it, in place of the
+    /// role's family (text elements): a family's name shown in that family.
+    /// Where it is not installed, the role's default draws.
+    #[must_use]
+    pub fn font_family(mut self, family: &str) -> Self {
+        if let ElementKind::Text(t) = &mut self.kind {
+            t.family = Some(Arc::new(FaceProfile::of(family)));
         }
         self
     }
