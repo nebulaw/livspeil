@@ -365,6 +365,69 @@ fn a_glyph_larger_than_the_atlas_grows_it() {
     assert!(bridge.text.stats().atlas_side > 64);
 }
 
+/// `rows` rows of text 20 px apart, under a clip 200 px high scrolled down
+/// by `scrolled`, with an icon on the first row.
+fn long_list(rows: usize, scrolled: f32, clipped: bool) -> Scene {
+    let mut commands = Vec::new();
+    if clipped {
+        commands.push(PaintCmd::PushClip {
+            rect: Rect::new(0.0, 0.0, 300.0, 200.0),
+            radii: Corners::default(),
+        });
+    }
+    commands.push(PaintCmd::PushTransform(Transform2D::translate(Vec2::new(
+        0.0, -scrolled,
+    ))));
+    commands.push(PaintCmd::Icon(livspeil_ui_core::IconRun {
+        element: ElementId::ROOT,
+        rect: Rect::new(4.0, 2.0, 16.0, 16.0),
+        name: "basic/bx-search".into(),
+        color: Color::WHITE,
+    }));
+    for i in 0..rows {
+        #[allow(clippy::cast_precision_loss)]
+        let y = i as f32 * 20.0;
+        commands.push(run(
+            &format!("Row number {i}"),
+            Rect::new(24.0, y, 200.0, 18.0),
+        ));
+    }
+    commands.push(PaintCmd::PopTransform);
+    if clipped {
+        commands.push(PaintCmd::PopClip);
+    }
+    Scene { commands }
+}
+
+/// Text and icons wholly outside their clip are neither shaped nor
+/// rasterized: a long list costs the rows in view (A139).
+#[test]
+fn what_is_outside_its_clip_is_neither_shaped_nor_rasterized() {
+    let mut list = DisplayList::new();
+    let mut whole = PaintBridge::new(FontSystem::test());
+    whole
+        .paint_scene(&long_list(500, 1000.0, false), 1.0, &mut list)
+        .unwrap();
+    let unclipped = whole.text.stats();
+    assert_eq!(unclipped.shaped, 500);
+
+    let mut culled = PaintBridge::new(FontSystem::test());
+    list.items.clear();
+    culled
+        .paint_scene(&long_list(500, 1000.0, true), 1.0, &mut list)
+        .unwrap();
+    let stats = culled.text.stats();
+    // Rows 50 to 59 are in view, and one more on each side within a line.
+    assert!(stats.shaped <= 12, "{} shaped", stats.shaped);
+    assert_eq!(glyph_runs(&list) as u64, stats.shaped);
+    assert!(
+        stats.atlas_glyphs < unclipped.atlas_glyphs,
+        "the icon scrolled away and the glyphs of the rows out of view are not rasterized: {} vs {}",
+        stats.atlas_glyphs,
+        unclipped.atlas_glyphs
+    );
+}
+
 #[test]
 fn core_text_weight_and_features_reach_the_shaper() {
     let mut bridge = PaintBridge::new(FontSystem::test());

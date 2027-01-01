@@ -431,6 +431,25 @@ fn local_scale(scale: f32, t: Affine) -> f32 {
     if s.is_finite() && s > 0.0 { s } else { scale }
 }
 
+/// The extent taken for a text box side that layout left open (zero).
+const OPEN_SIDE: f32 = 1.0e5;
+
+/// Whether the local rectangle `r`, grown by `bleed` on every side, is
+/// wholly outside the clip of `st`, so nothing of it can be seen.
+fn clipped_out(r: LRect, bleed: f32, st: &State) -> bool {
+    let Some(clip) = st.clip else {
+        return false;
+    };
+    let (x0, y0) = (r.x - bleed, r.y - bleed);
+    let (x1, y1) = (r.x + r.width + bleed, r.y + r.height + bleed);
+    let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(x, y)| st.transform.apply(x, y));
+    let xs = corners.map(|c| c.0);
+    let ys = corners.map(|c| c.1);
+    let min = |v: [f32; 4]| v.into_iter().fold(f32::INFINITY, f32::min);
+    let max = |v: [f32; 4]| v.into_iter().fold(f32::NEG_INFINITY, f32::max);
+    max(xs) <= clip.x || min(xs) >= clip.right() || max(ys) <= clip.y || min(ys) >= clip.bottom()
+}
+
 fn text_run(
     t: &TextRun,
     st: &State,
@@ -439,6 +458,13 @@ fn text_run(
     layer: i32,
     list: &mut DisplayList,
 ) -> Result<(), PaintError> {
+    // Glyphs reach past their box by less than a line (descenders, overhang,
+    // the wrap slack), so a box a line away from the clip is not seen.
+    let open = |side: f32| if side > 0.0 { side } else { OPEN_SIDE };
+    let extent = LRect::new(t.rect.x, t.rect.y, open(t.rect.width), open(t.rect.height));
+    if clipped_out(extent, t.font.size.max(1.0), st) {
+        return Ok(());
+    }
     let style = crate::text::text_style(&t.font);
     let width = if t.rect.width > 0.0 {
         t.rect.width + text.width_slack
@@ -558,7 +584,7 @@ fn icon_run(
     list: &mut DisplayList,
 ) -> Result<(), PaintError> {
     let side = i.rect.width.min(i.rect.height);
-    if side <= 0.0 || i.color.alpha <= 0.0 || st.opacity <= 0.0 {
+    if side <= 0.0 || i.color.alpha <= 0.0 || st.opacity <= 0.0 || clipped_out(i.rect, 1.0, st) {
         return Ok(());
     }
     let x = i.rect.x + (i.rect.width - side) * 0.5;

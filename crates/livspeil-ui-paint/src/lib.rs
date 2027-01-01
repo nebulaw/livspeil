@@ -41,6 +41,9 @@
 //!   device's texture limit, [`TextContext::set_max_atlas_size`]), and a
 //!   scene that fits not even that draws what fits, logged once: no frame
 //!   is lost to its text. The next upload is then a full one.
+//! - **Culling**: text and icons wholly outside their clip are neither
+//!   shaped nor rasterized (a long list under a scroll view costs its
+//!   visible rows).
 //! - **Icons**: an [`IconRun`](livspeil_ui_core::IconRun) is rasterized
 //!   (`livspeil-ui-icons`) at its size on screen into the same atlas and
 //!   drawn as one glyph sprite, tinted like text and snapped to the
