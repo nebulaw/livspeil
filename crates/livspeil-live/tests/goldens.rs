@@ -58,6 +58,19 @@ fn fonts() -> FontSystem {
 
 /// The same, mounted for `mode`.
 fn fx_in(mode: HostMode, w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
+    fx_over(fonts, mode, w, h, inset, setup)
+}
+
+/// The same over the fonts `fonts` makes (one system to draw, one to
+/// offer).
+fn fx_over(
+    fonts: fn() -> FontSystem,
+    mode: HostMode,
+    w: f32,
+    h: f32,
+    inset: f32,
+    setup: impl FnOnce(&mut Live),
+) -> Fx {
     let bridge = PaintBridge::new(fonts());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
@@ -871,6 +884,16 @@ fn settings(dir: &std::path::Path, pane: &str) -> Fx {
 
 /// The same, mounted for `mode`.
 fn settings_in(mode: HostMode, dir: &std::path::Path, pane: &str) -> Fx {
+    settings_over(fonts, mode, dir, pane)
+}
+
+/// The same over the fonts `fonts` makes.
+fn settings_over(
+    fonts: fn() -> FontSystem,
+    mode: HostMode,
+    dir: &std::path::Path,
+    pane: &str,
+) -> Fx {
     use livspeil_live::config::ConfigFiles;
     use livspeil_live::settings::{STATE_FILE, builtin};
     use livspeil_live::settings_store::SettingsStore;
@@ -882,7 +905,7 @@ fn settings_in(mode: HostMode, dir: &std::path::Path, pane: &str) -> Fx {
     let state = dir.join(STATE_FILE);
     std::fs::write(&state, format!("pane = \"{pane}\"\n")).unwrap();
     let store = SettingsStore::new(files);
-    let mut f = fx_in(mode, 1280.0, 820.0, 0.0, |live| {
+    let mut f = fx_over(fonts, mode, 1280.0, 820.0, 0.0, |live| {
         live.add_builtin(builtin(store, Some(state)));
         // On the seat the cursor plane draws the pointer.
         live.set_hardware_pointer(mode == HostMode::Session);
@@ -947,6 +970,53 @@ fn s78_settings_font_menu_open() {
         "the menu is open"
     );
     f.golden("settings-fonts-menu");
+}
+
+/// As many families as the owner's Mac has (469), each a copy of the
+/// bundled mono under its own long name, so each draws its own glyphs.
+fn many_fonts() -> FontSystem {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/fonts/geist-mono/GeistMono[wght].ttf");
+    let data = std::fs::read(file).expect("the bundled mono");
+    let mut fonts = FontSystem::test();
+    for i in 0..MANY_FAMILIES {
+        fonts
+            .register_font_data_as(data.clone(), &format!("Installed Family Number {i:03}"))
+            .expect("it reads");
+    }
+    fonts
+}
+
+/// The families on the owner's Mac (A139).
+const MANY_FAMILIES: usize = 469;
+
+/// The Interface menu over hundreds of families draws a whole frame: only
+/// the rows in view are built and drawn, and the glyphs fit (A139).
+#[test]
+fn s79_settings_font_menu_over_hundreds_of_families() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = settings_over(many_fonts, HostMode::Augmented, dir.path(), "appearance");
+    press_named(&mut f, "font-menu:theme.fonts.sans");
+    assert!(
+        f.h.app.find("font:Livspeil default").is_some(),
+        "the menu is open"
+    );
+    let (_, image) = f.shot();
+    let rows = (0..MANY_FAMILIES)
+        .filter(|i| {
+            f.h.app
+                .find(&format!("font:Installed Family Number {i:03}"))
+                .is_some()
+        })
+        .count();
+    assert!(rows < 20, "{rows} rows built, only those in view should be");
+    let text = f.bridge.text.stats();
+    assert_eq!(
+        (text.atlas_side, text.overflowed),
+        (livspeil_ui_paint::DEFAULT_ATLAS_SIZE, 0),
+        "the glyphs in view fit the first atlas"
+    );
+    check("settings-fonts-many", &image);
 }
 
 #[test]
