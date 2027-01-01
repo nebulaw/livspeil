@@ -832,6 +832,8 @@ pub const FALLBACKS: Fallbacks = _;
 pub struct FaceProfile {
     /// The family, as its fonts name it.
     pub family: String,
+    /// What people call the family, where it is shown or chosen: the family's name unless its fonts name it otherwise ("IBM Plex Sans" for the file's "IBM Plex Sans Var").
+    pub name: String,
     /// Letter spacing added at every size, in em.
     pub tracking: f32,
     /// The weights the named weights draw at.

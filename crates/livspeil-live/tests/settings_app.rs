@@ -326,6 +326,16 @@ fn s75_a_font_is_chosen_from_the_installed_families() {
     );
     f.watch();
     assert_eq!(f.h.app.theme().tokens.typography.mono.family, "Geist Mono");
+
+    // The Interface menu: Livspeil's family by the name people know it by,
+    // not its file's.
+    f.click("font-menu:theme.fonts.sans");
+    let dump = f.h.app.dump_scene(f.h.scene().expect("a frame"));
+    assert!(
+        dump.lines()
+            .any(|l| l.contains("text detail") && l.contains("\"IBM Plex Sans\"")),
+        "the default's family by its name"
+    );
 }
 
 /// A theme naming a family that is not installed draws Livspeil's and

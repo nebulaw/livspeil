@@ -166,6 +166,11 @@ pub enum OpticalSize {
 pub struct FaceProfile {
     /// The family, as its fonts name it.
     pub family: String,
+    /// What people call the family, where it is shown or chosen: the
+    /// family's name unless its fonts name it otherwise ("IBM Plex Sans"
+    /// for the file's "IBM Plex Sans Var"). It does not change what is
+    /// drawn.
+    pub name: String,
     /// Letter spacing added at every size, in em.
     pub tracking: f32,
     /// The weights the named weights draw at.
@@ -184,8 +189,10 @@ impl FaceProfile {
     /// or features set.
     #[must_use]
     pub fn new(family: impl Into<String>) -> Self {
+        let family = family.into();
         FaceProfile {
-            family: family.into(),
+            name: family.clone(),
+            family,
             tracking: 0.0,
             weights: Weights::CSS,
             optical_size: OpticalSize::Auto,
@@ -202,10 +209,17 @@ impl FaceProfile {
     /// Inter).
     #[must_use]
     pub fn shipped(family: &str) -> Option<FaceProfile> {
-        SHIPPED_FAMILIES
+        let shipped = SHIPPED_FAMILIES
             .iter()
-            .any(|f| f.eq_ignore_ascii_case(family))
-            .then(|| FaceProfile::new(family))
+            .find(|f| f.eq_ignore_ascii_case(family))?;
+        let name = SHIPPED_NAMES
+            .iter()
+            .find(|(f, _)| f == shipped)
+            .map_or(family, |(_, name)| name);
+        Some(FaceProfile {
+            name: name.to_owned(),
+            ..FaceProfile::new(family)
+        })
     }
 
     /// Livspeil's profile of `family` if it ships one, else
@@ -250,6 +264,9 @@ impl Hash for FaceProfile {
         self.key().hash(state);
     }
 }
+
+/// What people call the shipped families whose files name them otherwise.
+const SHIPPED_NAMES: &[(&str, &str)] = &[(PLEX, "IBM Plex Sans"), ("Inter Variable", "Inter")];
 
 /// The families Livspeil ships (D99, D127), each set by the profile of
 /// [`FaceProfile::shipped`].
@@ -357,6 +374,8 @@ mod tests {
     fn the_default_is_plex_and_geist_mono() {
         let t = Typography::livspeil();
         assert_eq!(t.sans.family, "IBM Plex Sans Var");
+        assert_eq!(t.sans.name, "IBM Plex Sans", "its name, not its file's");
+        assert_eq!(FaceProfile::of("Some Family").name, "Some Family");
         assert_eq!(t.display, t.sans, "headings draw in the same face (D127)");
         assert_eq!(t.mono.family, "Geist Mono");
         assert_eq!(t.sans.tracking, 0.0, "no tracking at any size (D127)");

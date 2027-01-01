@@ -134,9 +134,10 @@ fn offered(env: &Env, open_for: Option<&'static Setting>, query: &str) -> Vec<Pi
         return Vec::new();
     };
     let monospaced = matches!(setting.kind, Kind::Family { monospaced: true });
-    let default = &Typography::livspeil().get(role(setting)).family;
-    let mut items =
-        vec![PickerItem::new(LIVSPEIL_DEFAULT, default.as_str()).in_family(default.as_str())];
+    let default = Typography::livspeil().get(role(setting));
+    let mut items = vec![
+        PickerItem::new(LIVSPEIL_DEFAULT, default.name.as_str()).in_family(default.family.as_str()),
+    ];
     items.extend(
         env.fonts()
             .installed_families()
