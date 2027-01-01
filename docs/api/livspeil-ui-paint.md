@@ -41,6 +41,10 @@ pub struct TextCacheStats {
     pub placements_reused: u64,
     /// Glyphs and icons in the atlas.
     pub atlas_glyphs: usize,
+    /// The atlas's side in texels now.
+    pub atlas_side: u32,
+    /// Text runs and icons left out because they did not fit the atlas at its largest side, since creation.
+    pub overflowed: u64,
 }
 
 /// Fonts, layout cache, rasterizers and the atlas of glyphs and icons.
@@ -59,6 +63,8 @@ impl TextContext {
     pub fn measurer(&self) -> Rc<dyn TextMeasurer>;
     /// Size of `text` in `style` (unwrapped), logical pixels.
     pub fn measure(&self, text: &str, style: &TextStyle) -> Size;
+    /// The largest side, in texels, the atlas may grow to (at most [`MAX_ATLAS_SIZE`]; default that): a host sets its device's texture limit.
+    pub fn set_max_atlas_size(&mut self, side: u32);
     /// The atlas id glyphs reference.
     pub fn atlas_id(&self) -> u32;
     /// Cache counters.
@@ -79,7 +85,7 @@ pub fn text_style(font: &FontSpec) -> TextStyle;
 pub enum PaintError {
     /// Push/pop commands do not nest.
     UnbalancedStack,
-    /// Shaping or glyph atlas error (a full atlas is handled internally; this is reported when a scene does not fit even an empty atlas).
+    /// Shaping error.
     Text(TextError),
 }
 // impl Display, Error

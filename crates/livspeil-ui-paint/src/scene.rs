@@ -13,7 +13,7 @@ use livspeil_ui_render::{
     GlyphSprite, GradientStop, Highlight, HighlightKind, Image as RImage, ImagePixels, Primitive,
     Quad as RQuad, Radii, Rect, Shadow as RShadow, Surface as RSurface,
 };
-use livspeil_ui_text::{TextError, TextStyle};
+use livspeil_ui_text::TextStyle;
 use livspeil_ui_theme::{MaterialRecipe, Shadow, ShadowLayer};
 
 use crate::PaintError;
@@ -571,7 +571,9 @@ fn icon_run(
     let size_px =
         ((side * raster_scale / ICON_SIZE_STEP).round() * ICON_SIZE_STEP).max(ICON_SIZE_STEP);
     let raster_px = size_px.min(MAX_ICON_PX);
-    let texels = text.icon(id, raster_px).map_err(PaintError::Text)?;
+    let Some(texels) = text.icon(id, raster_px).map_err(PaintError::Text)? else {
+        return Ok(());
+    };
     // Only beyond the rasterizer's largest size are texels stretched.
     let dest = texels.width as f32 * (size_px / raster_px) / raster_scale;
     let [a, b, c, d, _, _] = st.transform.m;
@@ -622,9 +624,9 @@ fn unknown_icon(r: Rect, i: &IconRun, st: &State, layer: i32, list: &mut Display
     );
 }
 
-/// Whether an error means "clear the atlas and paint again".
-pub(crate) fn is_atlas_full(e: &PaintError) -> bool {
-    matches!(e, PaintError::Text(TextError::AtlasFull))
+/// Whether an error means "make room in the atlas and paint again".
+pub(crate) fn needs_room(e: &PaintError) -> bool {
+    matches!(e, PaintError::Text(t) if crate::text::needs_room(t))
 }
 
 #[cfg(test)]

@@ -262,4 +262,13 @@ impl GlyphAtlas {
         self.pixels.fill(0);
         self.generation += 1;
     }
+
+    /// Drop every glyph and make the atlas `width` x `height` (clamped as
+    /// in [`GlyphAtlas::new`]). Bumps [`GlyphAtlas::generation`], so
+    /// placements made in the old atlas are never reused.
+    pub fn resize(&mut self, width: u32, height: u32) {
+        let generation = self.generation + 1;
+        *self = GlyphAtlas::new(width, height);
+        self.generation = generation;
+    }
 }

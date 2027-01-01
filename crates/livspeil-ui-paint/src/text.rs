@@ -13,7 +13,7 @@ use std::sync::Arc;
 use livspeil_ui_core::{FaceProfile, FontRole, FontSpec, TextMeasurer};
 use livspeil_ui_icons::{IconId, IconRasterizer};
 use livspeil_ui_layout::Size;
-use livspeil_ui_render::{AtlasUpdate, GlyphSprite, Rect as RRect};
+use livspeil_ui_render::{AtlasUpdate, GlyphSprite, MAX_ATLAS_SIZE, Rect as RRect};
 use livspeil_ui_text::{
     AtlasKey, AtlasRect, FamilySpec, FontSystem, GlyphAtlas, GlyphMask, GlyphQuad, GlyphRasterizer,
     LayoutOptions, LineHeight, SubpixelMode, TextError, TextLayout, TextStyle,
@@ -105,6 +105,11 @@ pub struct TextCacheStats {
     pub placements_reused: u64,
     /// Glyphs and icons in the atlas.
     pub atlas_glyphs: usize,
+    /// The atlas's side in texels now.
+    pub atlas_side: u32,
+    /// Text runs and icons left out because they did not fit the atlas at
+    /// its largest side, since creation.
+    pub overflowed: u64,
 }
 
 /// Shared shaping state: fonts and the layout cache.
@@ -258,7 +263,21 @@ pub(crate) struct Placement {
     pub scale: f32,
 }
 
+/// What a frame does with a glyph that the atlas cannot take.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Overflow {
+    /// Stop with the error, so that the frame makes room and starts over.
+    Stop,
+    /// Leave the run out and go on (the atlas is at its largest side).
+    Skip,
+}
+
 /// Fonts, layout cache, rasterizers and the atlas of glyphs and icons.
+///
+/// The atlas holds every glyph of a frame: when a frame does not fit, it is
+/// emptied, then doubled up to [`TextContext::set_max_atlas_size`], and a
+/// frame that fits not even the largest draws what fits and leaves the rest
+/// out, logged once. A frame is never lost to its text.
 #[derive(Debug)]
 pub struct TextContext {
     /// Logical pixels added to the width of every text run that has one
@@ -270,6 +289,13 @@ pub struct TextContext {
     pub(crate) shaper: Rc<RefCell<Shaper>>,
     atlas: GlyphAtlas,
     atlas_id: u32,
+    /// The largest side the atlas grows to.
+    max_atlas_side: u32,
+    /// Whether this frame emptied the atlas already.
+    emptied: bool,
+    overflow: Overflow,
+    overflowed: u64,
+    overflow_logged: bool,
     uploaded: Option<u64>,
     whole: GlyphRasterizer,
     quarter: GlyphRasterizer,
@@ -278,6 +304,12 @@ pub struct TextContext {
 
 /// Default atlas side in texels.
 pub const DEFAULT_ATLAS_SIZE: u32 = 1024;
+
+/// Whether `e` means the atlas has no room for a glyph: it is full, or the
+/// glyph is larger than the whole atlas.
+pub(crate) fn needs_room(e: &TextError) -> bool {
+    matches!(e, TextError::AtlasFull | TextError::GlyphTooLarge { .. })
+}
 
 impl TextContext {
     /// A context over `fonts` with a 1024x1024 atlas (id 0).
@@ -292,6 +324,11 @@ impl TextContext {
             shaper: Rc::new(RefCell::new(Shaper::new(fonts))),
             atlas: GlyphAtlas::new(size, size),
             atlas_id,
+            max_atlas_side: MAX_ATLAS_SIZE,
+            emptied: false,
+            overflow: Overflow::Stop,
+            overflowed: 0,
+            overflow_logged: false,
             uploaded: None,
             whole: GlyphRasterizer::new(SubpixelMode::None),
             quarter: GlyphRasterizer::new(SubpixelMode::Quarter),
@@ -315,6 +352,17 @@ impl TextContext {
         }
     }
 
+    /// The largest side, in texels, the atlas may grow to (at most
+    /// [`MAX_ATLAS_SIZE`]; default that): a host sets its device's texture
+    /// limit. A larger atlas is made smaller now.
+    pub fn set_max_atlas_size(&mut self, side: u32) {
+        self.max_atlas_side = side.clamp(1, MAX_ATLAS_SIZE);
+        let (w, h) = self.atlas.size();
+        if w.max(h) > self.max_atlas_side {
+            self.atlas.resize(self.max_atlas_side, self.max_atlas_side);
+        }
+    }
+
     /// The atlas id glyphs reference.
     pub fn atlas_id(&self) -> u32 {
         self.atlas_id
@@ -332,6 +380,8 @@ impl TextContext {
             })
             .unwrap_or_default();
         s.atlas_glyphs = self.atlas.len();
+        s.atlas_side = self.atlas.size().0;
+        s.overflowed = self.overflowed;
         s
     }
 
@@ -347,10 +397,48 @@ impl TextContext {
         self.atlas.clear();
     }
 
+    /// Makes room for a frame that found the atlas full: first empties it
+    /// (the glyphs of earlier frames go), then doubles its side up to the
+    /// largest, and at the largest lets the frame leave out what does not
+    /// fit.
+    pub(crate) fn make_room(&mut self) {
+        let (side, _) = self.atlas.size();
+        if !self.emptied {
+            self.emptied = true;
+            self.atlas.clear();
+        } else if side < self.max_atlas_side {
+            let side = side.saturating_mul(2).min(self.max_atlas_side);
+            self.atlas.resize(side, side);
+        } else {
+            self.atlas.clear();
+            self.overflow = Overflow::Skip;
+        }
+    }
+
     pub(crate) fn end_frame(&mut self) {
         if let Ok(mut s) = self.shaper.try_borrow_mut() {
             s.end_frame();
         }
+        if self.overflow == Overflow::Skip && !self.overflow_logged {
+            self.overflow_logged = true;
+            let (side, _) = self.atlas.size();
+            log::warn!(
+                "the glyph atlas ({side}x{side}, the largest allowed) cannot hold a frame's text: \
+                 what does not fit is left out ({} runs so far); logged once",
+                self.overflowed
+            );
+        }
+        self.emptied = false;
+        self.overflow = Overflow::Stop;
+    }
+
+    /// Whether `e` is one to leave the run out for, now.
+    fn skips(&mut self, e: &TextError) -> bool {
+        let skip = self.overflow == Overflow::Skip && needs_room(e);
+        if skip {
+            self.overflowed += 1;
+        }
+        skip
     }
 
     /// Layout width of `text` unwrapped, to decide on wrapping.
@@ -398,13 +486,23 @@ impl TextContext {
                     reused = true;
                     q.clone()
                 }
-                _ => {
-                    let q = entry
-                        .layout
-                        .prepare_glyphs((0.0, 0.0), scale, rasterizer, atlas)?;
-                    entry.prepared = Some((place, q.clone()));
-                    q
-                }
+                _ => match entry
+                    .layout
+                    .prepare_glyphs((0.0, 0.0), scale, rasterizer, atlas)
+                {
+                    Ok(q) => {
+                        entry.prepared = Some((place, q.clone()));
+                        q
+                    }
+                    Err(e) => {
+                        drop(shaper);
+                        return if self.skips(&e) {
+                            Ok(Vec::new())
+                        } else {
+                            Err(e)
+                        };
+                    }
+                },
             }
         };
         if reused {
@@ -427,7 +525,12 @@ impl TextContext {
 
     /// Where `icon` rasterized at `size_px` physical pixels is in the
     /// atlas, rasterizing it on the first use.
-    pub(crate) fn icon(&mut self, icon: IconId, size_px: f32) -> Result<AtlasRect, TextError> {
+    /// `None` when it is left out for want of room.
+    pub(crate) fn icon(
+        &mut self,
+        icon: IconId,
+        size_px: f32,
+    ) -> Result<Option<AtlasRect>, TextError> {
         let key = AtlasKey::Icon {
             icon: u32::from(icon.index()),
             size_bits: size_px.to_bits(),
@@ -443,8 +546,12 @@ impl TextContext {
                 top: 0,
                 data: mask.data,
             })
-        })?;
-        Ok(entry.rect)
+        });
+        match entry {
+            Ok(entry) => Ok(Some(entry.rect)),
+            Err(e) if self.skips(&e) => Ok(None),
+            Err(e) => Err(e),
+        }
     }
 
     /// Atlas uploads since the last call: everything after a clear (or the

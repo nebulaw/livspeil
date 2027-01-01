@@ -36,8 +36,11 @@
 //!   reused while scale and atlas generation match); unused layouts are
 //!   evicted after ~240 frames. Glyphs are rasterized into one
 //!   [`GlyphAtlas`](livspeil_ui_text::GlyphAtlas) (whole-pixel positions
-//!   below 1.5x, quarter-pixel above). A full atlas is cleared and the
-//!   scene painted again; the next upload is then a full one.
+//!   below 1.5x, quarter-pixel above). A full atlas is emptied and the
+//!   scene painted again, then doubled up to its largest side (the
+//!   device's texture limit, [`TextContext::set_max_atlas_size`]), and a
+//!   scene that fits not even that draws what fits, logged once: no frame
+//!   is lost to its text. The next upload is then a full one.
 //! - **Icons**: an [`IconRun`](livspeil_ui_core::IconRun) is rasterized
 //!   (`livspeil-ui-icons`) at its size on screen into the same atlas and
 //!   drawn as one glyph sprite, tinted like text and snapped to the
@@ -65,8 +68,8 @@ pub use text::{BridgeMeasurer, DEFAULT_ATLAS_SIZE, TextCacheStats, TextContext, 
 pub enum PaintError {
     /// Push/pop commands do not nest.
     UnbalancedStack,
-    /// Shaping or glyph atlas error (a full atlas is handled internally;
-    /// this is reported when a scene does not fit even an empty atlas).
+    /// Shaping error. A full atlas is never one: it is emptied, grown, and
+    /// at its largest what does not fit is left out (see [`TextContext`]).
     Text(TextError),
 }
 
@@ -164,11 +167,13 @@ impl PaintBridge {
     ) -> Result<Vec<AtlasUpdate>, PaintError> {
         let start = list.items.len();
         let mut result = scene::convert(scene, &mut self.text, scale, layer, list);
-        if result.as_ref().is_err_and(scene::is_atlas_full) {
-            // Start over with an empty atlas: every glyph of the scene is
-            // rasterized again and uploaded in full.
+        // Start over in an empty atlas, then a larger one, and at the
+        // largest leave out what does not fit: each step ends, as the last
+        // never finds the atlas full. Every glyph of the scene is then
+        // rasterized again and uploaded in full.
+        while result.as_ref().is_err_and(scene::needs_room) {
             list.items.truncate(start);
-            self.text.clear_atlas();
+            self.text.make_room();
             result = scene::convert(scene, &mut self.text, scale, layer, list);
         }
         self.text.end_frame();

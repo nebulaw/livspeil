@@ -111,6 +111,14 @@ fn atlas_full_and_too_large() {
     atlas.clear();
     assert_eq!(atlas.generation(), generation + 1);
     assert!(atlas.is_empty());
+    // A larger atlas holds them, in a generation of its own.
+    atlas.resize(256, 256);
+    assert_eq!(
+        (atlas.size(), atlas.generation()),
+        ((256, 256), generation + 2)
+    );
+    let fits = l.prepare_glyphs((0.0, 0.0), 1.0, &mut raster, &mut atlas);
+    assert!(fits.is_ok(), "{fits:?}");
     let mut tiny = GlyphAtlas::new(8, 8);
     let err = l.prepare_glyphs((0.0, 0.0), 1.0, &mut raster, &mut tiny);
     assert!(

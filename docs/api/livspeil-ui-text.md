@@ -91,6 +91,8 @@ impl GlyphAtlas {
     pub fn has_dirty(&self) -> bool;
     /// Drop every glyph (e.g.
     pub fn clear(&mut self);
+    /// Drop every glyph and make the atlas `width` x `height` (clamped as in [`GlyphAtlas::new`]).
+    pub fn resize(&mut self, width: u32, height: u32);
 }
 // impl Debug
 

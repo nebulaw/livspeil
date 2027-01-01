@@ -19,6 +19,7 @@ livspeil-ui-layout = { path = "../livspeil-ui-layout" }
 livspeil-ui-render = { path = "../livspeil-ui-render" }
 livspeil-ui-text = { path = "../livspeil-ui-text" }
 livspeil-ui-theme = { path = "../livspeil-ui-theme" }
+log = "0.4"
 
 [dev-dependencies]
 criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }

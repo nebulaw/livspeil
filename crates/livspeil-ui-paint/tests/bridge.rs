@@ -277,39 +277,92 @@ fn narrow_boxes_wrap() {
     assert!(lines(120.0, &mut bridge) >= 4);
 }
 
+/// Five alphabets at growing sizes, more than a 128 px atlas holds.
+fn alphabets() -> Scene {
+    let commands = [13.0f32, 15.0, 17.0, 22.0, 28.0]
+        .into_iter()
+        .map(|size| {
+            PaintCmd::Text(TextRun {
+                element: ElementId::ROOT,
+                rect: Rect::new(0.0, 0.0, 800.0, 40.0),
+                text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ".into(),
+                font: FontSpec::sized(size),
+                color: Color::WHITE,
+                truncate: false,
+            })
+        })
+        .collect();
+    Scene { commands }
+}
+
+/// A scene whose glyphs do not fit the atlas grows it, and is drawn whole,
+/// with one full upload at the new size (A139).
 #[test]
-fn full_atlas_is_cleared_and_repainted() {
+fn a_full_atlas_grows_and_the_scene_is_drawn_whole() {
     let mut bridge = PaintBridge {
         text: TextContext::with_atlas(FontSystem::test(), 3, 128),
     };
-    let mut commands = Vec::new();
-    for size in [13.0f32, 15.0, 17.0, 22.0, 28.0] {
-        commands.push(PaintCmd::Text(TextRun {
-            element: ElementId::ROOT,
-            rect: Rect::new(0.0, 0.0, 800.0, 40.0),
-            text: "ABCDEFGHIJKLMNOPQRSTUVWXYZ".into(),
-            font: FontSpec::sized(size),
-            color: Color::WHITE,
-            truncate: false,
-        }));
-    }
+    let big = alphabets();
     let small = Scene {
-        commands: commands[..1].to_vec(),
+        commands: big.commands[..1].to_vec(),
     };
-    let big = Scene { commands };
     let mut list = DisplayList::new();
     bridge.paint_scene(&small, 1.0, &mut list).unwrap();
-    // The big scene does not fit next to the small one, nor alone.
     list.items.clear();
-    let r = bridge.paint_scene(&big, 1.0, &mut list);
-    assert!(matches!(r, Err(PaintError::Text(_))), "{r:?}");
-    // After the failure the atlas was cleared; the small scene paints again
-    // and its upload is a full one (new generation).
-    list.items.clear();
-    let updates = bridge.paint_scene(&small, 1.0, &mut list).unwrap();
+    let updates = bridge.paint_scene(&big, 1.0, &mut list).unwrap();
+    assert_eq!(glyph_runs(&list), 5, "every run is drawn");
+    let side = bridge.text.stats().atlas_side;
+    assert!(side > 128, "the atlas grew, to {side}");
     assert_eq!(updates.len(), 1);
-    assert_eq!(updates[0].atlas, 3);
+    assert_eq!((updates[0].atlas, updates[0].size), (3, [side, side]));
     assert_eq!(updates[0].region[2..], updates[0].size);
+    assert_eq!(bridge.text.stats().overflowed, 0);
+}
+
+/// A scene that fits not even the largest atlas allowed is still drawn,
+/// with what fits, and the next frame draws as before (A139).
+#[test]
+fn a_scene_larger_than_the_largest_atlas_is_drawn_with_what_fits() {
+    let mut bridge = PaintBridge {
+        text: TextContext::with_atlas(FontSystem::test(), 0, 128),
+    };
+    bridge.text.set_max_atlas_size(128);
+    let big = alphabets();
+    let mut list = DisplayList::new();
+    bridge.paint_scene(&big, 1.0, &mut list).unwrap();
+    let drawn = glyph_runs(&list);
+    assert!((1..5).contains(&drawn), "{drawn} of 5 runs drawn");
+    let stats = bridge.text.stats();
+    assert_eq!(stats.atlas_side, 128, "never past the largest side");
+    assert!(stats.overflowed > 0);
+    list.items.clear();
+    let small = Scene {
+        commands: big.commands[..1].to_vec(),
+    };
+    bridge.paint_scene(&small, 1.0, &mut list).unwrap();
+    assert_eq!(glyph_runs(&list), 1);
+}
+
+/// A glyph larger than the whole atlas grows it too.
+#[test]
+fn a_glyph_larger_than_the_atlas_grows_it() {
+    let mut bridge = PaintBridge {
+        text: TextContext::with_atlas(FontSystem::test(), 0, 64),
+    };
+    let scene = Scene {
+        commands: vec![PaintCmd::Text(TextRun {
+            element: ElementId::ROOT,
+            rect: Rect::new(0.0, 0.0, 400.0, 200.0),
+            text: "W".into(),
+            font: FontSpec::sized(120.0),
+            color: Color::WHITE,
+            truncate: false,
+        })],
+    };
+    let mut list = DisplayList::new();
+    bridge.paint_scene(&scene, 1.0, &mut list).unwrap();
+    assert_eq!(glyph_runs(&list), 1);
+    assert!(bridge.text.stats().atlas_side > 64);
 }
 
 #[test]

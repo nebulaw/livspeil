@@ -250,6 +250,10 @@ impl PaintRenderer {
                 render::Renderer::new(&gpu.device, target.format),
             ));
             // A new renderer has no atlas texture: upload everything again.
+            // The atlas grows no larger than the device's textures.
+            self.bridge
+                .text
+                .set_max_atlas_size(gpu.device.limits().max_texture_dimension_2d);
             self.bridge.text.clear_atlas();
         }
         let Some((_, renderer)) = &mut self.renderer else {
