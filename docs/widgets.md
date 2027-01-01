@@ -341,7 +341,9 @@ theme's component styles, `[components.picker]` for the rows and
 `[components.launcher]` for the floating panel (`docs/configuration.md`).
 Only the rows in view (and a margin) are built, through the scroll view's
 virtualized content, the path `VirtualList` takes too, so a list of
-hundreds (every installed font family) costs the rows shown (A139).
+hundreds (every installed font family) costs the rows shown. A row's label
+and detail stay on one line and are cut with an ellipsis when longer than
+the row; the whole label is the row's accessible name (A139).
 The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.

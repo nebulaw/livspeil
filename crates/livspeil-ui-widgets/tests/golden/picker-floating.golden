@@ -8,50 +8,50 @@ clip 60,60 680x507 r=22
   quad separator 75,116 650x1 fill=oklch(1 0 0 / 0.06)
   clip 75,128 650x428 r=0
     icon icon 87,140 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,134 594x17 "item1" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,134 594x17 "item1" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,151 594x15 r=0
-      text detail 121,151 48x15 "number 1" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,151 594x15 "number 1" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     quad pick:item10 75,176 650x44 r=13 fill=oklch(0.9 0 0 / 1)
     icon icon 87,188 20x20 filled/bx-window color=oklch(0.16 0 0 / 0.86)
-    text label 121,182 594x17 "item10" size=13 color=oklch(0.16 0 0 / 0.92)
+    text label 121,182 594x17 "item10" size=13 truncate color=oklch(0.16 0 0 / 0.92)
     clip 121,199 594x15 r=0
-      text detail 121,199 54x15 "number 10" size=11 color=oklch(0.16 0 0 / 0.86)
+      text detail 121,199 594x15 "number 10" size=11 truncate color=oklch(0.16 0 0 / 0.86)
     pop
     icon icon 87,236 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,230 594x17 "item11" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,230 594x17 "item11" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,247 594x15 r=0
-      text detail 121,247 54x15 "number 11" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,247 594x15 "number 11" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,284 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,278 594x17 "item12" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,278 594x17 "item12" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,295 594x15 r=0
-      text detail 121,295 54x15 "number 12" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,295 594x15 "number 12" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,332 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,326 594x17 "item13" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,326 594x17 "item13" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,343 594x15 r=0
-      text detail 121,343 54x15 "number 13" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,343 594x15 "number 13" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,380 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,374 594x17 "item14" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,374 594x17 "item14" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,391 594x15 r=0
-      text detail 121,391 54x15 "number 14" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,391 594x15 "number 14" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,428 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,422 594x17 "item15" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,422 594x17 "item15" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,439 594x15 r=0
-      text detail 121,439 54x15 "number 15" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,439 594x15 "number 15" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,476 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,470 594x17 "item16" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,470 594x17 "item16" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,487 594x15 r=0
-      text detail 121,487 54x15 "number 16" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,487 594x15 "number 16" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
     icon icon 87,524 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-    text label 121,518 594x17 "item17" size=13 color=oklch(0.97 0 0 / 0.92)
+    text label 121,518 594x17 "item17" size=13 truncate color=oklch(0.97 0 0 / 0.92)
     clip 121,535 594x15 r=0
-      text detail 121,535 54x15 "number 17" size=11 color=oklch(0.97 0 0 / 0.62)
+      text detail 121,535 594x15 "number 17" size=11 truncate color=oklch(0.97 0 0 / 0.62)
     pop
   pop
 pop

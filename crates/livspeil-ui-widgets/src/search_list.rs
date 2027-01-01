@@ -765,7 +765,9 @@ fn rows(parts: SearchList, app: &App, info: &ScrollInfo) -> Element {
     Semantics::new(Role::ListBox).label("Results").apply(list)
 }
 
-/// The row of the match at `at`: its mark, its label and its detail.
+/// The row of the match at `at`: its mark, its label and its detail, each
+/// on one line and cut with an ellipsis when it is longer than the row (the
+/// whole label is the row's accessible name).
 fn row(parts: SearchList, app: &App, at: usize) -> Element {
     let theme = app.theme();
     let look = *look(theme);
@@ -780,8 +782,10 @@ fn row(parts: SearchList, app: &App, at: usize) -> Element {
     let line = |content: SharedString, key: &str, size: f32, color| {
         text(content)
             .key(key.to_owned())
+            .w_full()
             .font_size(size)
             .text_color(color)
+            .truncate()
             .hit_test(false)
     };
     let label = line(item.label.clone(), "label", font, paint.label);

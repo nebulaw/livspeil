@@ -1,14 +1,15 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! SearchList: long lists build only the rows in view (A139).
+//! SearchList: long lists build only the rows in view, and long labels are
+//! cut rather than run out of their row (A139).
 
 mod common;
 
 use std::cell::Cell;
 use std::rc::Rc;
 
-use common::{find, host_sized};
+use common::{find, host_sized, scene};
 use livspeil_ui_core::{TestHost, div};
 use livspeil_ui_layout::Size;
 use livspeil_ui_widgets::{ListLook, PickerItem, SearchList, searching};
@@ -76,4 +77,26 @@ fn a_long_list_builds_only_the_rows_in_view() {
     );
     assert!(built(&h) < 20, "still only the rows in view");
     assert!(h.app.find("font:Family 000").is_none());
+}
+
+#[test]
+fn a_long_label_is_cut_in_its_row_and_named_whole() {
+    let long = "A Family Whose Name Is Far Longer Than Any Menu Is Wide";
+    let h = menu(vec![PickerItem::new(long, "").in_family(long)]);
+    let row = find(&h, &format!("font:{long}"));
+    let label = h.app.bounds(row.child("words").child("label")).unwrap();
+    let inside = h.app.bounds(row).unwrap();
+    assert!(
+        label.right() <= inside.right() + 0.5,
+        "{label:?} inside {inside:?}"
+    );
+    let drawn = scene(&h);
+    assert!(
+        drawn
+            .lines()
+            .any(|l| l.contains("text label") && l.contains(long) && l.contains("truncate")),
+        "cut with an ellipsis when painted:\n{drawn}"
+    );
+    let node = h.app.semantic_node(row).expect("an option");
+    assert_eq!(node.label(), Some(long), "named whole");
 }
