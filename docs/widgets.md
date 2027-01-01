@@ -339,6 +339,9 @@ row's icon is optional: `PickerItem::icon(name)` for a glyph of the set,
 rounded rows and the separator stand clear of the panel's edges. The sizes are the
 theme's component styles, `[components.picker]` for the rows and
 `[components.launcher]` for the floating panel (`docs/configuration.md`).
+Only the rows in view (and a margin) are built, through the scroll view's
+virtualized content, the path `VirtualList` takes too, so a list of
+hundreds (every installed font family) costs the rows shown (A139).
 The query is drawn at the
 type scale's largest size and the list's height animates as the results
 change, so the panel grows and shrinks with what matches.

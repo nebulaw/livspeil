@@ -54,14 +54,4 @@ clip 76,134 648x428 r=0
   clip 122,541 592x15 r=0
     text detail 122,541 54x15 "number 17" size=11 color=oklch(0.97 0 0 / 0.62)
   pop
-  icon icon 88,578 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-  text label 122,572 592x17 "item18" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 122,589 592x15 r=0
-    text detail 122,589 54x15 "number 18" size=11 color=oklch(0.97 0 0 / 0.62)
-  pop
-  icon icon 88,626 20x20 filled/bx-window color=oklch(0.97 0 0 / 0.62)
-  text label 122,620 592x17 "item19" size=13 color=oklch(0.97 0 0 / 0.92)
-  clip 122,637 592x15 r=0
-    text detail 122,637 54x15 "number 19" size=11 color=oklch(0.97 0 0 / 0.62)
-  pop
 pop

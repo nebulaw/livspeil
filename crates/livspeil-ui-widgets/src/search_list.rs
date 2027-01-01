@@ -19,7 +19,7 @@ use livspeil_ui_theme::{Color, MotionSpec, PickerStyle, PropertyKind, Theme};
 
 use crate::dialog::{CURVE, FLOAT_SCOPE};
 use crate::env::Env;
-use crate::scroll::ScrollView;
+use crate::scroll::{ScrollInfo, ScrollView, virtual_rows};
 use crate::semantics::{Role, Semantics};
 use crate::style::{self, metrics};
 use crate::text_field::{FieldSize, TextField};
@@ -258,11 +258,6 @@ struct Body {
     parts: Option<SearchList>,
 }
 
-/// The rows, rendered again when the matches or the highlight change.
-struct Rows {
-    parts: SearchList,
-}
-
 /// What the query field's callbacks use: the state and the list it grows.
 #[derive(Clone, Copy)]
 struct Typed {
@@ -325,12 +320,13 @@ impl SearchList {
             name,
         };
         body.update(app, |b, _| b.parts = Some(parts));
-        let rows = app.new_view(Rows { parts });
+        // Built with the list, which renders again when the matches or the
+        // highlight change (it reads them) or the rows in view do.
         list.update(app, |s, _| {
-            s.set_content(move |_, _| Element::view(&rows));
+            s.set_content(move |app, info| rows(parts, app, info));
         });
         app.own(owner, state.id());
-        for view in [field.id(), list.id(), rows.id(), body.id()] {
+        for view in [field.id(), list.id(), body.id()] {
             app.own(owner, view);
         }
         parts
@@ -738,100 +734,110 @@ impl Render for Body {
     }
 }
 
-impl Render for Rows {
-    fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
-        let theme = cx.theme().clone();
-        let colors = theme.colors();
-        let look = *look(&theme);
-        let font = metrics(&theme).font;
-        let parts = self.parts;
-        let state = parts.state.read(cx);
-        let within = state.look;
-        let mut rows = div().key("rows").flex_col().gap(look.row_gap).w_full();
-        if state.matches.is_empty() {
-            // A quiet line, centred: never an empty panel.
-            return rows
-                .h(look.row_height)
-                .items_center()
-                .justify_center()
-                .child(
-                    text(state.nothing.clone())
-                        .key("none")
-                        .name(format!("{}-none", parts.name))
-                        .font_size(font)
-                        .text_color(colors.text_secondary),
-                );
-        }
-        for (at, item) in state.matches.iter().enumerate() {
-            let lit = at == state.highlight;
-            let paint = RowPaint::new(within, lit, &theme);
-            let line = |content: SharedString, key: &str, size: f32, color| {
-                text(content)
-                    .key(key.to_owned())
-                    .font_size(size)
-                    .text_color(color)
-                    .hit_test(false)
-            };
-            let words = div()
-                .key("words")
-                .grow()
-                .h(look.row_height)
-                .flex_col()
-                .justify_center()
-                .hit_test(false)
-                .child({
-                    let label = line(item.label.clone(), "label", font, paint.label);
-                    match &item.family {
-                        Some(family) => label.font_family(family),
-                        None => label,
-                    }
-                })
-                // One line, however long it is: what does not fit is cut off
-                // rather than run into the next row.
-                .child(
-                    div()
-                        .key("about")
-                        .w_full()
-                        .h(((font - 2.0) * 1.35).ceil())
-                        .clip()
-                        .hit_test(false)
-                        .child(line(
-                            item.detail.clone(),
-                            "detail",
-                            font - 2.0,
-                            paint.detail,
-                        )),
-                );
-            let mut row = div()
-                .key(format!("item-{at}"))
-                .name(format!("{}:{}", parts.name, item.label))
-                .w_full()
-                .h(look.row_height)
-                .rounded(look.row_radius)
-                .flex_row()
-                .items_center()
-                .px(look.row_inset)
-                .gap(look.icon_gap)
-                .children(
-                    item.icon
-                        .clone()
-                        .map(|icon| mark(icon, paint.detail, &theme)),
-                )
-                .child(words);
-            row = row.on_click(move |_, cx| choose(parts.state, cx, at));
-            if within != ListLook::Panel {
-                row = row.hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)));
-            }
-            if let Some(fill) = paint.fill {
-                row = row.bg(fill);
-            }
-            let semantics = Semantics::new(Role::ListBoxOption)
-                .label(&*item.label)
-                .selected(lit);
-            rows = rows.child(semantics.apply(row));
-        }
-        Semantics::new(Role::ListBox).label("Results").apply(rows)
+/// The rows of `parts`: only those in the region `info` asks for are built
+/// (a list of hundreds costs the rows in view).
+fn rows(parts: SearchList, app: &App, info: &ScrollInfo) -> Element {
+    let theme = app.theme();
+    let look = *look(theme);
+    let state = parts.state.read(app);
+    if state.matches.is_empty() {
+        // A quiet line, centred: never an empty panel.
+        let none = text(state.nothing.clone())
+            .key("none")
+            .name(format!("{}-none", parts.name))
+            .font_size(metrics(theme).font)
+            .text_color(theme.colors().text_secondary);
+        return div()
+            .key("rows")
+            .w_full()
+            .h(look.row_height)
+            .flex_col()
+            .items_center()
+            .justify_center()
+            .child(none);
     }
+    let count = state.matches.len();
+    let list = virtual_rows(info, count, pitch(&look), look.row_height, |at| {
+        row(parts, app, at)
+    })
+    .key("rows")
+    .w_full();
+    Semantics::new(Role::ListBox).label("Results").apply(list)
+}
+
+/// The row of the match at `at`: its mark, its label and its detail.
+fn row(parts: SearchList, app: &App, at: usize) -> Element {
+    let theme = app.theme();
+    let look = *look(theme);
+    let font = metrics(theme).font;
+    let state = parts.state.read(app);
+    let within = state.look;
+    let Some(item) = state.matches.get(at) else {
+        return div();
+    };
+    let lit = at == state.highlight;
+    let paint = RowPaint::new(within, lit, theme);
+    let line = |content: SharedString, key: &str, size: f32, color| {
+        text(content)
+            .key(key.to_owned())
+            .font_size(size)
+            .text_color(color)
+            .hit_test(false)
+    };
+    let label = line(item.label.clone(), "label", font, paint.label);
+    let words = div()
+        .key("words")
+        .grow()
+        .h(look.row_height)
+        .flex_col()
+        .justify_center()
+        .hit_test(false)
+        .child(match &item.family {
+            Some(family) => label.font_family(family),
+            None => label,
+        })
+        .child(
+            div()
+                .key("about")
+                .w_full()
+                .h(((font - 2.0) * 1.35).ceil())
+                .clip()
+                .hit_test(false)
+                .child(line(
+                    item.detail.clone(),
+                    "detail",
+                    font - 2.0,
+                    paint.detail,
+                )),
+        );
+    let mut row = div()
+        .key(format!("item-{at}"))
+        .name(format!("{}:{}", parts.name, item.label))
+        .w_full()
+        .h(look.row_height)
+        .rounded(look.row_radius)
+        .flex_row()
+        .items_center()
+        .px(look.row_inset)
+        .gap(look.icon_gap)
+        .children(
+            item.icon
+                .clone()
+                .map(|icon| mark(icon, paint.detail, theme)),
+        )
+        .child(words);
+    row = row.on_click(move |_, cx| choose(parts.state, cx, at));
+    if within != ListLook::Panel {
+        let hover = style::row_highlight(theme).with_alpha(0.05);
+        row = row.hover(move |r| r.bg(hover));
+    }
+    if let Some(fill) = paint.fill {
+        row = row.bg(fill);
+    }
+    let semantics = Semantics::new(Role::ListBoxOption)
+        .label(&*item.label)
+        .selected(lit);
+    semantics.apply(row)
 }
 
 #[cfg(test)]
