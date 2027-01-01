@@ -11,7 +11,7 @@ use livspeil_ui_core::{
     actions as core, div, text,
 };
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{Material, MotionClass};
+use livspeil_ui_theme::{Material, MotionClass, Theme};
 
 use crate::env::{Dismiss, Env, OverlayKey, OverlayKind, PopupBuilder};
 use crate::keymap::actions;
@@ -345,11 +345,47 @@ fn popup(view: View<Select>, app: &App, appearing: bool) -> Vec<Element> {
     vec![scrim, list]
 }
 
+impl Select {
+    /// A pop-up menu's closed look, `width` wide in `theme`, showing
+    /// `value` (a text element; its size is the menu's) before the
+    /// chevron: for a control that opens something else, as a menu does.
+    #[must_use]
+    pub fn frame(theme: &Theme, width: f32, value: Element) -> Element {
+        let m = metrics(theme);
+        let c = theme.colors();
+        div()
+            .w(width)
+            .h(m.height)
+            .px(m.pad_x)
+            .flex_row()
+            .items_center()
+            .gap(m.gap)
+            .rounded(m.radius)
+            .bg(c.surface[2])
+            .border(1.0, style::hairline(theme))
+            .transition(MotionClass::Micro)
+            .child(
+                value
+                    .key("value")
+                    .nowrap()
+                    .font_size(m.font)
+                    .hit_test(false)
+                    .grow(),
+            )
+            .child(
+                text("⌄")
+                    .key("chevron")
+                    .font_size(m.font)
+                    .text_color(c.text_secondary)
+                    .hit_test(false),
+            )
+    }
+}
+
 impl Render for Select {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let view = cx.view();
         let theme = cx.theme().clone();
-        let m = metrics(&theme);
         let c = theme.colors();
         let name = self
             .name
@@ -360,34 +396,7 @@ impl Render for Select {
             Some(o) => (o.clone(), c.text_primary),
             None => (self.placeholder.clone(), c.text_tertiary),
         };
-        let mut el = div()
-            .name(name)
-            .w(self.width)
-            .h(m.height)
-            .px(m.pad_x)
-            .flex_row()
-            .items_center()
-            .gap(m.gap)
-            .rounded(m.radius)
-            .bg(c.surface[2])
-            .border(1.0, style::hairline(&theme))
-            .transition(MotionClass::Micro)
-            .child(
-                text(shown)
-                    .key("value")
-                    .nowrap()
-                    .font_size(m.font)
-                    .text_color(color)
-                    .hit_test(false)
-                    .grow(),
-            )
-            .child(
-                text("⌄")
-                    .key("chevron")
-                    .font_size(m.font)
-                    .text_color(c.text_secondary)
-                    .hit_test(false),
-            );
+        let mut el = Select::frame(&theme, self.width, text(shown).text_color(color)).name(name);
         el = self.semantics(cx).apply(el);
         if self.disabled {
             return style::disabled(el, true);

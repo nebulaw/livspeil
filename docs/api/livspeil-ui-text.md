@@ -232,6 +232,25 @@ pub enum TextError {
 }
 // impl Display, Error
 
+/// Why a role's family cannot draw: its text is drawn in Livspeil's default for the role instead.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FamilyProblem {
+    /// No installed or bundled family has the name.
+    NotInstalled,
+    /// The family is there, but its font file cannot be read.
+    Unreadable,
+}
+// impl Display
+
+/// A family a person can choose.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InstalledFamily {
+    /// Its name, as a theme names it.
+    pub name: String,
+    /// Whether every glyph has the same advance (a mono).
+    pub monospaced: bool,
+}
+
 /// Fonts plus layout scratch space.
 pub struct FontSystem { /* private fields */ }
 impl FontSystem {
@@ -251,14 +270,24 @@ impl FontSystem {
         data: Vec<u8>,
         label: &str,
     ) -> Result<usize, TextError>;
+    /// Register every face in `data` under the family name `family`: a face of one family standing in for another (a test's "chosen family" drawn with a bundled font, so no test depends on the fonts a machine has).
+    pub fn register_font_data_as(
+        &mut self,
+        data: Vec<u8>,
+        family: &str,
+    ) -> Result<usize, TextError>;
     /// Read and register a font file.
     pub fn load_font_file(&mut self, path: &Path) -> Result<usize, TextError>;
     /// Names of all known families, sorted (includes system families when enabled).
     pub fn family_names(&mut self) -> Vec<String>;
     /// The profile of the face that draws text in `family`: its own, or for a role whose family is not installed or cannot be read, the role's default in Livspeil's type with that one's profile.
     pub fn face(&mut self, family: &FamilySpec) -> Arc<FaceProfile>;
-    /// Whether `family` is in the collection and its default face reads.
-    pub fn is_usable(&mut self, family: &str) -> bool;
+    /// Why `family` cannot draw, if it cannot: not in the collection, or its default face does not read.
+    pub fn family_problem(&mut self, family: &str) -> Option<FamilyProblem>;
+    /// The families a person can choose, sorted by name: every family of the collection (the bundled ones, and the system's with system fonts) whose default face reads, each marked monospaced or not.
+    pub fn installed_families(&mut self) -> &[InstalledFamily];
+    /// Whether the installed families were looked for.
+    pub fn has_discovered(&self) -> bool;
 }
 // impl Debug, Default
 

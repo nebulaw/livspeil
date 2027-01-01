@@ -471,6 +471,14 @@ A134); the cases are section S of `docs/test-plan.md`.
    file does not hold yet, so a refused value springs back. The accent's
    own colour is typed in a popover and checked by the theme's colour
    parser before it is written; "Your colour" is shown while one is set.
+   Appearance's Font group (D128) sets the family of the interface
+   (Interface), of headings (Headings) and of monospaced text
+   (Monospaced): each control is a pop-up menu's closed look showing the
+   family's name drawn in it, or "Livspeil default"; it opens a menu with a
+   search field over the families installed, "Livspeil default" first and
+   each drawn in itself (Monospaced lists only fixed-pitch families). The
+   list is found when a menu first opens, never before. Choosing writes
+   `fonts.<role>.family` to `theme.toml`; "Livspeil default" removes it.
    The window's keys: Cmd or Ctrl+F and `/` search, Escape clears it, Cmd
    or Ctrl+[ and ] go back and forward, Option held shows keys (none while a
    sheet is open). The window rules' list has a column each for what a rule

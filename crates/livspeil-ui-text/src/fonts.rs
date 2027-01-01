@@ -10,11 +10,13 @@ use std::sync::Arc;
 
 use livspeil_ui_theme::{FALLBACKS, FaceProfile, Typography};
 use parley::fontique::{
-    Blob, Collection, CollectionOptions, FallbackKey, FamilyId, GenericFamily, Script, SourceCache,
+    Blob, Collection, CollectionOptions, FallbackKey, FamilyId, FontInfoOverride, GenericFamily,
+    Script, SourceCache,
 };
 use parley::{FontContext, LayoutContext};
 
 use crate::error::TextError;
+use crate::families::{self, FamilyProblem, InstalledFamily};
 use crate::style::{ColorRole, FamilySpec};
 
 /// A bundled font file.
@@ -74,7 +76,9 @@ pub struct FontSystem {
     system_fonts: bool,
     /// Whether each family asked for is there and can be read, found once
     /// per name; forgotten when fonts are added.
-    usable: HashMap<String, bool>,
+    problems: HashMap<String, Option<FamilyProblem>>,
+    /// The families a person can choose, found on the first ask.
+    installed: Option<Vec<InstalledFamily>>,
 }
 
 impl fmt::Debug for FontSystem {
@@ -101,7 +105,8 @@ impl FontSystem {
             },
             layout: LayoutContext::new(),
             system_fonts,
-            usable: HashMap::new(),
+            problems: HashMap::new(),
+            installed: None,
         }
     }
 
@@ -150,15 +155,44 @@ impl FontSystem {
         self.register(Blob::new(Arc::new(data)), label)
     }
 
+    /// Register every face in `data` under the family name `family`: a
+    /// face of one family standing in for another (a test's "chosen
+    /// family" drawn with a bundled font, so no test depends on the fonts
+    /// a machine has).
+    ///
+    /// # Errors
+    /// [`TextError::NoFontsInData`] when no face could be parsed.
+    pub fn register_font_data_as(
+        &mut self,
+        data: Vec<u8>,
+        family: &str,
+    ) -> Result<usize, TextError> {
+        let named = FontInfoOverride {
+            family_name: Some(family),
+            ..FontInfoOverride::default()
+        };
+        self.register_with(Blob::new(Arc::new(data)), family, Some(named))
+    }
+
     fn register(&mut self, data: Blob<u8>, label: &str) -> Result<usize, TextError> {
-        let added = self.fonts.collection.register_fonts(data, None);
+        self.register_with(data, label, None)
+    }
+
+    fn register_with(
+        &mut self,
+        data: Blob<u8>,
+        label: &str,
+        named: Option<FontInfoOverride<'_>>,
+    ) -> Result<usize, TextError> {
+        let added = self.fonts.collection.register_fonts(data, named);
         let faces = added.iter().map(|(_, fonts)| fonts.len()).sum();
         if faces == 0 {
             return Err(TextError::NoFontsInData {
                 label: label.to_owned(),
             });
         }
-        self.usable.clear();
+        self.problems.clear();
+        self.installed = None;
         self.refresh_fallbacks();
         Ok(faces)
     }
@@ -200,35 +234,50 @@ impl FontSystem {
     pub fn face(&mut self, family: &FamilySpec) -> Arc<FaceProfile> {
         let profile = family.profile();
         match family {
-            FamilySpec::Face(role, _) if !self.is_usable(&profile.family) => {
+            FamilySpec::Face(role, _) if self.family_problem(&profile.family).is_some() => {
                 Arc::clone(Typography::livspeil().get(*role))
             }
             _ => Arc::clone(profile),
         }
     }
 
-    /// Whether `family` is in the collection and its default face reads.
+    /// Why `family` cannot draw, if it cannot: not in the collection, or
+    /// its default face does not read.
     ///
     /// The first ask for a name looks it up in the names the collection
     /// already has and parses one face; later asks are a map lookup.
-    pub fn is_usable(&mut self, family: &str) -> bool {
-        if let Some(known) = self.usable.get(family) {
+    pub fn family_problem(&mut self, family: &str) -> Option<FamilyProblem> {
+        if let Some(known) = self.problems.get(family) {
             return *known;
         }
-        let usable = self.reads(family);
-        self.usable.insert(family.to_owned(), usable);
-        usable
+        let FontContext {
+            collection,
+            source_cache,
+        } = &mut self.fonts;
+        let found = families::problem(collection, source_cache, family);
+        self.problems.insert(family.to_owned(), found);
+        found
     }
 
-    fn reads(&mut self, family: &str) -> bool {
-        let Some(info) = self.fonts.collection.family_by_name(family) else {
-            return false;
-        };
-        let Some(font) = info.default_font() else {
-            return false;
-        };
-        font.load(Some(&mut self.fonts.source_cache))
-            .is_some_and(|blob| skrifa::FontRef::from_index(blob.as_ref(), font.index()).is_ok())
+    /// The families a person can choose, sorted by name: every family of
+    /// the collection (the bundled ones, and the system's with system
+    /// fonts) whose default face reads, each marked monospaced or not.
+    ///
+    /// Found on the first call, which reads one face of every family;
+    /// nothing is read before, and later calls return the same list.
+    pub fn installed_families(&mut self) -> &[InstalledFamily] {
+        let FontContext {
+            collection,
+            source_cache,
+        } = &mut self.fonts;
+        self.installed
+            .get_or_insert_with(|| families::discover(collection, source_cache))
+    }
+
+    /// Whether the installed families were looked for.
+    #[must_use]
+    pub fn has_discovered(&self) -> bool {
+        self.installed.is_some()
     }
 
     /// Put Livspeil's faces first in the generic families and in the script

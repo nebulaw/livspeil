@@ -79,6 +79,9 @@ pub struct Live {
     starter: start::Starter,
     /// The host Live runs in, as it was mounted.
     host: HostMode,
+    /// Whether a font family can draw, asked of the fonts Live draws with
+    /// (D128); none before it is mounted.
+    families: Option<crate::config::FamilyCheck>,
 }
 
 /// The largest places file read.
@@ -387,6 +390,7 @@ impl Live {
             shell: None,
             starter: start::Starter::default(),
             host: HostMode::Augmented,
+            families: None,
         }
     }
 
@@ -479,6 +483,16 @@ impl Live {
     #[must_use]
     pub fn host(&self) -> HostMode {
         self.host
+    }
+
+    /// Ask `check` whether a family the theme names can draw.
+    pub(crate) fn set_family_check(&mut self, check: crate::config::FamilyCheck) {
+        self.families = Some(check);
+    }
+
+    /// What says whether a family the theme names can draw.
+    pub(crate) fn family_check(&self) -> Option<&crate::config::FamilyCheck> {
+        self.families.as_ref()
     }
 
     pub(crate) fn set_host(&mut self, host: HostMode) {

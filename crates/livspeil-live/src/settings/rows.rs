@@ -15,7 +15,7 @@ use livspeil_ui_widgets::{
 
 use super::look::{body, note, sizes};
 use super::shared::{Shared, row_name};
-use super::{accent, format, lists, scheme};
+use super::{accent, fonts, format, lists, scheme};
 use crate::HostMode;
 
 /// What a row is drawn with.
@@ -216,6 +216,7 @@ fn control(cx: &RowCx<'_>, setting: &'static Setting, applies: bool) -> Element 
             ..
         } => scheme::thumbnails(cx, setting, options, now.as_ref()),
         Kind::Accent => accent::swatches(cx, setting, now.as_ref(), applies),
+        Kind::Family { .. } => fonts::control(cx, setting, now.as_ref()),
         Kind::Info => text(info(setting, cx.shared.host, cx.app.key_labels()))
             .nowrap()
             .font_size(cx.theme.metrics().body)

@@ -168,6 +168,7 @@ fn expected(setting: &Setting) -> String {
         Kind::Switch { .. } => "true or false".to_owned(),
         Kind::Number { .. } => "a number".to_owned(),
         Kind::Accent => "a colour, or neutral".to_owned(),
+        Kind::Family { .. } => "a family name, or Livspeil's".to_owned(),
         Kind::Choice { options, .. } => {
             let words: Vec<String> = options
                 .iter()
@@ -188,7 +189,10 @@ fn expected(setting: &Setting) -> String {
 /// Whether `value` is one the setting holds.
 fn check(setting: &Setting, value: &Value) -> Result<(), EditError> {
     let fits = match (setting.kind, value) {
-        (Kind::Switch { .. }, Value::Bool(_)) | (Kind::Accent, Value::Color(_)) => true,
+        (Kind::Switch { .. }, Value::Bool(_)) | (Kind::Accent, Value::Name(_)) => true,
+        (Kind::Family { .. }, Value::Name(name)) => {
+            name.as_deref().is_none_or(|n| !n.trim().is_empty())
+        }
         (Kind::Number { .. }, Value::Number(n)) => n.is_finite(),
         (Kind::Choice { options, .. }, value) => options.iter().any(|p| p.value.value() == *value),
         (Kind::List(ListOf::Tables), Value::List(entries)) => entries
@@ -212,7 +216,7 @@ fn check(setting: &Setting, value: &Value) -> Result<(), EditError> {
 fn writable(value: &Value) -> bool {
     match value {
         Value::Number(n) => n.is_finite(),
-        Value::Color(color) => color.is_some(),
+        Value::Name(color) => color.is_some(),
         Value::Bool(_) | Value::Text(_) => true,
         Value::List(items) => items.iter().all(writable),
         Value::Table(pairs) => pairs.iter().all(|(_, v)| writable(v)),
@@ -250,7 +254,9 @@ fn value_of(setting: &Setting, item: &Item) -> Result<Value, EditError> {
             Some(Value::Number(*n.value()))
         }
         (Kind::Choice { .. }, Some(Toml::String(s))) => Some(Value::Text(s.value().clone())),
-        (Kind::Accent, Some(Toml::String(s))) => Some(Value::Color(Some(s.value().clone()))),
+        (Kind::Accent | Kind::Family { .. }, Some(Toml::String(s))) => {
+            Some(Value::Name(Some(s.value().clone())))
+        }
         _ => None,
     };
     value.ok_or_else(|| EditError::WrongValue {
@@ -303,8 +309,8 @@ fn toml_value(value: &Value) -> Option<toml_edit::Value> {
         Value::Bool(b) => (*b).into(),
         Value::Number(n) if n.fract() == 0.0 && n.abs() < EXACT => (*n as i64).into(),
         Value::Number(n) => (*n).into(),
-        Value::Text(text) | Value::Color(Some(text)) => text.as_str().into(),
-        Value::Color(None) => return None,
+        Value::Text(text) | Value::Name(Some(text)) => text.as_str().into(),
+        Value::Name(None) => return None,
         Value::List(items) => {
             let items = items.iter().map(toml_value).collect::<Option<Vec<_>>>()?;
             toml_edit::Value::Array(items.into_iter().collect())

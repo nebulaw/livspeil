@@ -17,6 +17,7 @@ use livspeil_ui_widgets::{Env, ScrollView, TextField};
 use super::accent::Colour;
 use super::archive::Archive;
 use super::controls::Controls;
+use super::fonts::FontMenu;
 use super::nav::Nav;
 use super::rules::RulesUi;
 use super::shortcuts::Shortcuts;
@@ -41,6 +42,8 @@ pub(super) struct Shared {
     pub(super) scroll: View<ScrollView>,
     pub(super) search: View<TextField>,
     pub(super) colour: Colour,
+    /// The menu of font families.
+    pub(super) fonts: FontMenu,
     pub(super) rules: RulesUi,
     pub(super) shortcuts: Rc<Shortcuts>,
     /// Export, import and resetting everything.

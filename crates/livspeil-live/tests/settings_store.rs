@@ -56,9 +56,13 @@ fn values(setting: &Setting) -> Vec<Value> {
         Kind::Number { min, max, .. } => values.extend([Value::Number(min), Value::Number(max)]),
         Kind::Choice { options, .. } => values.extend(options.iter().map(|p| p.value.value())),
         Kind::Accent => values.extend([
-            Value::Color(Some("#a776e8".to_owned())),
-            Value::Color(Some("oklch(0.70 0.15 300)".to_owned())),
-            Value::Color(None),
+            Value::Name(Some("#a776e8".to_owned())),
+            Value::Name(Some("oklch(0.70 0.15 300)".to_owned())),
+            Value::Name(None),
+        ]),
+        Kind::Family { .. } => values.extend([
+            Value::Name(Some("Test Family".to_owned())),
+            Value::Name(None),
         ]),
         Kind::List(_) | Kind::Info | Kind::Action { .. } => {}
     }
@@ -101,8 +105,8 @@ fn literal(path: &[&str], value: &Value) -> String {
     let shown = match value {
         Value::Bool(b) => b.to_string(),
         Value::Number(n) => format!("{n:?}"),
-        Value::Text(t) | Value::Color(Some(t)) => format!("\"{t}\""),
-        Value::Color(None) => return String::new(),
+        Value::Text(t) | Value::Name(Some(t)) => format!("\"{t}\""),
+        Value::Name(None) => return String::new(),
         Value::List(_) | Value::Table(_) => value.to_string(),
     };
     match path.split_last() {
@@ -237,7 +241,7 @@ fn s14_a_value_its_file_refuses_is_not_written_and_leaves_no_partial_file() {
 fn s15_the_accent_is_one_colour_for_both_schemes_and_neutral_removes_it() {
     let (_dir, store) = store();
     let accent = key("theme.accent");
-    let colour = Value::Color(Some("#a776e8".to_owned()));
+    let colour = Value::Name(Some("#a776e8".to_owned()));
     store.write(accent, &colour).expect("written");
     let theme = Theme::parse(&text(&store, accent)).expect("a theme");
     let dark = text(&store, accent);
@@ -251,9 +255,9 @@ fn s15_the_accent_is_one_colour_for_both_schemes_and_neutral_removes_it() {
     );
     assert_ne!(theme, Theme::parse("").expect("the default"));
     assert_eq!(store.read(accent), Ok(colour));
-    store.write(accent, &Value::Color(None)).expect("neutral");
+    store.write(accent, &Value::Name(None)).expect("neutral");
     assert_eq!(text(&store, accent), "");
-    assert_eq!(store.read(accent), Ok(Value::Color(None)));
+    assert_eq!(store.read(accent), Ok(Value::Name(None)));
 }
 
 #[test]

@@ -32,6 +32,7 @@
 mod atlas;
 mod editor;
 mod error;
+mod families;
 mod fonts;
 mod layout;
 mod raster;
@@ -41,6 +42,7 @@ mod truncate;
 pub use atlas::{AtlasEntry, AtlasKey, AtlasRect, DirtyRect, GlyphAtlas};
 pub use editor::{Direction, EditKind, EditOp, Editor, Preedit, Selection};
 pub use error::TextError;
+pub use families::{FamilyProblem, InstalledFamily};
 pub use fonts::FontSystem;
 pub use layout::{
     Affinity, Alignment, GlyphQuad, GlyphRun, LayoutOptions, LineInfo, PositionedGlyph, Rect,

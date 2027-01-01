@@ -43,7 +43,9 @@ pub(super) fn value(setting: &Setting, value: &Value) -> String {
             .find(|p| super::values::same(&p.value.value(), value))
             .map_or_else(|| value.to_string(), |p| p.label.to_owned()),
         (Kind::Number { unit, step, .. }, Value::Number(n)) => number(*n, unit, step),
-        (Kind::Accent, Value::Color(None)) => "Neutral".to_owned(),
+        (Kind::Accent, Value::Name(None)) => "Neutral".to_owned(),
+        (Kind::Family { .. }, Value::Name(None)) => super::fonts::LIVSPEIL_DEFAULT.to_owned(),
+        (Kind::Family { .. }, Value::Name(Some(family))) => family.clone(),
         (_, value) => value.to_string(),
     }
 }

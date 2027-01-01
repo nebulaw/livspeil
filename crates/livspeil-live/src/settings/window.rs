@@ -21,6 +21,7 @@ use livspeil_ui_widgets::{ScrollView, TextField};
 use super::accent::Colour;
 use super::archive::Archive;
 use super::controls::Controls;
+use super::fonts::FontMenu;
 use super::nav::Nav;
 use super::pane::column;
 use super::rules::RulesUi;
@@ -66,6 +67,7 @@ impl SettingsWindow {
         let nav = app.new_model(Nav::open(state));
         let values = app.new_model(Values::read(store));
         let colour = Colour::make(app, home.env, values);
+        let fonts = FontMenu::make(app, home.env, values);
         let archive = Archive::make(app, home.env, exports, live);
         let search = app.new_view(search_field(home.env));
         let scroll = app.new_view(ScrollView::new(home.env, |_, _| div()).name("settings-scroll"));
@@ -82,6 +84,7 @@ impl SettingsWindow {
             scroll,
             search,
             colour,
+            fonts: fonts.clone(),
             rules,
             shortcuts,
             archive: archive.clone(),
@@ -133,6 +136,7 @@ impl SettingsWindow {
             window.id(),
         ];
         let parts = colour.entities().into_iter().chain(rules.entities());
+        let parts = parts.chain([fonts.entity()]);
         let parts = parts.chain(archive.entities());
         for entity in owned.into_iter().chain(parts) {
             home.own(entity);
@@ -177,6 +181,7 @@ impl Render for SettingsWindow {
                     .child(div().grow().child(Element::view(&shared.scroll))),
             )
             .child(shared.colour.element())
+            .child(shared.fonts.element())
             .children(shared.rules.sheet.element(cx, &shared))
             .children(shared.archive.elements())
     }

@@ -60,6 +60,7 @@ mod motion;
 mod theme_file;
 mod tokens;
 mod typography;
+mod typography_file;
 mod watch;
 
 pub use color::{Color, ColorParseError};

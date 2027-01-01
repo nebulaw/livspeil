@@ -15,9 +15,11 @@ pub enum Value {
     Number(f64),
     /// A choice's that the file writes as a string.
     Text(String),
-    /// The accent's: a colour as the theme writes one (`#a776e8`,
-    /// `oklch(0.70 0.15 300)`), or `None` for neutral.
-    Color(Option<String>),
+    /// A name the file writes as a string, or `None` for none written, so
+    /// Livspeil's default: the accent's colour as the theme writes one
+    /// (`#a776e8`, `oklch(0.70 0.15 300)`, `None` for neutral), a role's
+    /// font family (`None` for Livspeil's).
+    Name(Option<String>),
     /// A list of tables' (the window rules), each entry a [`Value::Table`];
     /// inside an entry, an array (a size).
     List(Vec<Value>),
@@ -43,8 +45,8 @@ impl fmt::Display for Value {
             Value::Bool(b) => write!(f, "{b}"),
             Value::Number(n) => write!(f, "{n}"),
             Value::Text(text) => write!(f, "\"{text}\""),
-            Value::Color(Some(color)) => write!(f, "\"{color}\""),
-            Value::Color(None) => f.write_str("neutral"),
+            Value::Name(Some(color)) => write!(f, "\"{color}\""),
+            Value::Name(None) => f.write_str("default"),
             Value::List(items) => {
                 f.write_str("[")?;
                 for (index, item) in items.iter().enumerate() {

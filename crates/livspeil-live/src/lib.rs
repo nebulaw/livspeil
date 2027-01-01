@@ -201,6 +201,7 @@ pub fn mount_for_mode(
     mode: HostMode,
 ) -> Mounted {
     live.set_host(mode);
+    live.set_family_check(config::family_check(env));
     // The sample window is an app where sample clients exist; the launch
     // key and the catalog count its windows together.
     let launched = Rc::new(Cell::new(1));

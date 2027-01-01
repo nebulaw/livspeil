@@ -1,4 +1,4 @@
-unknown-key: theme.toml:1:1: unknown field `colour`, expected one of `scheme`, `density`, `tier`, `reduce_transparency`, `spacing`, `type_sizes`, `icon_sizes`, `radii`, `elevation`, `elevation_light`, `elevation_dark`, `colors`, `metrics`, `components`
+unknown-key: theme.toml:1:1: unknown field `colour`, expected one of `scheme`, `density`, `tier`, `reduce_transparency`, `spacing`, `type_sizes`, `icon_sizes`, `radii`, `elevation`, `elevation_light`, `elevation_dark`, `colors`, `metrics`, `components`, `fonts`
 scheme: theme.toml:1:10: unknown scheme `sepia` (dark, light)
 spacing-length: theme.toml:1:11: expected 7 values, got 3
 negative-radius: theme.toml:2:6: size must be between 0 and 1000, got -2

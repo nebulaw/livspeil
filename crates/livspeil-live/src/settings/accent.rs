@@ -124,7 +124,7 @@ fn submit(
     let refusal = match Color::parse(text) {
         Err(error) => Some(error.to_string()),
         Ok(_) => {
-            let value = Value::Color(Some(text.to_owned()));
+            let value = Value::Name(Some(text.to_owned()));
             values.update(app, |values, cx| {
                 values.set(setting, &value);
                 cx.notify();
@@ -160,7 +160,7 @@ pub(super) fn swatches(
     applies: bool,
 ) -> Element {
     let set = match now {
-        Some(Value::Color(Some(text))) => Some(text.clone()),
+        Some(Value::Name(Some(text))) => Some(text.clone()),
         _ => None,
     };
     let mut swatches = vec![Swatch::new(neutral(cx.theme), "Neutral")];
@@ -175,7 +175,7 @@ pub(super) fn swatches(
         .custom("Choose a colour\u{2026}", move |cx| colour.open(cx, &env))
         .on_select(move |index, cx| {
             if index == 0 {
-                shared.set(cx, setting, Value::Color(None));
+                shared.set(cx, setting, Value::Name(None));
             }
         })
         .render(cx.theme)

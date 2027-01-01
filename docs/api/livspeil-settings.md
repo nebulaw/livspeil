@@ -209,6 +209,11 @@ pub enum Kind {
     },
     /// The accent: neutral (no colour set), or one colour for both schemes.
     Accent,
+    /// A font family: Livspeil's (none set), or one of those installed, each shown in itself; `monospaced` offers only fixed-pitch ones.
+    Family {
+        /// Only monospaced families are offered.
+        monospaced: bool,
+    },
     /// A list, each entry changed on its own (window rules, shortcuts).
     List(ListOf),
     /// A fact to read, not to change.
@@ -390,8 +395,8 @@ pub enum Value {
     Number(f64),
     /// A choice's that the file writes as a string.
     Text(String),
-    /// The accent's: a colour as the theme writes one (`#a776e8`, `oklch(0.70 0.15 300)`), or `None` for neutral.
-    Color(Option<String>),
+    /// A name the file writes as a string, or `None` for none written, so Livspeil's default: the accent's colour as the theme writes one (`#a776e8`, `oklch(0.70 0.15 300)`, `None` for neutral), a role's font family (`None` for Livspeil's).
+    Name(Option<String>),
     /// A list of tables' (the window rules), each entry a [`Value::Table`]; inside an entry, an array (a size).
     List(Vec<Value>),
     /// A table's, its keys in the file's order: a list of keys' (the keymap's bindings), or one entry of a list of tables (a rule).

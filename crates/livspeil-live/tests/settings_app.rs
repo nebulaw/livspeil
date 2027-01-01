@@ -17,7 +17,7 @@ use livspeil_live::{HostMode, Live, MOD, Mounted, SAMPLE_APP, mount_for_mode};
 use livspeil_settings::{Kind, PANES, Row, setting};
 use livspeil_ui_core::{App, ElementId, Key, Modifiers, TestHost};
 use livspeil_ui_layout::Size as ViewSize;
-use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_paint::PaintBridge;
 use livspeil_ui_text::FontSystem;
 use livspeil_ui_theme::{ConfigWatcher, Scheme};
 use livspeil_ui_widgets::Env;
@@ -31,7 +31,24 @@ struct Fx {
     m: Mounted,
     dir: tempfile::TempDir,
     watcher: ConfigWatcher,
+    env: Env,
     _bridge: PaintBridge,
+}
+
+/// The family a test chooses: a bundled mono under a name no machine has,
+/// so no test depends on the fonts installed.
+const TEST_MONO: &str = "Test Mono";
+
+/// The bundled fonts and [`TEST_MONO`].
+fn fonts() -> FontSystem {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/fonts/geist-mono/GeistMono[wght].ttf");
+    let mut fonts = FontSystem::test();
+    let data = std::fs::read(file).expect("the bundled mono");
+    fonts
+        .register_font_data_as(data, TEST_MONO)
+        .expect("it reads");
+    fonts
 }
 
 /// The files of `dir`.
@@ -50,10 +67,10 @@ fn fx(mode: HostMode) -> Fx {
 
 /// The same over the files of `dir`, kept from another run.
 fn fx_in(mode: HostMode, dir: tempfile::TempDir) -> Fx {
-    let bridge = PaintBridge::new(PaintFonts::test());
+    let bridge = PaintBridge::new(fonts());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
-    let env = Env::new(&mut app, FontSystem::test());
+    let env = Env::new(&mut app, fonts());
     let mut live = Live::new(Rect::new(0.0, 0.0, W, H));
     let store = SettingsStore::new(files(dir.path()));
     live.add_builtin(builtin(store, Some(dir.path().join(STATE_FILE))));
@@ -71,6 +88,7 @@ fn fx_in(mode: HostMode, dir: tempfile::TempDir) -> Fx {
         m,
         dir,
         watcher,
+        env,
         _bridge: bridge,
     }
 }
@@ -260,6 +278,81 @@ fn s22_a_change_writes_its_file_and_the_watchers_apply_follows() {
         .find("setting:theme.density")
         .map(|r| r.child("trailing").child("reset"));
     assert!(reset.is_some_and(|r| f.h.app.visual_bounds(r).is_some()));
+}
+
+/// A role's family is chosen from a searchable menu of the installed
+/// families, found only when it opens; the monospaced role offers only
+/// fixed-pitch ones, and "Livspeil default" removes the key (D128).
+#[test]
+fn s75_a_font_is_chosen_from_the_installed_families() {
+    let mut f = fx(HostMode::Augmented);
+    f.open_settings();
+    assert_eq!(f.title(), "Appearance");
+    assert!(f.find("setting:theme.fonts.sans").is_some());
+    assert!(
+        !f.env.fonts().has_discovered(),
+        "the pane does not look for fonts"
+    );
+    f.click("font-menu:theme.fonts.mono");
+    assert!(f.env.fonts().has_discovered());
+    assert!(f.find("font:Livspeil default").is_some());
+    assert!(f.find(&format!("font:{TEST_MONO}")).is_some());
+    assert!(f.find("font:Geist Mono").is_some());
+    assert!(
+        f.find("font:IBM Plex Sans Var").is_none(),
+        "a proportional family is not offered for mono"
+    );
+    // The keyboard is in its search field.
+    f.type_text("test");
+    assert!(f.find("font:Geist Mono").is_none(), "narrowed by the query");
+    f.click(&format!("font:{TEST_MONO}"));
+    assert!(
+        f.find(&format!("font:{TEST_MONO}")).is_none(),
+        "the menu closes"
+    );
+    let file = f.file("ui/theme.toml");
+    assert!(
+        file.contains("[fonts.mono]") && file.contains("family = \"Test Mono\""),
+        "{file}"
+    );
+    f.watch();
+    assert_eq!(f.h.app.theme().tokens.typography.mono.family, TEST_MONO);
+
+    f.click("font-menu:theme.fonts.mono");
+    f.click("font:Livspeil default");
+    assert!(
+        !f.file("ui/theme.toml").contains("family"),
+        "the key is removed"
+    );
+    f.watch();
+    assert_eq!(f.h.app.theme().tokens.typography.mono.family, "Geist Mono");
+}
+
+/// A theme naming a family that is not installed draws Livspeil's and
+/// says so, naming the setting; a file naming one that is clears it.
+#[test]
+fn s76_a_missing_family_falls_back_with_a_notice() {
+    let mut f = fx(HostMode::Augmented);
+    std::fs::create_dir_all(f.path("ui")).unwrap();
+    std::fs::write(
+        f.path("ui/theme.toml"),
+        "[fonts.sans]\nfamily = \"Gone Sans\"\n",
+    )
+    .unwrap();
+    f.watch();
+    assert!(f.says("Font not available"));
+    assert!(f.says("fonts.sans.family"));
+    std::fs::write(
+        f.path("ui/theme.toml"),
+        format!("[fonts.sans]\nfamily = \"{TEST_MONO}\"\n"),
+    )
+    .unwrap();
+    f.watch();
+    f.h.run_until_idle(4000);
+    assert!(
+        !f.says("fonts.sans.family"),
+        "cleared by a family that draws"
+    );
 }
 
 #[test]

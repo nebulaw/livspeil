@@ -72,6 +72,45 @@ pub(super) const APPEARANCE: Pane = Pane {
             footnote: None,
         },
         Section {
+            title: Some("Font"),
+            rows: &[
+                Row::Setting(Setting {
+                    description: Some("Menus, labels and everything you read."),
+                    synonyms: "font typeface family type sans text",
+                    ..Setting::stored(
+                        File::Theme,
+                        "theme.fonts.sans",
+                        &["fonts", "sans", "family"],
+                        "Interface",
+                        Kind::Family { monospaced: false },
+                    )
+                }),
+                Row::Setting(Setting {
+                    description: Some("Titles of windows, panes and dialogs."),
+                    synonyms: "font typeface family type display titles",
+                    ..Setting::stored(
+                        File::Theme,
+                        "theme.fonts.display",
+                        &["fonts", "display", "family"],
+                        "Headings",
+                        Kind::Family { monospaced: false },
+                    )
+                }),
+                Row::Setting(Setting {
+                    description: Some("Code and figures that line up."),
+                    synonyms: "font typeface family type mono code fixed pitch",
+                    ..Setting::stored(
+                        File::Theme,
+                        "theme.fonts.mono",
+                        &["fonts", "mono", "family"],
+                        "Monospaced",
+                        Kind::Family { monospaced: true },
+                    )
+                }),
+            ],
+            footnote: None,
+        },
+        Section {
             title: Some("Materials"),
             rows: &[
                 Row::Setting(Setting {

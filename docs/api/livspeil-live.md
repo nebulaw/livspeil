@@ -291,6 +291,9 @@ impl ConfigFiles {
 
 /// The part of a settings change that is the desktop's, the same in every host: `rules.toml` is applied, and a file that cannot apply is shown in a notice (cleared by its next good version).
 pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
+
+/// Whether a font family can draw, and if not, why.
+pub type FamilyCheck = Rc<dyn Fn(&str) -> Option<FamilyProblem>>;
 ```
 
 ## `floor_report`

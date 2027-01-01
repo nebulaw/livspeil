@@ -237,6 +237,12 @@ pub enum Kind {
     },
     /// The accent: neutral (no colour set), or one colour for both schemes.
     Accent,
+    /// A font family: Livspeil's (none set), or one of those installed,
+    /// each shown in itself; `monospaced` offers only fixed-pitch ones.
+    Family {
+        /// Only monospaced families are offered.
+        monospaced: bool,
+    },
     /// A list, each entry changed on its own (window rules, shortcuts).
     List(ListOf),
     /// A fact to read, not to change.
@@ -360,7 +366,7 @@ impl Setting {
             Kind::Switch { default } => Some(Value::Bool(default)),
             Kind::Choice { default, .. } => Some(default.value()),
             Kind::Number { default, .. } => Some(Value::Number(default)),
-            Kind::Accent => Some(Value::Color(None)),
+            Kind::Accent | Kind::Family { .. } => Some(Value::Name(None)),
             Kind::List(ListOf::Tables) => Some(Value::List(Vec::new())),
             Kind::List(ListOf::Keys) => Some(Value::Table(Vec::new())),
             Kind::Info | Kind::Action { .. } => None,

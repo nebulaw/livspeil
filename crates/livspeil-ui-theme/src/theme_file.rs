@@ -30,6 +30,9 @@
 //!
 //! [components.launcher]      # one widget's sizes
 //! radius = 22
+//!
+//! [fonts.sans]                # a role's family and profile (D128)
+//! family = "Inter"
 //! ```
 
 use std::collections::BTreeMap;
@@ -44,6 +47,7 @@ use crate::error::ConfigError;
 use crate::tokens::{
     COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Scheme, Shadow, ShadowLayer, Theme, Tier,
 };
+use crate::typography_file::RawFonts;
 
 /// File name used in error messages.
 pub const THEME_FILE: &str = "theme.toml";
@@ -171,6 +175,9 @@ impl Theme {
         }
         if let Some(c) = raw.components {
             c.apply(&mut tokens.components, &err)?;
+        }
+        if let Some(f) = raw.fonts {
+            f.apply(&mut tokens.typography, &err)?;
         }
         Ok(theme)
     }
@@ -319,6 +326,7 @@ struct RawTheme {
     colors: Option<RawColors>,
     metrics: Option<RawDensities>,
     components: Option<RawComponents>,
+    fonts: Option<RawFonts>,
 }
 
 #[derive(Deserialize)]

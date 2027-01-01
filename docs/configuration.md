@@ -268,6 +268,9 @@ accent = "oklch(0.70 0.15 300)"
 
 [components.launcher]      # one widget's sizes
 radius = 26
+
+[fonts.sans]                # a role's family and profile (D128)
+family = "Inter"            # also [fonts.display] (headings), [fonts.mono]
 ```
 
 | Key                                                            | Type                     | Default                           | Meaning                                                    |
@@ -284,6 +287,13 @@ radius = 26
 | `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`)      | one or two shadows       | built-in                          | Shadows of both schemes.                                   |
 | `elevation_dark`, `elevation_light`                            | as `elevation`           | built-in                          | Shadows of one scheme; they win over `elevation`.          |
 | `colors.<scheme>.<role>`                                       | color                    | built-in                          | A color role of one scheme (`dark`, `light`); roles below. |
+| `fonts.sans`, `fonts.display`, `fonts.mono`                    | table                    | Livspeil's type                   | A role's family and its profile (below): interface, headings, monospaced. |
+| `fonts.<role>.family`                                          | family name              | `"IBM Plex Sans Var"`, mono `"Geist Mono"` | The family; left out, Livspeil's.                 |
+| `fonts.<role>.tracking`                                        | em, -0.2 to 0.5          | the family's, 0                   | Letter spacing added at every size.                        |
+| `fonts.<role>.optical_size`                                    | `"auto"` or `"off"`      | `"auto"`                          | Whether the optical size axis follows the text size.       |
+| `fonts.<role>.weights`: `.regular`, `.medium`, `.semibold`, `.bold` | weight, 1 to 1000  | 400, 500, 600, 700                | What each named weight draws at.                           |
+| `fonts.<role>.axes`                                            | table, tag = number      | none                              | Variation axes held at one value (`wdth = 90`).            |
+| `fonts.<role>.features`                                        | list of `"tag"` or `"tag=value"` | none                      | OpenType features on in all its text, before the text's own. |
 
 Sizes must be between 0 and 1000. Colors are `oklch(L C H)`,
 `oklch(L C H / A)` (where `L` and `A` may be percentages), `#rrggbb` or
@@ -308,10 +318,20 @@ Elevations: `[elevation]` sets a shadow for both schemes, and
 `[elevation]`). The dark scheme has its own, stronger defaults, since a
 black shadow on a near-black surface needs more weight to be seen.
 
-Text tracking follows the type scale: each size gets Inter's dynamic
-metrics, `-0.0223 + 0.185 * e^(-0.1745 * size)` em; changing `type_sizes`
-recomputes it. It is not configurable in the file yet. The accent is used with its lightness clamped for contrast
-against `surface.1` (a lightness difference of at least 0.30).
+Fonts (D128): `[fonts.<role>]` names the family of a role and changes the
+values of its profile, what Livspeil knows about how the family is set. A
+key left out keeps the profile's value: Livspeil's for the families it
+ships (IBM Plex Sans and the others are set at their own spacing, D127),
+else no tracking, the family's own weights, the optical size following the
+size and no axes or features. A named weight draws at the nearest weight
+the family has (CSS font matching); nothing is synthesized, so a family
+without a bold draws its heaviest face and one without an italic draws
+upright. A family that is not installed, or whose file cannot be read,
+draws in Livspeil's default for the role with its profile, and a notice
+names the setting and why until the file names one that draws. Settings
+sets the family in Appearance, Font. The accent is used with its lightness
+clamped for contrast against `surface.1` (a lightness difference of at
+least 0.30).
 
 ### Component styles
 

@@ -123,6 +123,14 @@ components.
   even at display sizes.** Why: IBM draws Plex to be set with default
   tracking, and one rule for every size keeps text from looking tuned per
   place (D127).
+- **The type is the person's: Livspeil's families are the default, and
+  each role (interface, headings, mono) can be set to any installed family
+  in Appearance or `theme.toml` (D128).** A family is set by its profile,
+  data and not code; a family Livspeil does not know is set at its own
+  spacing and weights, and one that is missing falls back to Livspeil's
+  with a notice. Why: the desktop is the person's, as its colours are, and
+  the default stays compiled in so it is always there.
+  <!-- 2027-01-02: the owner asked that the desktop's type be the person's, with Livspeil's as the default -->
 
 ## Motion
 

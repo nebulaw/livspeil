@@ -23,6 +23,7 @@ mod accent;
 mod archive;
 mod bindings;
 mod controls;
+mod fonts;
 mod format;
 mod lists;
 mod look;

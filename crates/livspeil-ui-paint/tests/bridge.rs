@@ -503,3 +503,50 @@ fn the_widest_word_is_the_painted_one() {
     let one = measurer.measure("one", &font).height;
     assert!(lines <= one * 4.0 + 0.5, "{lines} {one}");
 }
+
+/// Fonts with a bundled mono standing in for a family a person installed.
+fn fonts_with_chosen() -> FontSystem {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/fonts/geist-mono/GeistMono[wght].ttf");
+    let mut fonts = FontSystem::test();
+    fonts
+        .register_font_data_as(std::fs::read(file).unwrap(), "Test Chosen")
+        .unwrap();
+    fonts
+}
+
+/// `theme.toml` naming a family for the interface applies as it is read,
+/// through the one apply path (D100): text is measured and drawn in it;
+/// naming one that is not there draws Livspeil's default again.
+#[test]
+fn a_theme_naming_a_family_applies_live() {
+    let bridge = PaintBridge::new(fonts_with_chosen());
+    let (mut host, _) = demo_scene(&bridge);
+    let width = |host: &TestHost| {
+        let hello = host.app.find("hello").unwrap();
+        host.app.bounds(hello).unwrap().width
+    };
+    let default = width(&host);
+    let apply = |host: &mut TestHost, family: &str| {
+        let source = format!("[fonts.sans]\nfamily = \"{family}\"\n");
+        let theme = Theme::parse(&source).unwrap();
+        host.app
+            .apply_config_event(livspeil_ui_theme::ConfigEvent::Theme(Box::new(theme)))
+            .unwrap();
+        host.run_until_idle(50);
+    };
+    apply(&mut host, "Test Chosen");
+    let chosen = width(&host);
+    assert!(
+        chosen > default + 10.0,
+        "mono is wider: {chosen} vs {default}"
+    );
+    let mut list = DisplayList::new();
+    let mut painted = PaintBridge::new(fonts_with_chosen());
+    painted
+        .paint_scene(host.scene().unwrap(), 1.0, &mut list)
+        .unwrap();
+    assert_eq!(glyph_runs(&list), 2);
+    apply(&mut host, "No Such Family");
+    assert_eq!(width(&host), default, "Livspeil's default draws");
+}

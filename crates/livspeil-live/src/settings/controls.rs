@@ -28,7 +28,7 @@ const FREE_STEP: f64 = 0.01;
 const SLIDER_WIDTH: f32 = 196.0;
 
 /// Width of a pop-up menu.
-const MENU_WIDTH: f32 = 184.0;
+pub(super) const MENU_WIDTH: f32 = 184.0;
 
 /// One setting's control.
 enum Control {

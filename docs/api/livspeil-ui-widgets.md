@@ -1144,6 +1144,8 @@ pub enum ListLook {
     Dialog,
     /// Of a panel that it reaches the edges of, such as a launcher (`[components.launcher]`).
     Panel,
+    /// Of a pop-up menu: the query is set as a menu's text, not as a search panel's, and the rows look as a dialog's.
+    Menu,
 }
 
 /// What stands before a [`PickerItem`].
@@ -1164,10 +1166,14 @@ pub struct PickerItem {
     pub detail: SharedString,
     /// What stands before it, if anything.
     pub icon: Option<PickerIcon>,
+    /// The family its label is drawn in, when not the interface's (a font shown in itself).
+    pub family: Option<SharedString>,
 }
 impl PickerItem {
     /// An item called `label`, described by `detail`.
     pub fn new(label: impl Into<SharedString>, detail: impl Into<SharedString>) -> Self;
+    /// Draw the label in `family` (where it is installed).
+    pub fn in_family(mut self, family: impl Into<SharedString>) -> Self;
     /// Show the icon `name` (a Boxicons name) before the label.
     pub fn icon(mut self, name: impl Into<SharedString>) -> Self;
     /// Show an app's tile before the label, with its `picture` on it.
@@ -1282,6 +1288,10 @@ impl Select {
     pub fn element_name(view: &View<Select>, app: &App) -> String;
     /// Semantics: `ComboBox` with the chosen option as value and the expanded state; options as `ListBoxOption`s.
     pub fn semantics(&self, app: &App) -> Semantics;
+}
+impl Select {
+    /// A pop-up menu's closed look, `width` wide in `theme`, showing `value` (a text element; its size is the menu's) before the chevron: for a control that opens something else, as a menu does.
+    pub fn frame(theme: &Theme, width: f32, value: Element) -> Element;
 }
 // impl Debug, Render
 

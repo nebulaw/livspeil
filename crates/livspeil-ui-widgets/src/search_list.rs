@@ -5,6 +5,7 @@
 //! part, without a box of its own: a [`Picker`](crate::Picker) puts one in a
 //! dialog, and anything else can put one where it wants it.
 
+use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -50,6 +51,9 @@ pub struct PickerItem {
     pub detail: SharedString,
     /// What stands before it, if anything.
     pub icon: Option<PickerIcon>,
+    /// The family its label is drawn in, when not the interface's (a font
+    /// shown in itself).
+    pub family: Option<SharedString>,
 }
 
 impl PickerItem {
@@ -60,7 +64,15 @@ impl PickerItem {
             label: label.into(),
             detail: detail.into(),
             icon: None,
+            family: None,
         }
+    }
+
+    /// Draw the label in `family` (where it is installed).
+    #[must_use]
+    pub fn in_family(mut self, family: impl Into<SharedString>) -> Self {
+        self.family = Some(family.into());
+        self
     }
 
     /// Show the icon `name` (a Boxicons name) before the label.
@@ -137,12 +149,18 @@ pub enum ListLook {
     /// (`[components.launcher]`). The highlighted row is filled with the
     /// accent, and the pointer passing over a row changes nothing.
     Panel,
+    /// Of a pop-up menu: the query is set as a menu's text, not as a
+    /// search panel's, and the rows look as a dialog's.
+    Menu,
 }
 
 struct State {
     source: SourceFn,
     on_pick: PickFn,
     look: ListLook,
+    /// The look, for the query field's size, which is asked of the theme
+    /// alone.
+    look_of_query: Rc<Cell<ListLook>>,
     /// What the source offers for the query.
     matches: Vec<PickerItem>,
     /// Index into `matches`.
@@ -195,12 +213,16 @@ fn pitch(look: &PickerStyle) -> f32 {
 }
 
 /// The query's size, as high as the search row: never less than a line of
-/// its text.
-fn query_size(theme: &Theme) -> FieldSize {
+/// its text. A menu's is a menu's text and row.
+fn query_size(theme: &Theme, within: ListLook) -> FieldSize {
     let search = look(theme).search;
+    let (font, height) = match within {
+        ListLook::Menu => (metrics(theme).font, metrics(theme).height),
+        ListLook::Dialog | ListLook::Panel => (search.text_size, search.height),
+    };
     FieldSize {
-        font: search.text_size,
-        height: search.height.max((search.text_size * 1.35).ceil()),
+        font,
+        height: height.max((font * 1.35).ceil()),
         caret: search.caret_width,
     }
 }
@@ -259,10 +281,12 @@ impl SearchList {
         source: impl Fn(&str) -> Vec<PickerItem> + 'static,
         on_pick: impl Fn(&PickerItem, &mut App) + 'static,
     ) -> SearchList {
+        let look_of_query = Rc::new(Cell::new(ListLook::default()));
         let state = app.new_model(State {
             source: Rc::new(source),
             on_pick: Rc::new(on_pick),
             look: ListLook::default(),
+            look_of_query: Rc::clone(&look_of_query),
             matches: Vec::new(),
             highlight: 0,
             nothing: "Nothing matches".into(),
@@ -280,7 +304,7 @@ impl SearchList {
         let typed = Typed { state, list };
         let field = app.new_view(
             TextField::new(env, "")
-                .sized_by(query_size)
+                .sized_by(move |theme| query_size(theme, look_of_query.get()))
                 .bare()
                 .fill()
                 .name(format!("{name}-query"))
@@ -322,6 +346,7 @@ impl SearchList {
     pub fn set_look(self, app: &mut App, look: ListLook) {
         self.state.update(app, |s, cx| {
             s.look = look;
+            s.look_of_query.set(look);
             cx.notify();
         });
     }
@@ -422,7 +447,8 @@ impl SearchList {
             2.0 * look(theme).note_gap + note_height(metrics(theme).font)
         };
         let pad = self.padding(app);
-        query_size(theme).height + SEPARATOR + pad.top + pad.bottom + note
+        let within = self.state.read(app).look;
+        query_size(theme, within).height + SEPARATOR + pad.top + pad.bottom + note
     }
 
     fn typed(self) -> Typed {
@@ -442,7 +468,7 @@ impl SearchList {
                 top: styles.launcher.pad_y,
                 bottom: styles.launcher.pad_y,
             },
-            ListLook::Dialog => Padding {
+            ListLook::Dialog | ListLook::Menu => Padding {
                 x: 0.0,
                 top: styles.picker.list_gap,
                 bottom: 0.0,
@@ -484,7 +510,7 @@ impl Typed {
         let s = self.state.read(app);
         s.rows.unwrap_or_else(|| match s.look {
             ListLook::Panel => app.theme().tokens.components.launcher.rows,
-            ListLook::Dialog => ROWS,
+            ListLook::Dialog | ListLook::Menu => ROWS,
         })
     }
 
@@ -584,8 +610,13 @@ impl RowPaint {
 }
 
 /// The search icon before the query: decorative, the field has a label.
-fn search_mark(theme: &Theme) -> Element {
-    let side = look(theme).search.icon_size.min(query_size(theme).height);
+fn search_mark(theme: &Theme, within: ListLook) -> Element {
+    let query = query_size(theme, within);
+    let icon_size = match within {
+        ListLook::Menu => (query.font * 1.25).round(),
+        ListLook::Dialog | ListLook::Panel => look(theme).search.icon_size,
+    };
+    let side = icon_size.min(query.height);
     icon("basic/bx-search")
         .key("mark")
         .size(side, side)
@@ -655,7 +686,7 @@ impl Render for Body {
                     .items_center()
                     .px(pad.x + look.search.pad_x)
                     .gap(look.search.gap)
-                    .child(search_mark(&theme))
+                    .child(search_mark(&theme, parts.state.read(cx).look))
                     .child(Element::view(&parts.field).key("query")),
             )
             .child(
@@ -748,7 +779,13 @@ impl Render for Rows {
                 .flex_col()
                 .justify_center()
                 .hit_test(false)
-                .child(line(item.label.clone(), "label", font, paint.label))
+                .child({
+                    let label = line(item.label.clone(), "label", font, paint.label);
+                    match &item.family {
+                        Some(family) => label.font_family(family),
+                        None => label,
+                    }
+                })
                 // One line, however long it is: what does not fit is cut off
                 // rather than run into the next row.
                 .child(
@@ -782,7 +819,7 @@ impl Render for Rows {
                 )
                 .child(words);
             row = row.on_click(move |_, cx| choose(parts.state, cx, at));
-            if within == ListLook::Dialog {
+            if within != ListLook::Panel {
                 row = row.hover(|r| r.bg(style::row_highlight(&theme).with_alpha(0.05)));
             }
             if let Some(fill) = paint.fill {

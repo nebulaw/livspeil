@@ -178,6 +178,7 @@ fn s05_every_kind_offers_its_default_inside_its_range() {
             }
             Kind::Switch { .. }
             | Kind::Accent
+            | Kind::Family { .. }
             | Kind::List(_)
             | Kind::Info
             | Kind::Action { .. } => {}

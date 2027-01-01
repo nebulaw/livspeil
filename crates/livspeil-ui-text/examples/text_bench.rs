@@ -99,4 +99,21 @@ fn main() {
         "prepare_glyphs 100 labels @2x: cold atlas {cold:.0} us, warm {warm:.0} us ({} atlas entries)",
         atlas.len()
     );
+
+    // The system collection (made at start today, for fallback), then the
+    // list of families a person chooses from (D128: on the first ask).
+    let start = Instant::now();
+    let mut system = FontSystem::new();
+    let collection_ms = start.elapsed().as_secs_f64() * 1e3;
+    let start = Instant::now();
+    let found = system.installed_families();
+    let (families, monos) = (found.len(), found.iter().filter(|f| f.monospaced).count());
+    let discovery_ms = start.elapsed().as_secs_f64() * 1e3;
+    let start = Instant::now();
+    let again = system.installed_families().len();
+    let again_us = start.elapsed().as_secs_f64() * 1e6;
+    println!(
+        "system collection: {collection_ms:.0} ms; families list: {discovery_ms:.0} ms for \
+         {families} families ({monos} monospaced), again {again_us:.1} us ({again})"
+    );
 }

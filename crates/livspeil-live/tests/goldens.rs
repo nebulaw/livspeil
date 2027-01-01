@@ -18,7 +18,7 @@ use livspeil_shell::Clock;
 use livspeil_shell::{IconLayout, Kept, Recents, load_icons};
 use livspeil_ui_core::{App, Element, ImageData, TestHost, div};
 use livspeil_ui_layout::Size as ViewSize;
-use livspeil_ui_paint::{FontSystem as PaintFonts, PaintBridge};
+use livspeil_ui_paint::PaintBridge;
 use livspeil_ui_render::{
     AtlasStore, Color, DisplayList, FrameOptions, RgbaImage, encode, render_cpu_with,
 };
@@ -41,12 +41,27 @@ fn fx(w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
     fx_in(HostMode::Augmented, w, h, inset, setup)
 }
 
+/// A family a golden chooses: a bundled mono under a name no machine has.
+const TEST_MONO: &str = "Test Mono";
+
+/// The bundled fonts and [`TEST_MONO`], the same on every machine.
+fn fonts() -> FontSystem {
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/fonts/geist-mono/GeistMono[wght].ttf");
+    let mut fonts = FontSystem::test();
+    let data = std::fs::read(file).expect("the bundled mono");
+    fonts
+        .register_font_data_as(data, TEST_MONO)
+        .expect("it reads");
+    fonts
+}
+
 /// The same, mounted for `mode`.
 fn fx_in(mode: HostMode, w: f32, h: f32, inset: f32, setup: impl FnOnce(&mut Live)) -> Fx {
-    let bridge = PaintBridge::new(PaintFonts::test());
+    let bridge = PaintBridge::new(fonts());
     let mut app = App::new();
     app.set_text_measurer(bridge.text.measurer());
-    let env = Env::new(&mut app, FontSystem::test());
+    let env = Env::new(&mut app, fonts());
     let mut live = Live::new(Rect::new(0.0, inset, w, h - inset));
     setup(&mut live);
     let m = mount_for_mode(&mut app, &env, live, inset, mode);
@@ -899,6 +914,39 @@ fn s30_settings_appearance_dark_and_light() {
     f.h.app.set_theme(Theme::parse(light).unwrap());
     f.h.run_until_idle(2000);
     f.golden("settings-appearance-light");
+}
+
+/// Settings on Appearance over `theme` (the monospaced role set to
+/// [`TEST_MONO`]): its Font group is in view.
+fn font_group(dir: &std::path::Path, theme: &str) -> Fx {
+    std::fs::create_dir_all(dir.join("ui")).unwrap();
+    let theme = format!("{theme}[fonts.mono]\nfamily = \"{TEST_MONO}\"\n");
+    std::fs::write(dir.join("ui/theme.toml"), &theme).unwrap();
+    let mut f = settings(dir, "appearance");
+    f.h.app.set_theme(Theme::parse(&theme).unwrap());
+    f.h.run_until_idle(2000);
+    assert!(f.h.app.find("setting:theme.fonts.sans").is_some());
+    f
+}
+
+#[test]
+fn s77_settings_font_group_dark_and_light() {
+    let dir = tempfile::tempdir().unwrap();
+    font_group(dir.path(), "").golden("settings-fonts-dark");
+    let dir = tempfile::tempdir().unwrap();
+    font_group(dir.path(), "scheme = \"light\"\n").golden("settings-fonts-light");
+}
+
+#[test]
+fn s78_settings_font_menu_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut f = font_group(dir.path(), "");
+    press_named(&mut f, "font-menu:theme.fonts.sans");
+    assert!(
+        f.h.app.find("font:Livspeil default").is_some(),
+        "the menu is open"
+    );
+    f.golden("settings-fonts-menu");
 }
 
 #[test]

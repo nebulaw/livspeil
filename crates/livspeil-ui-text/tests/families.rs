@@ -205,3 +205,92 @@ fn every_vendored_family_loads_under_its_name() {
         assert!(names.iter().any(|n| n == family), "{family} in {names:?}");
     }
 }
+
+/// A collection with a bundled mono standing in for a family a person
+/// installed, under a name no machine has.
+fn with_chosen() -> FontSystem {
+    let fonts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts");
+    let mut fs = FontSystem::test();
+    let data = std::fs::read(fonts.join("geist-mono/GeistMono[wght].ttf")).unwrap();
+    fs.register_font_data_as(data, "Test Chosen").unwrap();
+    fs
+}
+
+fn width(fs: &mut FontSystem, family: FamilySpec) -> f32 {
+    TextLayout::new(
+        fs,
+        "Illuminate",
+        &style(family, 13.0),
+        LayoutOptions::default(),
+    )
+    .width()
+}
+
+/// A role set to a family draws in it; a family that is not there draws
+/// in Livspeil's default for the role, set by that one's profile.
+#[test]
+fn a_chosen_family_draws_and_a_missing_one_falls_back() {
+    let mut fs = with_chosen();
+    let default = width(&mut fs, role(FontRole::Sans));
+    let chosen = std::sync::Arc::new(livspeil_ui_theme::FaceProfile::of("Test Chosen"));
+    let drawn = width(&mut fs, FamilySpec::Face(FontRole::Sans, chosen));
+    assert!(
+        drawn > default + 10.0,
+        "mono is wider: {drawn} vs {default}"
+    );
+
+    let missing = std::sync::Arc::new(livspeil_ui_theme::FaceProfile {
+        tracking: 0.2,
+        ..livspeil_ui_theme::FaceProfile::of("No Such Family")
+    });
+    assert_eq!(
+        fs.family_problem("No Such Family"),
+        Some(livspeil_ui_text::FamilyProblem::NotInstalled)
+    );
+    assert_eq!(fs.family_problem("Test Chosen"), None);
+    let fell_back = width(&mut fs, FamilySpec::Face(FontRole::Sans, missing));
+    assert_eq!(
+        fell_back, default,
+        "the default, without the missing one's tracking"
+    );
+}
+
+/// A profile's tracking and weights change what is drawn.
+#[test]
+fn a_profile_sets_tracking_and_weights() {
+    let mut fs = FontSystem::test();
+    let plain = width(&mut fs, role(FontRole::Sans));
+    let tracked = std::sync::Arc::new(livspeil_ui_theme::FaceProfile {
+        tracking: 0.1,
+        ..(*Typography::livspeil().sans).clone()
+    });
+    let wide = width(&mut fs, FamilySpec::Face(FontRole::Sans, tracked));
+    assert!((wide - plain - 10.0 * 1.3).abs() < 0.5, "{wide} vs {plain}");
+
+    let heavy = std::sync::Arc::new(livspeil_ui_theme::FaceProfile {
+        weights: livspeil_ui_theme::Weights {
+            regular: 700.0,
+            ..livspeil_ui_theme::Weights::CSS
+        },
+        ..(*Typography::livspeil().sans).clone()
+    });
+    let bold = width(&mut fs, FamilySpec::Face(FontRole::Sans, heavy));
+    assert!(bold > plain, "regular draws at 700: {bold} vs {plain}");
+}
+
+/// The list to choose from is found on the first ask, not before, and
+/// says which families are monospaced.
+#[test]
+fn installed_families_are_found_on_the_first_ask() {
+    let mut fs = with_chosen();
+    let _ = width(&mut fs, role(FontRole::Sans));
+    assert!(!fs.has_discovered(), "drawing text does not list families");
+    let found = fs.installed_families().to_vec();
+    assert!(fs.has_discovered());
+    let mono = |name: &str| found.iter().find(|f| f.name == name).map(|f| f.monospaced);
+    assert_eq!(mono(UI_FAMILY), Some(false));
+    assert_eq!(mono(MONO_FAMILY), Some(true));
+    assert_eq!(mono("Test Chosen"), Some(true));
+    let names: Vec<_> = found.iter().map(|f| f.name.to_lowercase()).collect();
+    assert!(names.windows(2).all(|w| w[0] <= w[1]), "{names:?}");
+}

@@ -15,9 +15,14 @@
 //! host (the session host), the rest here.
 
 use std::path::PathBuf;
+use std::rc::Rc;
 
 use livspeil_ui_core::{App, KEYMAP_FILE, Keymap, Model};
-use livspeil_ui_theme::{ConfigEvent, ConfigKind, ConfigWatcher, config_dir};
+use livspeil_ui_text::FamilyProblem;
+use livspeil_ui_theme::{
+    ConfigEvent, ConfigKind, ConfigWatcher, FontRole, THEME_FILE, Theme, Typography, config_dir,
+};
+use livspeil_ui_widgets::Env;
 
 use crate::live::{Live, Notice, Topic};
 use crate::seat::{SEAT_FILE, seat_path};
@@ -100,12 +105,59 @@ pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent) {
             _ => Some(applied(KEYMAP_FILE)),
         },
         ConfigEvent::Motion(_) => Some(applied("motion.toml")),
-        ConfigEvent::Theme(_) => Some(applied("theme.toml")),
+        ConfigEvent::Theme(theme) => Some(
+            live.read(app)
+                .family_check()
+                .and_then(|check| type_notice(theme, check.as_ref()))
+                .unwrap_or_else(|| applied(THEME_FILE)),
+        ),
         ConfigEvent::Raw { .. } => None,
     };
     if let Some(notice) = notice {
         notify(app, live, notice);
     }
+}
+
+/// Whether a font family can draw, and if not, why.
+pub type FamilyCheck = Rc<dyn Fn(&str) -> Option<FamilyProblem>>;
+
+/// The check of the fonts of `env`, those Live measures and draws with.
+pub(crate) fn family_check(env: &Env) -> FamilyCheck {
+    let env = env.clone();
+    Rc::new(move |family| env.fonts().family_problem(family))
+}
+
+/// The notice for the families `theme` names that cannot draw: their text
+/// is in Livspeil's default for the role, and the notice says which
+/// setting and why, until the file names families that draw (D128).
+pub(crate) fn type_notice(
+    theme: &Theme,
+    check: &dyn Fn(&str) -> Option<FamilyProblem>,
+) -> Option<Notice> {
+    let problems: Vec<String> = FontRole::ALL
+        .into_iter()
+        .filter_map(|role| {
+            let family = &theme.tokens.typography.get(role).family;
+            if *family == Typography::livspeil().get(role).family {
+                return None;
+            }
+            let problem = check(family)?;
+            Some(format!(
+                "fonts.{}.family: \"{family}\" {problem}; Livspeil's default is used",
+                role.key()
+            ))
+        })
+        .collect();
+    if problems.is_empty() {
+        return None;
+    }
+    tracing::warn!(problems = ?problems, "a font family cannot draw");
+    Some(Notice::Show {
+        topic: Topic::Settings(THEME_FILE),
+        title: Some("Font not available"),
+        text: named(THEME_FILE, &problems.join("; ")),
+        sticky: true,
+    })
 }
 
 /// `file` reads: said in the log, so that a save that changed nothing can
@@ -172,6 +224,32 @@ mod tests {
         assert!(files.watcher().poll_now().is_empty());
         assert_eq!(file_of(&ConfigKind::Raw(SEAT_TAG)), Some(SEAT_FILE));
         assert_eq!(file_of(&ConfigKind::Raw(RULES_TAG)), None);
+    }
+
+    /// A family that cannot draw is noticed with its setting and why; one
+    /// that draws, or Livspeil's own, is not.
+    #[test]
+    fn a_missing_family_is_noticed_by_its_setting() {
+        let check = |family: &str| match family {
+            "Gone Sans" => Some(FamilyProblem::NotInstalled),
+            "Broken Mono" => Some(FamilyProblem::Unreadable),
+            _ => None,
+        };
+        let theme = |source: &str| Theme::parse(source).unwrap();
+        assert!(type_notice(&Theme::default(), &check).is_none());
+        let present = theme("[fonts.sans]\nfamily = \"Here Sans\"\n");
+        assert!(type_notice(&present, &check).is_none());
+        let source =
+            "[fonts.sans]\nfamily = \"Gone Sans\"\n[fonts.mono]\nfamily = \"Broken Mono\"\n";
+        let Some(Notice::Show { topic, text, .. }) = type_notice(&theme(source), &check) else {
+            panic!("a notice");
+        };
+        assert_eq!(topic, Topic::Settings(THEME_FILE));
+        assert_eq!(
+            text,
+            "theme.toml: fonts.sans.family: \"Gone Sans\" is not installed; Livspeil's default \
+             is used; fonts.mono.family: \"Broken Mono\" cannot be read; Livspeil's default is used"
+        );
     }
 
     #[test]
