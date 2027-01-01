@@ -22,6 +22,29 @@ use crate::style::{self, metrics};
 const LIST_PAD: f32 = 4.0;
 /// Gap between trigger and popup.
 const LIST_GAP: f32 = 4.0;
+/// Margin a popup list keeps from the window's edges.
+const LIST_MARGIN: f32 = 4.0;
+
+/// Where a pop-up list of `size` opens for the control `anchor` in a window
+/// of `viewport`: below the control at its leading edge, above it when there
+/// is no room below and there is above, and kept inside the window. Every
+/// pop-up list of a control opens so (a [`Select`]'s, and a
+/// [`Popover`](crate::Popover) with [`Placement::List`](crate::Placement::List)).
+#[must_use]
+pub fn place_list(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect {
+    let mut y = anchor.bottom() + LIST_GAP;
+    let above = anchor.y - LIST_GAP - size.y;
+    if y + size.y > viewport.y - LIST_MARGIN && above >= LIST_MARGIN {
+        y = above;
+    }
+    let keep = |v: f32, len: f32, window: f32| v.min(window - LIST_MARGIN - len).max(LIST_MARGIN);
+    Rect::new(
+        keep(anchor.x, size.x, viewport.x),
+        keep(y, size.y, viewport.y),
+        size.x,
+        size.y,
+    )
+}
 
 /// A select (combo box) bound to a `Model<Option<usize>>`.
 ///
@@ -269,11 +292,8 @@ fn popup(view: View<Select>, app: &App, appearing: bool) -> Vec<Element> {
     #[allow(clippy::cast_precision_loss)]
     let h = s.options.len() as f32 * m.height + 2.0 * LIST_PAD;
     let w = s.anchor.width.max(120.0);
-    let mut y = s.anchor.bottom() + LIST_GAP;
-    if y + h > vp.height - 4.0 && s.anchor.y - LIST_GAP - h >= 4.0 {
-        y = s.anchor.y - LIST_GAP - h;
-    }
-    let x = s.anchor.x.min(vp.width - 4.0 - w).max(4.0);
+    let placed = place_list(s.anchor, Vec2::new(w, h), Vec2::new(vp.width, vp.height));
+    let (x, y) = (placed.x, placed.y);
     let sem = s.semantics(app);
     let mut list = div()
         .key(format!("listbox-{:?}", view.id()))

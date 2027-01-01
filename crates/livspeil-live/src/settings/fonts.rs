@@ -13,8 +13,8 @@ use livspeil_settings::{Kind, Setting, Value};
 use livspeil_ui_core::{App, Element, Model, View, actions, div, text};
 use livspeil_ui_theme::{FontRole, Typography};
 use livspeil_ui_widgets::{
-    Env, ListLook, PickerItem, Popover, Role, SearchList, Select, SemanticAction, Semantics,
-    search_items,
+    Env, ListLook, PickerItem, Placement, Popover, Role, SearchList, Select, SemanticAction,
+    Semantics, search_items,
 };
 
 use super::rows::RowCx;
@@ -53,6 +53,7 @@ impl FontMenu {
                 shown.get().map_or_else(div, SearchList::element)
             })
             .label("Choose a font")
+            .placement(Placement::List)
             .size(WIDTH, HEIGHT),
         );
         let fonts = env.clone();
@@ -105,7 +106,7 @@ impl FontMenu {
         Element::view(&self.popover)
     }
 
-    /// Open the menu for `setting` under its control.
+    /// Open the menu for `setting` at its control, as a select's list opens.
     fn open(&self, app: &mut App, setting: &'static Setting) {
         let Some(anchor) = app
             .find(&control_name(setting))

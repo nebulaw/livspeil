@@ -34,6 +34,10 @@ pub enum Placement {
     Left,
     /// Right of the anchor.
     Right,
+    /// Where a control's pop-up list opens, as a [`Select`](crate::Select)'s
+    /// ([`place_list`](crate::place_list)): below it at its leading edge,
+    /// above when there is no room below.
+    List,
 }
 
 impl Placement {
@@ -45,6 +49,7 @@ impl Placement {
             Placement::Bottom => Placement::Top,
             Placement::Left => Placement::Right,
             Placement::Right => Placement::Left,
+            Placement::List => Placement::List,
         }
     }
 
@@ -52,7 +57,7 @@ impl Placement {
     fn direction(self) -> Vec2 {
         match self {
             Placement::Top => Vec2::new(0.0, -1.0),
-            Placement::Bottom => Vec2::new(0.0, 1.0),
+            Placement::Bottom | Placement::List => Vec2::new(0.0, 1.0),
             Placement::Left => Vec2::new(-1.0, 0.0),
             Placement::Right => Vec2::new(1.0, 0.0),
         }
@@ -64,7 +69,9 @@ impl Placement {
 fn room(anchor: Rect, size: Vec2, viewport: Vec2, side: Placement) -> f32 {
     match side {
         Placement::Top => anchor.y - POPOVER_GAP - POPOVER_MARGIN - size.y,
-        Placement::Bottom => viewport.y - POPOVER_MARGIN - (anchor.bottom() + POPOVER_GAP) - size.y,
+        Placement::Bottom | Placement::List => {
+            viewport.y - POPOVER_MARGIN - (anchor.bottom() + POPOVER_GAP) - size.y
+        }
         Placement::Left => anchor.x - POPOVER_GAP - POPOVER_MARGIN - size.x,
         Placement::Right => viewport.x - POPOVER_MARGIN - (anchor.right() + POPOVER_GAP) - size.x,
     }
@@ -82,6 +89,15 @@ pub fn place_popover(
     viewport: Vec2,
     preferred: Placement,
 ) -> (Rect, Placement) {
+    if preferred == Placement::List {
+        let placed = crate::select::place_list(anchor, size, viewport);
+        let side = if placed.y >= anchor.bottom() {
+            Placement::Bottom
+        } else {
+            Placement::Top
+        };
+        return (placed, side);
+    }
     let first = room(anchor, size, viewport, preferred);
     let second = room(anchor, size, viewport, preferred.flipped());
     let side = if first >= 0.0 || second < first {
@@ -95,7 +111,7 @@ pub fn place_popover(
             anchor.center().x - size.x / 2.0,
             anchor.y - POPOVER_GAP - size.y,
         ),
-        Placement::Bottom => (
+        Placement::Bottom | Placement::List => (
             anchor.center().x - size.x / 2.0,
             anchor.bottom() + POPOVER_GAP,
         ),

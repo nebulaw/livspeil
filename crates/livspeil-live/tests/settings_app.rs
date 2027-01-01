@@ -328,13 +328,29 @@ fn s75_a_font_is_chosen_from_the_installed_families() {
     assert_eq!(f.h.app.theme().tokens.typography.mono.family, "Geist Mono");
 
     // The Interface menu: Livspeil's family by the name people know it by,
-    // not its file's.
+    // not its file's, and the menu at its control as a select's list is.
     f.click("font-menu:theme.fonts.sans");
     let dump = f.h.app.dump_scene(f.h.scene().expect("a frame"));
     assert!(
         dump.lines()
             .any(|l| l.contains("text detail") && l.contains("\"IBM Plex Sans\"")),
         "the default's family by its name"
+    );
+    let bounds = |f: &Fx, name: &str| {
+        let id = f.find(name).unwrap_or_else(|| panic!("no {name}"));
+        f.h.app.visual_bounds(id).expect("on screen")
+    };
+    let control = bounds(&f, "font-menu:theme.fonts.sans");
+    let menu = bounds(&f, "popover");
+    let window = f.h.app.viewport();
+    let expected = livspeil_ui_widgets::place_list(
+        control,
+        livspeil_ui_layout::Vec2::new(menu.width, menu.height),
+        livspeil_ui_layout::Vec2::new(window.width, window.height),
+    );
+    assert!(
+        (menu.x - expected.x).abs() < 0.5 && (menu.y - expected.y).abs() < 0.5,
+        "{menu:?} where a select's list opens, {expected:?}"
     );
 }
 

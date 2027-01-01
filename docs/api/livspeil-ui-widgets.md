@@ -913,6 +913,8 @@ pub enum Placement {
     Left,
     /// Right of the anchor.
     Right,
+    /// Where a control's pop-up list opens, as a [`Select`](crate::Select)'s ([`place_list`](crate::place_list)): below it at its leading edge, above when there is no room below.
+    List,
 }
 impl Placement {
     /// The opposite side.
@@ -1294,6 +1296,9 @@ impl Select {
     pub fn frame(theme: &Theme, width: f32, value: Element) -> Element;
 }
 // impl Debug, Render
+
+/// Where a pop-up list of `size` opens for the control `anchor` in a window of `viewport`: below the control at its leading edge, above it when there is no room below and there is above, and kept inside the window.
+pub fn place_list(anchor: Rect, size: Vec2, viewport: Vec2) -> Rect;
 
 /// Slider thumb size unless the theme says otherwise (`components.slider.thumb`).
 pub const SLIDER_THUMB: f32 = 16.0;

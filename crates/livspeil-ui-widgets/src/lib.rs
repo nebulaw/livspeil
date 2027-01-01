@@ -131,7 +131,7 @@ pub use search_list::{
     ListLook, PickerIcon, PickerItem, SearchList, search as search_items, searching,
 };
 pub use segmented::{SEGMENT_INSET, SegmentedControl};
-pub use select::Select;
+pub use select::{Select, place_list};
 pub use semantics::{NumericValue, Role, SemanticAction, Semantics, Toggled};
 pub use slider::{SLIDER_THUMB, Slider, SliderScale};
 pub use stepper::Stepper;
