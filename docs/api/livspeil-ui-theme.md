@@ -811,7 +811,7 @@ pub fn material_recipe(
     colors: &ColorRoles,
 ) -> MaterialRecipe;
 
-/// Livspeil's fallbacks (D99, D127).
+/// Livspeil's fallbacks (D99, D131).
 pub const FALLBACKS: Fallbacks = _;
 
 /// What Livspeil knows about a family: how text in it is set.
@@ -819,10 +819,10 @@ pub const FALLBACKS: Fallbacks = _;
 pub struct FaceProfile {
     /// The family, as its fonts name it.
     pub family: String,
-    /// What people call the family, where it is shown or chosen: the family's name unless its fonts name it otherwise ("IBM Plex Sans" for the file's "IBM Plex Sans Var").
+    /// What people call the family, where it is shown or chosen: the family's name unless its fonts name it otherwise ("Inter" for the file's "Inter Variable").
     pub name: String,
-    /// Letter spacing added at every size, in em.
-    pub tracking: f32,
+    /// Letter spacing added, by text size.
+    pub tracking: Tracking,
     /// The weights the named weights draw at.
     pub weights: Weights,
     /// Whether the optical size follows the text size.
@@ -835,7 +835,7 @@ pub struct FaceProfile {
 impl FaceProfile {
     /// The profile of a family Livspeil does not describe: its own spacing, its own weights, the optical size following the text size, no axes or features set.
     pub fn new(family: impl Into<String>) -> Self;
-    /// Livspeil's profile of `family`, for the families it ships: the defaults (Plex, Geist Mono), the serif and handwriting faces, the other monos and the fallbacks.
+    /// Livspeil's profile of `family`, for the families it ships: the defaults (Inter, Geist Mono), the serif and handwriting faces, the other monos and the fallbacks.
     pub fn shipped(family: &str) -> Option<FaceProfile>;
     /// Livspeil's profile of `family` if it ships one, else [`FaceProfile::new`]'s.
     pub fn of(family: &str) -> FaceProfile;
@@ -847,7 +847,7 @@ impl FaceProfile {
 /// The families behind every role: what draws the symbols and scripts a role's family lacks, and the serif and handwriting generics.
 #[derive(Clone, Copy, Debug)]
 pub struct Fallbacks {
-    /// Named after every role's family: the key symbols and the mono's Greek.
+    /// Named after every role's family: the key symbols and the mono's Greek and Cyrillic, and what a chosen family lacks of them.
     pub symbols: &'static str,
     /// Tried before any system fallback: (ISO 15924 script, family).
     pub scripts: &'static [([u8; 4], &'static str)],
@@ -919,8 +919,27 @@ pub enum OpticalSize {
     Off,
 }
 
-/// The families Livspeil ships (D99, D127), each set by the profile of [`FaceProfile::shipped`].
+/// The families Livspeil ships (D99, D131), each set by the profile of [`FaceProfile::shipped`].
 pub const SHIPPED_FAMILIES: &[&str] = _;
+
+/// Letter spacing as a rule of the text size, in em: `em + scale * e^(-decay * size)`, with `size` in pixels.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tracking {
+    /// The tracking that large sizes tend to.
+    pub em: f32,
+    /// What is added at size zero, fading as the size grows.
+    pub scale: f32,
+    /// How fast that fades, per pixel of size.
+    pub decay: f32,
+}
+impl Tracking {
+    /// No letter spacing added at any size.
+    pub const NONE: Tracking = Tracking::constant(0.0);
+    /// `em` at every size.
+    pub const fn constant(em: f32) -> Self;
+    /// The tracking in em of text at `size` pixels.
+    pub fn at(&self, size: f32) -> f32;
+}
 
 /// The family of each role, with its profile.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -933,7 +952,7 @@ pub struct Typography {
     pub mono: Arc<FaceProfile>,
 }
 impl Typography {
-    /// Livspeil's type, compiled in: IBM Plex Sans for the interface and headings (D127), Geist Mono for mono (D99).
+    /// Livspeil's type, compiled in: Inter for the interface and headings (D131), Geist Mono for mono (D99).
     pub fn livspeil() -> &'static Typography;
     /// The profile of `role`.
     pub fn get(&self, role: FontRole) -> &Arc<FaceProfile>;

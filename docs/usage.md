@@ -386,8 +386,8 @@ run -p livspeil-cli -- update` does not).
 
 A release also carries the type families (D99) in `share/fonts/`, and
 `~/.local/share/fonts/livspeil` is a link to the current release's, so every
-program can use them: IBM Plex Sans (as `IBM Plex Sans Var`), Geist Mono,
-SUSE Mono, Space Mono, PT Mono, Fraunces, Caveat and the fallbacks. Anything else at that
+program can use them: Inter (as `Inter Variable`), Geist Mono, SUSE Mono,
+Space Mono, PT Mono, Fraunces, Caveat and the fallbacks. Anything else at that
 path is left alone and the release is refused. If a program does not see a
 change after an update, run `fc-cache`.
 

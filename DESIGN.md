@@ -113,16 +113,18 @@ components.
 
 ## Type
 
-- **IBM Plex Sans is Livspeil's sans, for interface and body text and for
-  headings and display (D127, in place of Cal Sans, D99). Geist Mono is the
+- **Inter is Livspeil's sans, for interface and body text and for headings
+  and display (D131, in place of IBM Plex Sans, D127). Geist Mono is the
   mono by default (SUSE Mono, Space Mono and PT Mono are the other choices),
   Fraunces the serif, Caveat the informal handwriting face.**
-  Why: the owner's taste; Plex is the face of the whole system now.
-  <!-- 2027-01-02: the owner chose IBM Plex in place of Cal Sans everywhere -->
-- **Plex is set at its own spacing: no tracking is added at any size, not
-  even at display sizes.** Why: IBM draws Plex to be set with default
-  tracking, and one rule for every size keeps text from looking tuned per
-  place (D127).
+  Why: the owner's choice; Inter is the face of the whole system.
+  <!-- 2027-01-02: the owner chose Inter in place of IBM Plex Sans -->
+- **Inter's optical size follows the text size, and no tracking is added
+  at any size.** Inter draws its Text cut at 14 px and below and its
+  Display cut, tighter and finer, at 32 px and above. Why: that is how
+  Inter 4 is meant to be set; the Display cut's spacing is what Inter 3's
+  dynamic metrics added by hand, and adding both would tighten headings
+  twice (D131).
 - **The type is the person's: Livspeil's families are the default, and
   each role (interface, headings, mono) can be set to any installed family
   in Appearance or `theme.toml` (D128).** A family is set by its profile,

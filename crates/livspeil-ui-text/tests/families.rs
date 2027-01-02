@@ -12,7 +12,7 @@ use livspeil_ui_text::{
 use livspeil_ui_theme::{FALLBACKS, FontRole, SHIPPED_FAMILIES, Typography};
 
 const FALLBACK: &str = FALLBACKS.symbols;
-const UI_FAMILY: &str = "IBM Plex Sans Var";
+const UI_FAMILY: &str = "Inter Variable";
 const MONO_FAMILY: &str = "Geist Mono";
 const SERIF_FAMILY: &str = FALLBACKS.serif;
 const HANDWRITING_FAMILY: &str = FALLBACKS.handwriting;
@@ -49,7 +49,7 @@ fn faces(text: &str, family: FamilySpec) -> Vec<String> {
 }
 
 #[test]
-fn ui_text_is_ibm_plex_sans() {
+fn ui_text_is_inter() {
     assert_eq!(Typography::livspeil().sans.family, UI_FAMILY);
     assert_eq!(
         faces("Livspeil 0123 éàœ", role(FontRole::Sans)),
@@ -58,10 +58,10 @@ fn ui_text_is_ibm_plex_sans() {
     assert_eq!(faces("Settings", FamilySpec::SansSerif), [UI_FAMILY]);
 }
 
-/// Plex covers Latin, Cyrillic and Greek; the other scripts and the key
-/// symbols it lacks come from the bundled faces that have them.
+/// Inter covers Latin, Cyrillic, Greek and the key symbols; the other
+/// scripts come from the bundled faces that have them.
 #[test]
-fn what_plex_lacks_falls_back() {
+fn what_inter_lacks_falls_back() {
     for family in [role(FontRole::Sans), role(FontRole::Display)] {
         for word in ["Привет", "λόγος", "ξένη", "πόλη", "α\u{301}"] {
             assert_eq!(faces(word, family.clone()), [UI_FAMILY], "{word}");
@@ -104,8 +104,9 @@ fn fraunces() -> FontSystem {
     fs
 }
 
-/// A face with an optical size axis takes the cut of the text size; Plex,
-/// without one, draws every size from the same outlines.
+/// A face with an optical size axis takes the cut of the text size (Inter,
+/// Fraunces); Geist Mono, without one, draws every size from the same
+/// outlines.
 #[test]
 fn the_optical_size_follows_the_text_size() {
     let mut fs = fraunces();
@@ -116,9 +117,13 @@ fn the_optical_size_follows_the_text_size() {
         coords(&mut fs, FamilySpec::Serif, 15.0),
         coords(&mut fs, FamilySpec::Serif, 28.0)
     );
-    assert_eq!(
+    assert_ne!(
         coords(&mut fs, role(FontRole::Display), 15.0),
         coords(&mut fs, role(FontRole::Display), 28.0)
+    );
+    assert_eq!(
+        coords(&mut fs, role(FontRole::Mono), 15.0),
+        coords(&mut fs, role(FontRole::Mono), 28.0)
     );
 }
 
@@ -240,7 +245,7 @@ fn a_chosen_family_draws_and_a_missing_one_falls_back() {
     );
 
     let missing = std::sync::Arc::new(livspeil_ui_theme::FaceProfile {
-        tracking: 0.2,
+        tracking: livspeil_ui_theme::Tracking::constant(0.2),
         ..livspeil_ui_theme::FaceProfile::of("No Such Family")
     });
     assert_eq!(
@@ -261,7 +266,7 @@ fn a_profile_sets_tracking_and_weights() {
     let mut fs = FontSystem::test();
     let plain = width(&mut fs, role(FontRole::Sans));
     let tracked = std::sync::Arc::new(livspeil_ui_theme::FaceProfile {
-        tracking: 0.1,
+        tracking: livspeil_ui_theme::Tracking::constant(0.1),
         ..(*Typography::livspeil().sans).clone()
     });
     let wide = width(&mut fs, FamilySpec::Face(FontRole::Sans, tracked));

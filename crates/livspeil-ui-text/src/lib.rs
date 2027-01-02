@@ -3,9 +3,9 @@
 
 //! Livspeil UI text stack (UI spec §4), built on [Parley].
 //!
-//! - [`FontSystem`]: font collection (the defaults IBM Plex Sans, D127, and
-//!   Geist Mono, D99, with Inter, Noto Georgian and Noto Arabic as
-//!   fallbacks, optionally system fonts) and layout scratch space. Use
+//! - [`FontSystem`]: font collection (the defaults Inter, D131, and Geist
+//!   Mono, D99, with Inter, Noto Georgian and Noto Arabic as fallbacks,
+//!   optionally system fonts) and layout scratch space. Use
 //!   [`FontSystem::test`] for deterministic output: only bundled fonts.
 //! - [`TextStyle`] and [`StyleSpan`]: what text looks like. A role's family
 //!   ([`FamilySpec::Face`]) is set by its profile, the theme's data

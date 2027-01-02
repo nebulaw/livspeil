@@ -452,8 +452,7 @@ fn core_text_weight_and_features_reach_the_shaper() {
             )
             .width
     };
-    // Plex's figures are all tabular; its drawn fraction is narrower than
-    // the figures and slash it replaces.
+    // A drawn fraction is narrower than the figures and slash it replaces.
     assert!(fraction(vec![FontFeature::on(*b"frac")]) < fraction(Vec::new()));
 
     // Runs with different features shape separately and both paint: the

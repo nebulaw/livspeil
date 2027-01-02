@@ -303,7 +303,7 @@ fn s75_a_font_is_chosen_from_the_installed_families() {
     assert!(f.find(&format!("font:{TEST_MONO}")).is_some());
     assert!(f.find("font:Geist Mono").is_some());
     assert!(
-        f.find("font:IBM Plex Sans Var").is_none(),
+        f.find("font:Inter Variable").is_none(),
         "a proportional family is not offered for mono"
     );
     // The keyboard is in its search field.
@@ -337,7 +337,7 @@ fn s75_a_font_is_chosen_from_the_installed_families() {
     let dump = f.h.app.dump_scene(f.h.scene().expect("a frame"));
     assert!(
         dump.lines()
-            .any(|l| l.contains("text detail") && l.contains("\"IBM Plex Sans\"")),
+            .any(|l| l.contains("text detail") && l.contains("\"Inter\"")),
         "the default's family by its name"
     );
     let bounds = |f: &Fx, name: &str| {

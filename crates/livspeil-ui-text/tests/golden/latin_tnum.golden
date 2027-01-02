@@ -1,13 +1,13 @@
-layout width=69 height=17 lines=1 rtl=false
-line 0 text=0..10 "0.125 1111" top=0 height=17 baseline=13 x=0 width=69
-  run text=0..10 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
-    g56 x=0 y=13 adv=7.796875
-    g90 x=7.796875 y=13 adv=3.53125
-    g59 x=11.34375 y=13 adv=7.796875
-    g60 x=19.140625 y=13 adv=7.796875
-    g63 x=26.9375 y=13 adv=7.796875
-    g1001 x=34.734375 y=13 adv=3.0625
-    g59 x=37.796875 y=13 adv=7.796875
-    g59 x=45.609375 y=13 adv=7.796875
-    g59 x=53.40625 y=13 adv=7.796875
-    g59 x=61.203125 y=13 adv=7.796875
+layout width=74.421875 height=16 lines=1 rtl=false
+line 0 text=0..10 "0.125 1111" top=0 height=16 baseline=13 x=0 width=74.421875
+  run text=0..10 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
+    g1359 x=0 y=13 adv=8.4375
+    g1376 x=8.4375 y=13 adv=3.484375
+    g1360 x=11.921875 y=13 adv=8.4375
+    g1361 x=20.34375 y=13 adv=8.4375
+    g1364 x=28.78125 y=13 adv=8.4375
+    g1422 x=37.203125 y=13 adv=3.484375
+    g1360 x=40.703125 y=13 adv=8.4375
+    g1360 x=49.125 y=13 adv=8.4375
+    g1360 x=57.5625 y=13 adv=8.4375
+    g1360 x=65.984375 y=13 adv=8.4375

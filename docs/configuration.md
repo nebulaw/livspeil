@@ -284,8 +284,8 @@ family = "Inter"            # also [fonts.display] (headings), [fonts.mono]
 | `elevation_dark`, `elevation_light`                            | as `elevation`           | built-in                          | Shadows of one scheme; they win over `elevation`.          |
 | `colors.<scheme>.<role>`                                       | color                    | built-in                          | A color role of one scheme (`dark`, `light`); roles below. |
 | `fonts.sans`, `fonts.display`, `fonts.mono`                    | table                    | Livspeil's type                   | A role's family and its profile (below): interface, headings, monospaced. |
-| `fonts.<role>.family`                                          | family name              | `"IBM Plex Sans Var"`, mono `"Geist Mono"` | The family; left out, Livspeil's.                 |
-| `fonts.<role>.tracking`                                        | em, -0.2 to 0.5          | the family's, 0                   | Letter spacing added at every size.                        |
+| `fonts.<role>.family`                                          | family name              | `"Inter Variable"`, mono `"Geist Mono"` | The family; left out, Livspeil's.                    |
+| `fonts.<role>.tracking`                                        | em, -0.2 to 0.5, or `{ em, scale, decay }` | the family's, 0 | Letter spacing added: one value at every size, or `em + scale * e^(-decay * size)` em, `decay` 0 to 1 per pixel. |
 | `fonts.<role>.optical_size`                                    | `"auto"` or `"off"`      | `"auto"`                          | Whether the optical size axis follows the text size.       |
 | `fonts.<role>.weights`: `.regular`, `.medium`, `.semibold`, `.bold` | weight, 1 to 1000  | 400, 500, 600, 700                | What each named weight draws at.                           |
 | `fonts.<role>.axes`                                            | table, tag = number      | none                              | Variation axes held at one value (`wdth = 90`).            |
@@ -317,7 +317,8 @@ black shadow on a near-black surface needs more weight to be seen.
 Fonts (D128): `[fonts.<role>]` names the family of a role and changes the
 values of its profile, what Livspeil knows about how the family is set. A
 key left out keeps the profile's value: Livspeil's for the families it
-ships (IBM Plex Sans and the others are set at their own spacing, D127),
+ships (Inter with its optical size following the size and no tracking,
+D131; the others at their own spacing),
 else no tracking, the family's own weights, the optical size following the
 size and no axes or features. A named weight draws at the nearest weight
 the family has (CSS font matching); nothing is synthesized, so a family

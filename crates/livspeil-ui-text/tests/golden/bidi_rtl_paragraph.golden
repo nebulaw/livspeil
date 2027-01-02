@@ -1,18 +1,18 @@
-layout width=78.0625 height=28 lines=1 rtl=true
-line 0 text=0..20 "مرحبا Livspeil!" top=0 height=28 baseline=18 x=221.9375 width=78.0625
-  run text=19..20 rtl font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
-    g109 x=221.9375 y=18 adv=3.6875
-  run text=11..19 ltr font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
-    g41 x=225.625 y=18 adv=6.515625
-    g12 x=232.140625 y=18 adv=3.25
-    g25 x=235.390625 y=18 adv=6.390625
-    g22 x=241.78125 y=18 adv=6.328125
-    g19 x=248.109375 y=18 adv=7.546875
-    g6 x=255.65625 y=18 adv=7.140625
-    g12 x=262.796875 y=18 adv=3.25
-    g15 x=266.046875 y=18 adv=3.53125
-  run text=10..11 rtl font="IBM Plex Sans Var" size=13 coords=[] color=TextPrimary
-    g1001 x=269.578125 y=18 adv=3.0625
+layout width=81.25 height=28 lines=1 rtl=true
+line 0 text=0..20 "مرحبا Livspeil!" top=0 height=28 baseline=18 x=218.75 width=81.25
+  run text=19..20 rtl font="Inter Variable" size=13 coords=[] color=TextPrimary
+    g1427 x=218.75 y=18 adv=3.734375
+  run text=11..19 ltr font="Inter Variable" size=13 coords=[] color=TextPrimary
+    g281 x=222.484375 y=18 adv=7.34375
+    g689 x=229.84375 y=18 adv=3.15625
+    g980 x=232.984375 y=18 adv=7.3125
+    g871 x=240.296875 y=18 adv=6.859375
+    g843 x=247.15625 y=18 adv=7.953125
+    g614 x=255.109375 y=18 adv=7.578125
+    g689 x=262.6875 y=18 adv=3.15625
+    g736 x=265.84375 y=18 adv=3.15625
+  run text=10..11 rtl font="Inter Variable" size=13 coords=[] color=TextPrimary
+    g1777 x=268.984375 y=18 adv=3.65625
   run text=0..10 rtl font="Noto Sans Arabic" size=13 coords=[] color=TextPrimary
     g9 x=272.640625 y=18 adv=3.78125
     g314 x=277.65625 y=18.03125 adv=0

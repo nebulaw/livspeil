@@ -7,7 +7,8 @@
 //! ```toml
 //! [fonts.sans]                # also fonts.display (headings), fonts.mono
 //! family = "Inter"            # left out: Livspeil's for the role
-//! tracking = -0.01            # em added at every size
+//! tracking = -0.01            # em added at every size, or by size:
+//! # tracking = { em = -0.0223, scale = 0.185, decay = 0.1745 }
 //! optical_size = "auto"       # auto | off
 //! weights = { semibold = 650 } # what 400, 500, 600, 700 draw at
 //! axes = { wdth = 90 }        # axes held at one value
@@ -26,10 +27,14 @@ use toml::Spanned;
 
 use crate::error::ConfigError;
 use crate::theme_file::ErrFn;
-use crate::typography::{FaceProfile, FontAxis, FontFeature, FontRole, OpticalSize, Typography};
+use crate::typography::{
+    FaceProfile, FontAxis, FontFeature, FontRole, OpticalSize, Tracking, Typography,
+};
 
-/// The tracking accepted, in em.
+/// The tracking accepted at any size, in em.
 const TRACKING: std::ops::RangeInclusive<f64> = -0.2..=0.5;
+/// How fast a tracking by size may fade, per pixel.
+const DECAY: std::ops::RangeInclusive<f64> = 0.0..=1.0;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -43,11 +48,24 @@ pub(crate) struct RawFonts {
 #[serde(deny_unknown_fields)]
 struct RawFace {
     family: Option<Spanned<String>>,
-    tracking: Option<Spanned<f64>>,
+    tracking: Option<Spanned<RawTracking>>,
     optical_size: Option<Spanned<String>>,
     weights: Option<RawWeights>,
     axes: Option<BTreeMap<Spanned<String>, Spanned<f64>>>,
     features: Option<Vec<Spanned<String>>>,
+}
+
+/// `-0.01`, or `{ em, scale, decay }` for `em + scale * e^(-decay * size)`.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum RawTracking {
+    Em(f64),
+    BySize {
+        #[serde(default)]
+        em: f64,
+        scale: f64,
+        decay: f64,
+    },
 }
 
 #[derive(Deserialize)]
@@ -87,18 +105,7 @@ impl RawFace {
             None => default.clone(),
         };
         if let Some(t) = self.tracking {
-            let v = *t.get_ref();
-            if !TRACKING.contains(&v) {
-                return Err(err(
-                    t.span(),
-                    format!(
-                        "tracking is in em, between {} and {}, got {v}",
-                        TRACKING.start(),
-                        TRACKING.end()
-                    ),
-                ));
-            }
-            p.tracking = v as f32;
+            p.tracking = tracking(&t, err)?;
         }
         if let Some(o) = self.optical_size {
             p.optical_size = match o.get_ref().as_str() {
@@ -149,6 +156,40 @@ impl RawFace {
     }
 }
 
+/// A tracking whose value at every size, from zero (`em + scale`) to the
+/// largest (`em`), is in [`TRACKING`].
+fn tracking(t: &Spanned<RawTracking>, err: &ErrFn<'_>) -> Result<Tracking, ConfigError> {
+    let (em, scale, decay) = match *t.get_ref() {
+        RawTracking::Em(em) => (em, 0.0, 0.0),
+        RawTracking::BySize { em, scale, decay } => (em, scale, decay),
+    };
+    if !TRACKING.contains(&em) || !TRACKING.contains(&(em + scale)) {
+        return Err(err(
+            t.span(),
+            format!(
+                "tracking is in em, between {} and {} at every size",
+                TRACKING.start(),
+                TRACKING.end()
+            ),
+        ));
+    }
+    if !DECAY.contains(&decay) {
+        return Err(err(
+            t.span(),
+            format!(
+                "a tracking's decay is between {} and {} per pixel, got {decay}",
+                DECAY.start(),
+                DECAY.end()
+            ),
+        ));
+    }
+    Ok(Tracking {
+        em: em as f32,
+        scale: scale as f32,
+        decay: decay as f32,
+    })
+}
+
 /// A CSS weight, 1 to 1000.
 fn weight(v: &Spanned<f64>, err: &ErrFn<'_>) -> Result<f32, ConfigError> {
     let x = *v.get_ref();
@@ -194,14 +235,14 @@ fn feature(f: &Spanned<String>, err: &ErrFn<'_>) -> Result<FontFeature, ConfigEr
 
 #[cfg(test)]
 mod tests {
-    use crate::{FontFeature, FontRole, OpticalSize, Theme, Typography};
+    use crate::{FontFeature, FontRole, OpticalSize, Theme, Tracking, Typography};
 
     #[test]
     fn a_role_names_its_family_and_keeps_the_rest() {
         let theme = Theme::parse("[fonts.sans]\nfamily = \"Test Sans\"\n").unwrap();
         let type_ = &theme.tokens.typography;
         assert_eq!(type_.sans.family, "Test Sans");
-        assert_eq!(type_.sans.tracking, 0.0);
+        assert_eq!(type_.sans.tracking, Tracking::NONE);
         assert_eq!(type_.display, Typography::livspeil().display);
         assert_eq!(type_.mono, Typography::livspeil().mono);
     }
@@ -215,11 +256,16 @@ optical_size = "off"
 weights = { semibold = 650 }
 axes = { wdth = 90 }
 features = ["zero", "cv11=2"]
+
+[fonts.display]
+tracking = { em = -0.0223, scale = 0.185, decay = 0.1745 }
 "#;
         let theme = Theme::parse(source).unwrap();
         let mono = theme.tokens.typography.get(FontRole::Mono);
         assert_eq!(mono.family, "Geist Mono");
-        assert!((mono.tracking - 0.02).abs() < 1e-6);
+        assert_eq!(mono.tracking, Tracking::constant(0.02));
+        let display = theme.tokens.typography.get(FontRole::Display);
+        assert!((display.tracking.at(32.0) + 0.0216).abs() < 1e-4);
         assert_eq!(mono.optical_size, OpticalSize::Off);
         assert_eq!(mono.weights.resolve(600.0), 650.0);
         assert_eq!(mono.weights.resolve(400.0), 400.0);

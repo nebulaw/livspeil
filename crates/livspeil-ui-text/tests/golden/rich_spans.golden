@@ -1,34 +1,34 @@
-layout width=175.390625 height=19 lines=1 rtl=false
-line 0 text=0..26 "Regular Bold Italic Accent" top=0 height=19 baseline=15 x=0 width=175.390625
-  run text=0..8 ltr font="IBM Plex Sans Var" size=15 coords=[] color=TextPrimary
-    g47 x=0 y=15 adv=9.375
-    g6 x=9.375 y=15 adv=8.234375
-    g8 x=17.609375 y=15 adv=7.859375
-    g24 x=25.46875 y=15 adv=8.515625
-    g15 x=33.984375 y=15 adv=4.078125
-    g1 x=38.0625 y=15 adv=8.015625
-    g21 x=46.078125 y=15 adv=5.5
-    g1001 x=51.578125 y=15 adv=3.546875
-  run text=8..12 ltr font="IBM Plex Sans Var" size=15 coords=[16384, 0] color=TextPrimary
-    g31 x=55.125 y=15 adv=10
-    g18 x=65.125 y=15 adv=8.453125
-    g15 x=73.59375 y=15 adv=4.546875
-    g5 x=78.140625 y=15 adv=9.125
-  run text=12..13 ltr font="IBM Plex Sans Var" size=15 coords=[] color=TextPrimary
-    g1001 x=87.25 y=15 adv=3.546875
-  run text=13..19 ltr font="IBM Plex Sans Var" italic size=15 coords=[] color=TextPrimary
-    g38 x=90.796875 y=15 adv=5.8125
-    g23 x=96.59375 y=15 adv=4.71875
-    g1 x=101.328125 y=15 adv=8.75
-    g15 x=110.0625 y=15 adv=3.953125
-    g12 x=114.03125 y=15 adv=3.953125
-    g4 x=117.984375 y=15 adv=7.3125
-  run text=19..20 ltr font="IBM Plex Sans Var" size=15 coords=[] color=TextPrimary
-    g1001 x=125.3125 y=15 adv=3.546875
-  run text=20..26 ltr font="IBM Plex Sans Var" size=15 coords=[] color=Accent underline
-    g30 x=128.84375 y=15 adv=9.609375
-    g4 x=138.46875 y=15 adv=7.453125
-    g4 x=145.921875 y=15 adv=7.453125
-    g6 x=153.375 y=15 adv=8.234375
-    g17 x=161.609375 y=15 adv=8.515625
-    g23 x=170.125 y=15 adv=5.265625
+layout width=182.515625 height=19 lines=1 rtl=false
+line 0 text=0..26 "Regular Bold Italic Accent" top=0 height=19 baseline=15 x=0 width=182.515625
+  run text=0..8 ltr font="Inter Variable" size=15 coords=[910, 0] color=TextPrimary
+    g384 x=0 y=15 adv=9.421875
+    g614 x=9.421875 y=15 adv=8.703125
+    g658 x=18.125 y=15 adv=9.15625
+    g915 x=27.296875 y=15 adv=8.828125
+    g736 x=36.125 y=15 adv=3.609375
+    g507 x=39.734375 y=15 adv=8.390625
+    g852 x=48.109375 y=15 adv=5.609375
+    g1777 x=53.71875 y=15 adv=4.1875
+  run text=8..12 ltr font="Inter Variable" size=15 coords=[910, 8848] color=TextPrimary
+    g65 x=57.90625 y=15 adv=9.90625
+    g790 x=67.8125 y=15 adv=9.171875
+    g736 x=76.984375 y=15 adv=4.046875
+    g597 x=81.03125 y=15 adv=9.421875
+  run text=12..13 ltr font="Inter Variable" size=15 coords=[910, 0] color=TextPrimary
+    g1777 x=90.453125 y=15 adv=4.1875
+  run text=13..19 ltr font="Inter Variable" italic size=15 coords=[910, 0] color=TextPrimary
+    g197 x=94.640625 y=15 adv=4.21875
+    g858 x=98.859375 y=15 adv=4.765625
+    g507 x=103.609375 y=15 adv=9.171875
+    g705 x=112.78125 y=15 adv=3.609375
+    g658 x=116.390625 y=15 adv=3.609375
+    g555 x=120 y=15 adv=8.53125
+  run text=19..20 ltr font="Inter Variable" size=15 coords=[910, 0] color=TextPrimary
+    g1777 x=128.53125 y=15 adv=4.1875
+  run text=20..26 ltr font="Inter Variable" size=15 coords=[910, 0] color=Accent underline
+    g2 x=132.71875 y=15 adv=10.3125
+    g586 x=143.03125 y=15 adv=8.53125
+    g586 x=151.5625 y=15 adv=8.53125
+    g614 x=160.09375 y=15 adv=8.703125
+    g773 x=168.796875 y=15 adv=8.828125
+    g889 x=177.625 y=15 adv=4.890625

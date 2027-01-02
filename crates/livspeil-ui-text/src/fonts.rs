@@ -36,16 +36,14 @@ macro_rules! bundled {
     };
 }
 
-/// The faces compiled in (D99, D127): the UI's defaults and what they fall
+/// The faces compiled in (D99, D131): the UI's defaults and what they fall
 /// back to.
 #[cfg(feature = "bundled-fonts")]
 const BUNDLED: &[Bundled] = &[
-    bundled!("ibm-plex-sans", "IBMPlexSansVar-Roman.ttf"),
-    bundled!("ibm-plex-sans", "IBMPlexSansVar-Italic.ttf"),
-    bundled!("geist-mono", "GeistMono[wght].ttf"),
-    bundled!("geist-mono", "GeistMono-Italic[wght].ttf"),
     bundled!("inter", "InterVariable.ttf"),
     bundled!("inter", "InterVariable-Italic.ttf"),
+    bundled!("geist-mono", "GeistMono[wght].ttf"),
+    bundled!("geist-mono", "GeistMono-Italic[wght].ttf"),
     bundled!("noto-sans-georgian", "NotoSansGeorgian-Variable.ttf"),
     bundled!("noto-sans-arabic", "NotoSansArabic-Variable.ttf"),
 ];
@@ -284,7 +282,12 @@ impl FontSystem {
     /// fallback lists they cover, keeping system entries after them.
     fn refresh_fallbacks(&mut self) {
         for (generic, names) in generic_defaults() {
-            let first: Vec<FamilyId> = names.iter().filter_map(|n| self.family(n)).collect();
+            let mut first: Vec<FamilyId> = Vec::new();
+            for id in names.iter().filter_map(|n| self.family(n)) {
+                if !first.contains(&id) {
+                    first.push(id);
+                }
+            }
             if first.is_empty() {
                 continue;
             }

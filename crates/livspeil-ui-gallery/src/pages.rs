@@ -158,7 +158,7 @@ impl State {
                     .name("select:Easing"),
             ),
             app.new_view(
-                Select::new(env, font, ["IBM Plex Sans", "Geist Mono", "Fraunces"])
+                Select::new(env, font, ["Inter", "Geist Mono", "Fraunces"])
                     .label("Font")
                     .placeholder("Choose a font…")
                     .width(180.0)
@@ -782,7 +782,7 @@ fn typography(theme: &Theme) -> Element {
         "Title 2",
         "Title 1",
     ];
-    let mut scale = card(theme, "Type scale (IBM Plex Sans)").gap(6.0);
+    let mut scale = card(theme, "Type scale (Inter)").gap(6.0);
     for (size, name) in theme.tokens.type_scale.sizes.iter().zip(names) {
         scale = scale.child(
             row()
@@ -804,13 +804,12 @@ fn typography(theme: &Theme) -> Element {
     ] {
         weights = weights.child(text(name).font_size(17.0).font_weight(w));
     }
-    // Plex's figures are all tabular; its slashed zero is a feature.
-    let digits = |zero: bool| {
+    let digits = |tnum: bool| {
         let mut col = div().flex_col().gap(2.0);
-        for d in ["1111.11", "8888.88", "1204.50"] {
+        for d in ["1111.11", "8888.88", "1234.50"] {
             let t = text(d).font_size(15.0);
-            col = col.child(if zero {
-                t.font_feature(FontFeature::ZERO)
+            col = col.child(if tnum {
+                t.font_feature(FontFeature::TNUM)
             } else {
                 t
             });
@@ -818,7 +817,7 @@ fn typography(theme: &Theme) -> Element {
         div()
             .flex_col()
             .gap(4.0)
-            .child(caption(theme, if zero { "zero" } else { "tabular" }))
+            .child(caption(theme, if tnum { "tnum" } else { "proportional" }))
             .child(col)
     };
     columns(

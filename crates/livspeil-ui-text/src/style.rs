@@ -155,8 +155,8 @@ pub struct TextStyle {
     /// Font size in logical pixels.
     pub size: f32,
     /// CSS weight, 1..=1000. The family's profile says what a named weight
-    /// draws at; a variable face clamps it to its axis (IBM Plex Sans spans
-    /// 100..=700), a family of static faces draws its nearest.
+    /// draws at; a variable face clamps it to its axis (Inter spans
+    /// 100..=900), a family of static faces draws its nearest.
     pub weight: f32,
     pub italic: bool,
     pub features: Vec<FontFeature>,

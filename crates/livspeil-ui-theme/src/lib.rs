@@ -17,7 +17,7 @@
 //!   [`Metrics`] (body sizes, row height).
 //! - [`Typography`] (in the tokens) names the family of each [`FontRole`]
 //!   (sans, display, mono) with its [`FaceProfile`]: what Livspeil knows
-//!   about a family as data (tracking, [`Weights`], [`OpticalSize`], axes,
+//!   about a family as data ([`Tracking`], [`Weights`], [`OpticalSize`], axes,
 //!   [`FontFeature`]s), D128. The text engine draws from profiles only.
 //! - [`Color`] is OKLab with straight alpha, written in config as OKLCH.
 //! - [`MotionConfig`] says how things move: three classes ([`MotionClass`]:
@@ -84,7 +84,7 @@ pub use tokens::{
 };
 pub use typography::{
     FALLBACKS, FaceProfile, Fallbacks, FontAxis, FontFeature, FontRole, OpticalSize,
-    SHIPPED_FAMILIES, Typography, Weights,
+    SHIPPED_FAMILIES, Tracking, Typography, Weights,
 };
 pub use watch::{
     Clock, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, StdFs, SystemClock, config_dir,

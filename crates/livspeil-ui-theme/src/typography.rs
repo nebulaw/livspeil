@@ -8,17 +8,17 @@
 //! The text engine reads profiles and nothing else: no family's behaviour
 //! is code. Livspeil's own families are described by the profiles of
 //! [`FaceProfile::shipped`]; [`Typography::livspeil`] is the default type,
-//! IBM Plex Sans for the interface and headings and Geist Mono for mono
-//! (D99, D127).
+//! Inter for the interface and headings and Geist Mono for mono (D99,
+//! D131).
 
 use std::fmt;
 use std::hash::{Hash, Hasher};
 use std::sync::{Arc, LazyLock};
 
-/// The interface and body family by default: IBM Plex Sans (D127), by the
-/// name in its variable file, which keeps it apart from an installed
-/// static "IBM Plex Sans".
-const PLEX: &str = "IBM Plex Sans Var";
+/// The interface and body family by default: Inter (D131), by the name in
+/// its variable file, which keeps it apart from an installed static
+/// "Inter".
+const INTER: &str = "Inter Variable";
 /// The mono by default (D99).
 const GEIST_MONO: &str = "Geist Mono";
 
@@ -150,6 +150,49 @@ impl Weights {
     }
 }
 
+/// Letter spacing as a rule of the text size, in em:
+/// `em + scale * e^(-decay * size)`, with `size` in pixels. With `scale` at
+/// zero it is `em` at every size; a curve such as Inter 3's dynamic metrics
+/// (`-0.0223 + 0.185 * e^(-0.1745 * size)`) is the same data with the other
+/// two set.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Tracking {
+    /// The tracking that large sizes tend to.
+    pub em: f32,
+    /// What is added at size zero, fading as the size grows.
+    pub scale: f32,
+    /// How fast that fades, per pixel of size.
+    pub decay: f32,
+}
+
+impl Tracking {
+    /// No letter spacing added at any size.
+    pub const NONE: Tracking = Tracking::constant(0.0);
+
+    /// `em` at every size.
+    #[must_use]
+    pub const fn constant(em: f32) -> Self {
+        Tracking {
+            em,
+            scale: 0.0,
+            decay: 0.0,
+        }
+    }
+
+    /// The tracking in em of text at `size` pixels.
+    #[must_use]
+    pub fn at(&self, size: f32) -> f32 {
+        if self.scale == 0.0 {
+            return self.em;
+        }
+        self.em + self.scale * (-self.decay * size).exp()
+    }
+
+    fn bits(&self) -> [u32; 3] {
+        [self.em, self.scale, self.decay].map(f32::to_bits)
+    }
+}
+
 /// Whether the optical size axis follows the text size.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum OpticalSize {
@@ -167,12 +210,11 @@ pub struct FaceProfile {
     /// The family, as its fonts name it.
     pub family: String,
     /// What people call the family, where it is shown or chosen: the
-    /// family's name unless its fonts name it otherwise ("IBM Plex Sans"
-    /// for the file's "IBM Plex Sans Var"). It does not change what is
-    /// drawn.
+    /// family's name unless its fonts name it otherwise ("Inter" for the
+    /// file's "Inter Variable"). It does not change what is drawn.
     pub name: String,
-    /// Letter spacing added at every size, in em.
-    pub tracking: f32,
+    /// Letter spacing added, by text size.
+    pub tracking: Tracking,
     /// The weights the named weights draw at.
     pub weights: Weights,
     /// Whether the optical size follows the text size.
@@ -193,7 +235,7 @@ impl FaceProfile {
         FaceProfile {
             name: family.clone(),
             family,
-            tracking: 0.0,
+            tracking: Tracking::NONE,
             weights: Weights::CSS,
             optical_size: OpticalSize::Auto,
             axes: Vec::new(),
@@ -202,11 +244,12 @@ impl FaceProfile {
     }
 
     /// Livspeil's profile of `family`, for the families it ships: the
-    /// defaults (Plex, Geist Mono), the serif and handwriting faces, the
+    /// defaults (Inter, Geist Mono), the serif and handwriting faces, the
     /// other monos and the fallbacks. Each is set at its own spacing and
-    /// weights (D127: Plex takes no tracking at any size), the optical size
-    /// following the text size where the face has the axis (Fraunces,
-    /// Inter).
+    /// weights, the optical size following the text size where the face has
+    /// the axis (Inter, Fraunces). Inter takes no tracking (D131): its
+    /// optical size axis draws the Display cut's tighter spacing from 14 to
+    /// 32 px, which is what Inter 3's dynamic metrics added by hand.
     #[must_use]
     pub fn shipped(family: &str) -> Option<FaceProfile> {
         let shipped = SHIPPED_FAMILIES
@@ -233,13 +276,13 @@ impl FaceProfile {
     /// own.
     #[must_use]
     pub fn letter_spacing(&self, size: f32, extra: f32) -> f32 {
-        (self.tracking + extra) * size
+        (self.tracking.at(size) + extra) * size
     }
 
     fn key(&self) -> impl PartialEq + Hash + '_ {
         (
             &self.family,
-            self.tracking.to_bits(),
+            self.tracking.bits(),
             self.weights.bits(),
             self.optical_size,
             self.axes
@@ -266,19 +309,18 @@ impl Hash for FaceProfile {
 }
 
 /// What people call the shipped families whose files name them otherwise.
-const SHIPPED_NAMES: &[(&str, &str)] = &[(PLEX, "IBM Plex Sans"), ("Inter Variable", "Inter")];
+const SHIPPED_NAMES: &[(&str, &str)] = &[(INTER, "Inter")];
 
-/// The families Livspeil ships (D99, D127), each set by the profile of
+/// The families Livspeil ships (D99, D131), each set by the profile of
 /// [`FaceProfile::shipped`].
 pub const SHIPPED_FAMILIES: &[&str] = &[
-    PLEX,
+    INTER,
     GEIST_MONO,
     "SUSE Mono",
     "Space Mono",
     "PT Mono",
     "Fraunces",
     "Caveat",
-    "Inter Variable",
     "Noto Sans Georgian",
     "Noto Sans Arabic",
 ];
@@ -288,8 +330,7 @@ pub const SHIPPED_FAMILIES: &[&str] = &[
 #[derive(Clone, Copy, Debug)]
 pub struct Fallbacks {
     /// Named after every role's family: the key symbols and the mono's
-    /// Greek. Its name table says "Inter Variable", which keeps it apart
-    /// from an installed static "Inter".
+    /// Greek and Cyrillic, and what a chosen family lacks of them.
     pub symbols: &'static str,
     /// Tried before any system fallback: (ISO 15924 script, family).
     pub scripts: &'static [([u8; 4], &'static str)],
@@ -299,12 +340,12 @@ pub struct Fallbacks {
     pub handwriting: &'static str,
 }
 
-/// Livspeil's fallbacks (D99, D127).
+/// Livspeil's fallbacks (D99, D131).
 pub const FALLBACKS: Fallbacks = Fallbacks {
-    symbols: "Inter Variable",
+    symbols: INTER,
     scripts: &[
-        (*b"Cyrl", "Inter Variable"),
-        (*b"Grek", "Inter Variable"),
+        (*b"Cyrl", INTER),
+        (*b"Grek", INTER),
         (*b"Geor", "Noto Sans Georgian"),
         (*b"Arab", "Noto Sans Arabic"),
     ],
@@ -324,17 +365,17 @@ pub struct Typography {
 }
 
 static LIVSPEIL: LazyLock<Typography> = LazyLock::new(|| {
-    let plex = Arc::new(FaceProfile::of(PLEX));
+    let inter = Arc::new(FaceProfile::of(INTER));
     Typography {
-        sans: Arc::clone(&plex),
-        display: plex,
+        sans: Arc::clone(&inter),
+        display: inter,
         mono: Arc::new(FaceProfile::of(GEIST_MONO)),
     }
 });
 
 impl Typography {
-    /// Livspeil's type, compiled in: IBM Plex Sans for the interface and
-    /// headings (D127), Geist Mono for mono (D99).
+    /// Livspeil's type, compiled in: Inter for the interface and headings
+    /// (D131), Geist Mono for mono (D99).
     #[must_use]
     pub fn livspeil() -> &'static Typography {
         &LIVSPEIL
@@ -371,14 +412,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_is_plex_and_geist_mono() {
+    fn the_default_is_inter_and_geist_mono() {
         let t = Typography::livspeil();
-        assert_eq!(t.sans.family, "IBM Plex Sans Var");
-        assert_eq!(t.sans.name, "IBM Plex Sans", "its name, not its file's");
+        assert_eq!(t.sans.family, "Inter Variable");
+        assert_eq!(t.sans.name, "Inter", "its name, not its file's");
         assert_eq!(FaceProfile::of("Some Family").name, "Some Family");
         assert_eq!(t.display, t.sans, "headings draw in the same face (D127)");
         assert_eq!(t.mono.family, "Geist Mono");
-        assert_eq!(t.sans.tracking, 0.0, "no tracking at any size (D127)");
+        assert_eq!(t.sans.optical_size, OpticalSize::Auto, "D131");
+        assert_eq!(t.sans.tracking, Tracking::NONE, "the axis spaces it (D131)");
     }
 
     #[test]
@@ -405,7 +447,7 @@ mod tests {
     fn profiles_compare_by_value() {
         let mut a = FaceProfile::of("Fraunces");
         assert_eq!(a, FaceProfile::new("Fraunces"));
-        a.tracking = 0.01;
+        a.tracking = Tracking::constant(0.01);
         assert_ne!(a, FaceProfile::new("Fraunces"));
     }
 }
