@@ -1582,7 +1582,7 @@ pub enum FromFloor {
     Disconnected(ClientKey),
     /// The server stopped and will send nothing more.
     Stopped(String),
-    /// What the server holds, answering [`ToFloor::Inspect`] (the Debug mode): bounded by `livspeil_inspect`'s limits, client text escaped.
+    /// What the server holds, answering [`ToFloor::Inspect`]: bounded by `livspeil_inspect`'s limits, client text escaped.
     Inspection(livspeil_inspect::Inspection),
 }
 

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What the server reports to the Debug mode (A28d), answering
+//! What the server reports of itself (A28d), answering
 //! [`ToFloor::Inspect`]: the output, the seat, the memory clients hold, the
 //! buffers in flight, XWayland, and each window with its shell, client,
 //! configure handshake, content and popups. X11 apps also make windows

@@ -224,15 +224,3 @@ fn y10_a_rule_says_how_it_is_when_it_is_shown_again() {
         assert_eq!(d.tiles_on(0).len(), 1 + usize::from(!first));
     }
 }
-
-#[test]
-fn y09_a_locked_layout_keeps_windows_where_they_are() {
-    let mut d = desk();
-    let a = window(&mut d, "a", 400.0, 300.0);
-    let b = window(&mut d, "b", 400.0, 300.0);
-    user(&mut d, Command::Minimize(b));
-    d.set_layout_locked(true);
-    for command in [Command::Minimize(a), Command::Focus(b)] {
-        assert_eq!(d.command(Actor::User, command), Err(Refused::LayoutLocked));
-    }
-}

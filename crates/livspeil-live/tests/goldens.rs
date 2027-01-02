@@ -829,53 +829,6 @@ fn t42_the_border_goes_over_an_apps_content() {
     f.golden("window-border-over-content");
 }
 
-/// A27 and A28: the Debug mode, the desktop shrunk to the bottom-left with
-/// the top panel over it and the side panel's Desktop report beside it;
-/// then a window selected and the viewport bar's Pick on (A29 slice 7).
-#[test]
-fn a28_debug_mode() {
-    let mut f = fx(1280.0, 800.0, 0.0, |live| {
-        live.launch(Launch::User, Box::new(Blank::new("Window 1")))
-            .unwrap();
-    });
-    f.place("Window 1", Rect::new(80.0, 80.0, 640.0, 400.0));
-    assert!(
-        f.h.app.dispatch_action("mode.debug"),
-        "the mode's key is heard"
-    );
-    f.h.advance(Duration::from_millis(1500));
-    assert!(f.h.app.find("debug-side").is_some());
-    f.golden("debug-mode");
-    // The window's row selected: highlighted, and the window outlined.
-    let bits = f.id("Window 1").bits();
-    let row = f.h.app.find(&format!("about:Surface({bits})")).unwrap();
-    let c = f.h.app.visual_bounds(row).unwrap().center();
-    f.h.click(c.x, c.y);
-    f.h.advance(Duration::from_millis(500));
-    assert!(f.h.app.find("debug-selection").is_some());
-    // And Pick on: its filled icon on the lighter pill.
-    let pick = f.h.app.find("icon-button:Pick").unwrap();
-    let c = f.h.app.visual_bounds(pick).unwrap().center();
-    f.h.click(c.x, c.y);
-    f.h.advance(Duration::from_millis(500));
-    assert!(f.h.app.find("icon:filled/bx-cursor-click").is_some());
-    f.golden("debug-mode-selected");
-    // Window drawing (A29 slice 7c): outlines, then content only with
-    // labels.
-    let choose = |f: &mut Fx, name: &str| {
-        let toggle = f.h.app.find(&format!("icon-button:{name}")).unwrap();
-        let c = f.h.app.visual_bounds(toggle).unwrap().center();
-        f.h.click(c.x, c.y);
-        f.h.advance(Duration::from_millis(500));
-    };
-    choose(&mut f, "Pick");
-    choose(&mut f, "Window outlines");
-    f.golden("debug-outlines");
-    choose(&mut f, "Window content only");
-    choose(&mut f, "Window labels");
-    f.golden("debug-content-labelled");
-}
-
 /// The demo, the size of the owner's reference renders, with Settings
 /// opened from the launcher on `pane`, over the files of `dir`.
 fn settings(dir: &std::path::Path, pane: &str) -> Fx {

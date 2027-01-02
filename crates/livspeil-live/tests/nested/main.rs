@@ -2637,45 +2637,7 @@ fn n107_child_commits_made_while_live_does_not_draw_show_the_newest_and_release_
     }
 }
 
-/// A28d: the Debug mode's Floor report asks the Floor over the message
-/// boundary and shows its answer: the open window, its shell, its client
-/// and its configure handshake.
-#[test]
-fn n110_the_floor_reports_its_windows_over_the_message_boundary() {
-    let mut fx = fx();
-    let _ = fx.open("inspected");
-    let report = fx.nested.floor_report();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let rows = loop {
-        let inspection = livspeil_inspect::Inspection::of(&report);
-        if !inspection.is_empty() {
-            break inspection.rows().to_vec();
-        }
-        assert!(Instant::now() < deadline, "the Floor never answered");
-        fx.step();
-    };
-    let window = rows
-        .iter()
-        .find(|r| matches!(r.subject, Some(livspeil_inspect::Subject::Window(_))))
-        .unwrap_or_else(|| panic!("the window is reported: {rows:#?}"));
-    assert_eq!(window.value, "xdg toplevel");
-    for label in [
-        "client",
-        "mapped",
-        "configure",
-        "root content",
-        "output",
-        "seat",
-    ] {
-        assert!(
-            rows.iter().any(|r| r.label == label),
-            "{label} is reported: {rows:#?}"
-        );
-    }
-}
-
 mod crop;
-mod floor_report;
 mod fullscreen;
 mod gpu_tree;
 mod memory;

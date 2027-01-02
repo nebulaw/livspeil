@@ -25,14 +25,6 @@ pub(crate) const LAUNCH: &str = "desk.launch";
 pub(crate) const LAUNCHER: &str = "desk.launcher";
 /// Leave the session, back to the console (only on the seat).
 pub(crate) const QUIT: &str = "desk.quit";
-/// Enter the Debug mode, or leave it (A27).
-pub(crate) const DEBUG: &str = "mode.debug";
-/// In the Debug mode, fit the desktop's frame to the canvas (A29).
-pub(crate) const DEBUG_FIT: &str = "mode.debug.fit";
-/// In the Debug mode, zoom the canvas in a step.
-pub(crate) const DEBUG_ZOOM_IN: &str = "mode.debug.zoom_in";
-/// In the Debug mode, zoom the canvas out a step.
-pub(crate) const DEBUG_ZOOM_OUT: &str = "mode.debug.zoom_out";
 
 /// The desktop modifier, as `keymap.toml` writes it: `alt` (Option on a
 /// Mac keyboard), on every system the app runs on.
@@ -397,10 +389,7 @@ pub(crate) fn repeats(action: &str) -> bool {
     ["desk.focus.", "desk.move.", "desk.resize."]
         .iter()
         .any(|p| action.starts_with(p))
-        || matches!(
-            action,
-            "desk.workspace.next" | "desk.workspace.prev" | DEBUG_ZOOM_IN | DEBUG_ZOOM_OUT
-        )
+        || matches!(action, "desk.workspace.next" | "desk.workspace.prev")
 }
 
 /// The actions Live does itself: their names, keys after `mod`, and words.
@@ -408,10 +397,6 @@ const LIVE_ACTIONS: &[(&str, &str, &str)] = &[
     (LAUNCH, "enter", "Open a blank window"),
     (LAUNCHER, "space", "Open or close the launcher"),
     (QUIT, "shift-q", "Leave the session"),
-    (DEBUG, "shift-d", "Enter or leave the Debug mode"),
-    (DEBUG_FIT, "0", "Fit the desktop to the canvas"),
-    (DEBUG_ZOOM_IN, "=", "Zoom the canvas in"),
-    (DEBUG_ZOOM_OUT, "-", "Zoom the canvas out"),
 ];
 
 /// Every action the desktop binds, the launch and launcher keys included.
@@ -438,18 +423,6 @@ pub(crate) fn live_action(
 ) -> Option<&'static str> {
     let action = app.keymap().action_for(&key.keystroke(), &[])?;
     actions().find(|a| *a == &*action)
-}
-
-/// Whether `action` is the Debug mode's own: it keeps working while the
-/// mode locks input or Live's keys, so the mode can always be left.
-pub(crate) fn is_debug_action(action: &str) -> bool {
-    action == DEBUG || action.starts_with("mode.debug.")
-}
-
-/// Whether `action` is one of the Debug mode's tools: no key of the desktop's
-/// while the mode is not shown.
-pub(crate) fn is_debug_tool(action: &str) -> bool {
-    is_debug_action(action) && action != DEBUG
 }
 
 /// The desktop's bindings in `mode`: on its modifier, a sample window

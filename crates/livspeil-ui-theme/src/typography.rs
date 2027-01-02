@@ -30,7 +30,7 @@ pub enum FontRole {
     Sans,
     /// Headings and display.
     Display,
-    /// Monospaced text: code, figures in the Debug modes.
+    /// Monospaced text: code, figures.
     Mono,
 }
 

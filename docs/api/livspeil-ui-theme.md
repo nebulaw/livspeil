@@ -625,7 +625,7 @@ pub enum Material {
     Frost,
     /// Tooltips, menus.
     Glass,
-    /// Panes docked on a ground, apart by a gap (the Debug mode's stage and panels): opaque, no backdrop, with the menus' rim, so they read as cards on the ground at no backdrop cost.
+    /// Panes docked on a ground, apart by a gap: opaque, no backdrop, with the menus' rim, so they read as cards on the ground at no backdrop cost.
     Pane,
     /// Text over the scene: no surface.
     Ink,
@@ -900,7 +900,7 @@ pub enum FontRole {
     Sans,
     /// Headings and display.
     Display,
-    /// Monospaced text: code, figures in the Debug modes.
+    /// Monospaced text: code, figures.
     Mono,
 }
 impl FontRole {

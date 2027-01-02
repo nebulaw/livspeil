@@ -21,7 +21,6 @@ impl Store {
             frames: HashMap::new(),
             tree_windows: HashSet::new(),
             composed: HashMap::new(),
-            report: crate::mode::HostReport::default(),
             planes: HashMap::new(),
             forgotten_planes: HashSet::new(),
             showing: HashMap::new(),
@@ -364,20 +363,15 @@ impl Store {
         self.sizes.get(&window).copied()
     }
 
-    /// Record what this composition holds (where each part was placed
-    /// and its layout) for the Debug mode, reusing the window's list. At
-    /// debug level, log the parts when their set changed (a menu opening
-    /// or closing): once per change, so the log stays small.
+    /// Record which parts this composition holds, reusing the window's
+    /// list. At debug level, log the parts when their set changed (a menu
+    /// opening or closing): once per change, so the log stays small.
     pub(super) fn record_composed(&mut self, window: WindowId, frame: &SurfaceFrame) {
         let composed = self.composed.entry(window).or_default();
         let changed = composed.len() != frame.parts.len()
-            || composed.iter().zip(&frame.parts).any(|(c, p)| c.id != p.id);
+            || composed.iter().zip(&frame.parts).any(|(c, p)| *c != p.id);
         composed.clear();
-        composed.extend(frame.parts.iter().map(|part| ComposedPart {
-            id: part.id,
-            offset: part.offset,
-            layout: part.layout,
-        }));
+        composed.extend(frame.parts.iter().map(|part| part.id));
         if !changed || !tracing::enabled!(tracing::Level::DEBUG) {
             return;
         }

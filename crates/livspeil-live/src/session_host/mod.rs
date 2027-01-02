@@ -50,8 +50,7 @@
 //! `presentation_ledger` is the books of frames awaiting their vblank;
 //! `retained_frame` the last frame the UI drew; `gpu_poller` the thread that
 //! waits for GPU completions; `stats` the input and vblank diagnostics;
-//! `settings`, `overlay` and `timing` the settings watch, the damage tint and
-//! the Debug mode's Timing tab; `end` the causes a session ends on.
+//! `settings` the settings watch; `end` the causes a session ends on.
 //!
 //! [`FromSession`]: livspeil_floor::session::FromSession
 //! [`ToSession`]: livspeil_floor::session::ToSession
@@ -64,13 +63,11 @@
 mod end;
 mod gpu_poller;
 mod host;
-mod overlay;
 mod presentations;
 mod retained_frame;
 mod settings;
 mod state;
 mod stats;
-mod timing;
 
 pub use end::{GpuFailure, SessionEnd};
 pub use gpu_poller::CompletionHold;
@@ -192,7 +189,6 @@ pub fn run<R: SceneRenderer>(
         ..ServerOptions::default()
     };
     let app_wake = wake_tx.clone();
-    let modes = mounted.modes.clone();
     // Before the first app: they look for it as they start. Only on the seat,
     // where the session bus is this desktop's.
     if publish_environment {
@@ -224,19 +220,13 @@ pub fn run<R: SceneRenderer>(
     sender.send(ToSession::Input(input_settings(&seat)));
     let start = Instant::now();
     app.set_viewport(Size::new(size.0, size.1));
-    let mut st = State::new(
+    let st = State::new(
         nested.sender(),
         nested.mouse(),
         Size::new(size.0, size.1),
         seat,
         session_id,
     );
-    modes.add("Timing", std::rc::Rc::new(st.diagnostics.timing.clone()));
-    st.switches = modes.switches();
-    st.diagnostics.timeline = modes.timeline();
-    st.diagnostics.timeline.claim();
-    st.switches.offer(crate::mode::Switch::NoScanout);
-    st.switches.offer(crate::mode::Switch::ShowDamage);
     let settings = settings::Watch::new(settings, &app);
     let mut host = Host {
         app,

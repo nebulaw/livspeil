@@ -3,7 +3,7 @@
 
 [package]
 name = "livspeil-inspect"
-description = "Livspeil inspections: what a part of the system reports about itself to the Debug mode, bounded, headless"
+description = "Livspeil inspections: what a part of the system reports about itself on request, bounded, headless"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

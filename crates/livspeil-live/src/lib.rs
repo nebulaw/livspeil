@@ -53,16 +53,11 @@
 pub mod builtin;
 pub mod client;
 pub mod config;
-mod drawing;
 mod fade;
-#[cfg(target_os = "linux")]
-pub mod floor_report;
 mod frame;
 mod keys;
 pub mod live;
-pub mod log_ring;
 mod log_text;
-pub mod mode;
 #[cfg(target_os = "linux")]
 pub mod nested;
 #[cfg(target_os = "linux")]
@@ -73,7 +68,6 @@ pub mod pointer;
 pub mod releases;
 mod root;
 pub mod sample_menus;
-pub mod screen;
 pub mod seat;
 #[cfg(target_os = "linux")]
 pub mod session;
@@ -143,8 +137,6 @@ pub const RULES_TAG: &str = "desk-rules";
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
-    /// Where a host leaves the facts the Debug mode shows.
-    pub modes: mode::Modes,
     /// The shell: the menubar and the launcher, with no apps yet
     /// ([`Mounted::set_apps`]).
     pub shell: Shell,
@@ -221,24 +213,17 @@ pub fn mount_for_mode(
     let end = live.update(app, |l, _| l.connect_shell());
     let lights = if inset > 0.0 { LIGHTS } else { 0.0 };
     let shell = Shell::mount(app, env, end, toasts, Clock::system(), lights);
-    let drawing = app.new_model(drawing::Drawing::default());
     let repeat = Rc::new(Cell::new(false));
-    let desktop =
-        view::DesktopView::new(live, env.clone(), inset, drawing, repeat.clone(), launched);
+    let desktop = view::DesktopView::new(live, env.clone(), inset, repeat.clone(), launched);
     let desktop = app.new_view(desktop);
-    // The modes draw the desktop, whole or shrunk beside their panels; the
-    // widget root above adds the overlay layer menus open in.
-    let modes = mode::Modes::default();
-    let staged = mode::ModeView::new(app, env, live, desktop, modes.clone(), mode.modifier());
-    let staged = app.new_view(staged);
-    let widgets = env.root(app, staged);
+    // The widget root above the desktop adds the overlay layer menus open in.
+    let widgets = env.root(app, desktop);
     // On the seat no outer desktop draws a pointer: Live does, above all.
     let pointer = matches!(mode, HostMode::Session)
         .then(|| app.new_view(pointer::SeatPointer::new(widgets, live)));
     let keys = root::Keys {
         env: env.clone(),
         live,
-        modes: staged,
         shell,
         repeat,
     };
@@ -275,7 +260,6 @@ pub fn mount_for_mode(
     });
     Mounted {
         live,
-        modes,
         shell,
         toasts,
         pointer: pointer.map(|view| view.id()),

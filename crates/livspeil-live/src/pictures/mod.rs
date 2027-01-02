@@ -62,8 +62,6 @@ mod compose;
 mod composer;
 mod drawn;
 use drawn::{Drawn, Source, Texture};
-mod inspect;
-pub use inspect::PicturesReport;
 mod lease;
 mod memory;
 pub use memory::MemoryFault;
@@ -165,14 +163,11 @@ pub struct Store {
     ready_gate: Option<LaunchGate>,
     /// What went through, to read ([`Store::counts`]); the releases are
     /// shared with GPU callbacks.
-    /// Each window's last tree frame taken to be composed, in drawing
-    /// order: where each part was placed and its layout (the Debug mode's
-    /// report and outline). Kept per window with its allocation reused,
-    /// written only when the window composes.
-    composed: HashMap<WindowId, Vec<ComposedPart>>,
-    /// The Debug mode's Pictures report, answered by the renderer at its
-    /// next frame ([`PicturesReport`]).
-    report: crate::mode::HostReport,
+    /// The parts of each window's last tree frame taken to be composed, in
+    /// drawing order, so a change of the set is logged once. Kept per
+    /// window with its allocation reused, written only when the window
+    /// composes.
+    composed: HashMap<WindowId, Vec<SurfacePartId>>,
     counts: Counts,
     released: Arc<AtomicU64>,
     /// Windows that have had a picture.
@@ -326,14 +321,6 @@ fn crop_is_within(crop: Area, size: (u32, u32)) -> bool {
             .y
             .checked_add(crop.height)
             .is_some_and(|bottom| bottom <= size.1)
-}
-
-/// One part of a window's last composition (see `Store::composed`).
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ComposedPart {
-    id: SurfacePartId,
-    offset: (i32, i32),
-    layout: SurfaceLayout,
 }
 
 /// A GPU buffer made a texture.

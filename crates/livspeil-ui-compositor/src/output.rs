@@ -17,7 +17,7 @@ use super::{
     Presenter, PresenterConfig, PresenterError, PresenterInput, Terminal,
 };
 
-/// Bounded counters of the output boundary, for logs and the Debug mode.
+/// Bounded counters of the output boundary, for logs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputStats {
     /// What became of the frames.

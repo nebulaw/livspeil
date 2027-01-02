@@ -38,7 +38,7 @@ impl Draft {
     pub fn content(&self) -> &[PresentedContent];
 }
 
-/// Counters of the flights, for logs and the Debug mode.
+/// Counters of the flights, for logs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlightStats {
     /// Frames put on the output.
@@ -174,7 +174,7 @@ impl OutputController {
     pub const fn variable_refresh(&self) -> bool;
 }
 
-/// Bounded counters of the output boundary, for logs and the Debug mode.
+/// Bounded counters of the output boundary, for logs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct OutputStats {
     /// What became of the frames.
@@ -314,8 +314,6 @@ pub struct PresenterInput {
     pub covering: Option<Covering>,
     /// Whether direct scanout is allowed by the output and content policy.
     pub scanout_allowed: bool,
-    /// Debug or safety policy forcing composition.
-    pub no_scanout: bool,
 }
 
 /// The user's variable-refresh policy.

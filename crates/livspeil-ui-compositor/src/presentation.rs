@@ -82,8 +82,6 @@ pub struct PresenterInput {
     pub covering: Option<Covering>,
     /// Whether direct scanout is allowed by the output and content policy.
     pub scanout_allowed: bool,
-    /// Debug or safety policy forcing composition.
-    pub no_scanout: bool,
 }
 
 /// Why the presenter cannot submit a frame yet.
@@ -349,7 +347,6 @@ impl Presenter {
         }
         if let Some(covering) = input.covering
             && input.scanout_allowed
-            && !input.no_scanout
         {
             return PresentDecision::Scanout {
                 surface: covering.surface,
@@ -536,7 +533,7 @@ mod tests {
             }
         ));
         presenter.reset();
-        facts.no_scanout = true;
+        facts.scanout_allowed = false;
         assert!(matches!(
             presenter.decide(facts, None),
             PresentDecision::Compose { .. }
@@ -603,7 +600,6 @@ mod tests {
                     new_frame: true,
                 }),
                 scanout_allowed: false,
-                ..PresenterInput::default()
             },
             None,
         );

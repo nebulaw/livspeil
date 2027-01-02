@@ -2319,7 +2319,6 @@ dependencies = [
 name = "livspeil-desk"
 version = "0.1.20"
 dependencies = [
- "livspeil-inspect",
  "proptest",
  "serde",
  "toml",
@@ -2406,7 +2405,6 @@ dependencies = [
  "livspeil-desk",
  "livspeil-floor",
  "livspeil-gpu-interop",
- "livspeil-inspect",
  "livspeil-log",
  "livspeil-release",
  "livspeil-settings",
@@ -2433,7 +2431,6 @@ dependencies = [
  "toml",
  "tracing",
  "tracing-subscriber",
- "uuid",
  "wayland-client",
  "wgpu",
  "x11rb",

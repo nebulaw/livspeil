@@ -112,7 +112,7 @@ pub struct Answered {
     pub content: Vec<PresentedContent>,
 }
 
-/// Counters of the flights, for logs and the Debug mode.
+/// Counters of the flights, for logs.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlightStats {
     /// Frames put on the output.

@@ -57,8 +57,6 @@ pub const RULES_TAG: &str = "desk-rules";
 pub struct Mounted {
     /// The desktop and its clients.
     pub live: Model<Live>,
-    /// Where a host leaves the facts the Debug mode shows.
-    pub modes: mode::Modes,
     /// The shell: the menubar and the launcher, with no apps yet ([`Mounted::set_apps`]).
     pub shell: Shell,
     /// The desktop's toasts (notices, the release offer).
@@ -296,18 +294,6 @@ pub fn settings_changed(app: &mut App, live: Model<Live>, event: &ConfigEvent);
 pub type FamilyCheck = Rc<dyn Fn(&str) -> Option<FamilyProblem>>;
 ```
 
-## `floor_report`
-
-```rust
-/// How long an ask goes unanswered before the report says so.
-pub const NO_ANSWER: Duration = Duration::from_secs(1);
-
-/// The Debug mode's handle on the Floor: asking it asks the Floor (once in flight) and shows its latest answer.
-#[derive(Debug, Clone)]
-pub struct FloorReport { /* private fields */ }
-// impl Inspect
-```
-
 ## `live`
 
 ```rust
@@ -316,22 +302,6 @@ pub struct Live { /* private fields */ }
 impl Live {
     /// An empty desktop over `area`.
     pub fn new(area: Rect) -> Self;
-    /// Lay the desktop out for `emulated` instead of the real screen, or for the real one again (`None`); bounded (see [`crate::screen`]).
-    pub fn set_emulated(&mut self, emulated: Option<crate::screen::Emulated>);
-    /// The screen emulated, if any.
-    pub fn emulated(&self) -> Option<crate::screen::Emulated>;
-    /// Lock or unlock the layout (the Debug mode's lock): while locked the desktop refuses the person's layout changes and frames cannot be dragged or resized.
-    pub fn set_layout_locked(&mut self, locked: bool);
-    /// Lock or unlock Live's own keys (the Debug mode's lock): while locked they reach the focused app, all but the Debug mode's own.
-    pub fn set_keys_locked(&mut self, locked: bool);
-    /// Whether Live's own keys are locked.
-    pub fn keys_locked(&self) -> bool;
-    /// The desktop's screen, logical size and scale, given the real one's: the one rule ([`crate::screen::screen`]).
-    pub fn screen(
-        &self,
-        viewport: livspeil_ui_layout::Size,
-        scale: f32,
-    ) -> (livspeil_ui_layout::Size, f32);
     /// Start from the places kept at `path` (none if it is missing or cannot be read), and keep them there: they are written when a window closes and they changed.
     pub fn keep_places(&mut self, path: PathBuf);
     /// The host Live runs in ([`crate::mount_for_mode`]'s mode; augmented until it is mounted), so a client can say what that host cannot apply.
@@ -499,292 +469,11 @@ pub struct Popup {
 }
 ```
 
-## `log_ring`
-
-```rust
-/// Lines kept.
-pub const CAPACITY: usize = 512;
-
-/// Characters kept of a line's message and fields.
-pub const LINE: usize = 400;
-
-/// One logged event.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Line {
-    /// When, in milliseconds since the Unix epoch.
-    pub at_ms: u64,
-    /// Its level.
-    pub level: Level,
-    /// Its target (the module that logged it).
-    pub target: &'static str,
-    /// Its message, then its fields as `name=value`.
-    pub text: String,
-}
-
-/// The ring, shared by the layer that fills it and the report that reads it.
-#[derive(Clone, Debug, Default)]
-pub struct LogRing(_);
-// (and private fields)
-impl LogRing {
-    /// A new, empty ring.
-    pub fn new() -> Self;
-    /// The process's ring, if the process log feeds one.
-    pub fn installed() -> Option<LogRing>;
-    /// A layer feeding this ring, to install with the process log; the first one installed becomes [`LogRing::installed`].
-    pub fn layer<S>(&self) -> impl Layer<S> + use<S>
-    where
-        S: Subscriber + for<'span> tracing_subscriber::registry::LookupSpan<'span>,
-    {}
-    /// Keep DEBUG lines from Livspeil's crates (while the Debug mode is open), or stop.
-    pub fn set_detail(&self, on: bool);
-    /// The lines kept, oldest first, and how many older ones were dropped.
-    pub fn lines(&self) -> (Vec<Line>, u64);
-}
-
-/// The Debug mode's Log tab: the newest lines first.
-#[derive(Clone, Debug)]
-pub struct LogReport(pub LogRing);
-// impl Inspect
-```
-
-## `mode`
-
-```rust
-/// One host report: cheap to clone, shared by the host and the mode.
-#[derive(Clone, Debug, Default)]
-pub struct HostReport(_);
-// (and private fields)
-impl HostReport {
-    /// Whether the mode asked since the last answer; taking it clears it.
-    pub fn wanted(&self) -> bool;
-    /// The host's answer, shown until the next.
-    pub fn answer(&self, inspection: Inspection);
-}
-// impl Inspect
-
-/// One behaviour the Debug mode can change.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Switch {
-    /// Never show an app's buffer on the screen as it is: always compose.
-    NoScanout,
-    /// Tint what each frame redraws.
-    ShowDamage,
-    /// Motion at a fifth of its speed.
-    SlowMotion,
-}
-impl Switch {
-    /// Every switch, in the panel's order.
-    pub const ALL: [Switch; 3] = [
-        Switch::NoScanout,
-        Switch::ShowDamage,
-        Switch::SlowMotion,
-    ];
-    /// Its label in the panel.
-    pub fn label(self) -> &'static str;
-}
-
-/// The switches offered and on: cheap to clone, shared by the mode and the hosts.
-#[derive(Clone, Debug, Default)]
-pub struct Switches { /* private fields */ }
-impl Switches {
-    /// The host implements `switch`: the panel shows it.
-    pub fn offer(&self, switch: Switch);
-    /// Whether `switch` is offered.
-    pub fn offered(&self, switch: Switch) -> bool;
-    /// Whether `switch` is on.
-    pub fn is_on(&self, switch: Switch) -> bool;
-    /// Turn `switch` on or off; logged when it changes.
-    pub fn set(&self, switch: Switch, on: bool);
-    /// Every switch off (the mode closed).
-    pub fn clear(&self);
-}
-
-/// How a frame reached the screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Drawn {
-    /// Live composed it.
-    Composed,
-    /// An app's buffer was shown as it is.
-    Scanout,
-    /// Nothing visible changed: the screen kept what it showed.
-    Kept,
-}
-
-/// One frame.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FrameMark {
-    /// Since the previous frame.
-    pub interval: Duration,
-    /// Spent on the UI thread building and submitting it, when known.
-    pub work: Option<Duration>,
-    /// Of `work`, the part spent composing and submitting it to the screen (the rest built the UI and found the damage), when known.
-    pub compose: Option<Duration>,
-    /// How it reached the screen, when known.
-    pub drawn: Option<Drawn>,
-    /// The share of the screen it redrew (0 to 1), when known.
-    pub damaged: Option<f32>,
-    /// Vblanks missed since the previous frame.
-    pub missed: u32,
-}
-impl FrameMark {
-    /// A frame known only by its interval.
-    pub fn interval(interval: Duration) -> Self;
-}
-
-/// The frame record, shared by the mode and the host: cheap to clone.
-#[derive(Clone, Debug, Default)]
-pub struct Timeline(_);
-// (and private fields)
-impl Timeline {
-    /// The host records the frames itself: the mode's own tick does not.
-    pub fn claim(&self);
-    /// The refresh interval frames are measured against.
-    pub fn set_budget(&self, budget: Duration);
-    /// Whether marks are wanted (the Debug mode is open).
-    pub fn recording(&self) -> bool;
-    /// Record a frame; ignored while the mode is closed.
-    pub fn push(&self, mark: FrameMark);
-    /// Frames recorded.
-    pub fn len(&self) -> usize;
-    /// Whether none are.
-    pub fn is_empty(&self) -> bool;
-}
-// impl Inspect
-
-/// The share of a `viewport` that `damage` covers (overlaps counted once each, so an upper bound), 0 to 1.
-pub fn damaged_share(damage: &Damage, viewport: Size) -> f32;
-
-/// Which mode the desktop is in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum Mode {
-    /// The desktop, whole.
-    Live,
-    /// The desktop shrunk, with what Live knows of it beside.
-    Debug,
-}
-
-/// The mode view's handle for hosts: what they report to the Debug mode (the pictures, the Floor), each under its title, asked only while the mode is open.
-#[derive(Clone, Default)]
-pub struct Modes { /* private fields */ }
-impl Modes {
-    /// Report `source` in the Debug mode under `title` from now on, after the sources added before.
-    pub fn add(&self, title: &'static str, source: Rc<dyn Inspect>);
-    /// Locate the subjects of the hosts' reports with `locator` from now on.
-    pub fn set_locator(&self, locator: Rc<dyn Locate>);
-    /// The Debug mode's switches: hosts offer the ones they implement and read them where the behaviour is decided.
-    pub fn switches(&self) -> Switches;
-    /// The Debug mode's frame timeline: the host that owns the frame loop records into it while the mode is open.
-    pub fn timeline(&self) -> Timeline;
-    /// Call `f` with true when the Debug mode opens and false when it closes (a report that keeps more while it is open).
-    pub fn on_debug(&self, f: impl Fn(bool) + 'static);
-}
-// impl Debug
-
-/// Where a subject of a host's report is on the desktop, so the Debug mode can outline it: its desk surface, and a rectangle in that surface's client content (logical pixels from the content's top-left) when the subject is part of it.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Located {
-    /// The desk surface showing it.
-    pub surface: livspeil_desk::SurfaceId,
-    /// Where in the surface's content, if not all of it.
-    pub within: Option<livspeil_desk::Rect>,
-}
-
-/// A host that can say where its reports' subjects are (the pictures know each Floor window's desk surface and each part's place).
-pub trait Locate {
-    /// Where `subject` is, if this host knows it.
-    fn locate(&self, subject: Subject) -> Option<Located>;
-}
-```
-
-## `mode::save`
-
-```rust
-/// Saves kept; older ones are removed when a new one is written.
-pub const KEEP: usize = 50;
-
-/// One save.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Saved {
-    /// Its id (a UUIDv7, so ids sort by time), and its file's name.
-    pub id: String,
-    /// Every report, in the order of the tabs.
-    pub reports: Vec<SavedReport>,
-    /// Older log lines the ring had dropped.
-    pub log_dropped: u64,
-    /// The recent log, oldest first.
-    pub log: Vec<SavedLine>,
-}
-impl Saved {
-    /// What a person reads for it: when it was made ("1 Jan 2027, 10:30"), or its file's name.
-    pub fn title(&self) -> String;
-}
-
-/// One report as it was.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedReport {
-    /// Its tab's title.
-    pub title: String,
-    /// Rows its bounds cut.
-    pub cut: usize,
-    /// Its rows.
-    pub rows: Vec<SavedRow>,
-}
-
-/// One row of a report.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedRow {
-    /// Its level in the tree.
-    pub depth: u8,
-    /// What it is.
-    pub label: String,
-    /// Its value.
-    pub value: String,
-    /// What it is about, if anything.
-    pub subject: Option<String>,
-}
-
-/// One log line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SavedLine {
-    /// When, in milliseconds since the Unix epoch.
-    pub at_ms: u64,
-    /// Its level.
-    pub level: String,
-    /// Its module.
-    pub target: String,
-    /// Its message and fields.
-    pub text: String,
-}
-
-/// Why a save could not be read.
-#[derive(Debug)]
-pub enum LoadError {
-    /// Missing, unreadable, not UTF-8, or larger than a save can be.
-    Read(PathBuf),
-    /// Not a save.
-    Parse(toml::de::Error),
-}
-// impl Display, Error
-
-/// A save of `reports` and the log in `ring`, with a new id.
-pub fn snapshot(reports: &[(&str, Inspection)], ring: Option<&LogRing>) -> Saved;
-
-/// Where saves go: `livspeil/debug` in the state directory.
-pub fn dir() -> Option<PathBuf>;
-
-/// Write `saved` into `dir` as `<id>.toml`, whole or not at all, then remove all but the newest [`KEEP`] saves there.
-pub fn write(dir: &Path, saved: &Saved) -> io::Result<PathBuf>;
-
-/// Read the save at `path`.
-pub fn load(path: &Path) -> Result<Saved, LoadError>;
-```
-
 ## `nested`
 
 Also re-exported here, not expanded (from another crate, or made by a macro):
 
 - `crate::pictures::MemoryFault`
-- `crate::pictures::PicturesReport`
 - `livspeil_floor::server`
 
 ```rust
@@ -881,7 +570,7 @@ impl Pictures {
     /// When the pictures next need the host awake: a refused window's content is due to be asked for again (D109).
     pub fn next_retry(&self) -> Option<Instant>;
 }
-// impl Debug, Inspect, SurfaceSource
+// impl Debug, SurfaceSource
 
 /// The pictures of Wayland windows lent by the Floor, until the host draws them and gives them back.
 #[derive(Debug)]
@@ -981,8 +670,6 @@ impl Nested {
     pub fn sender(&self) -> FloorSender;
     /// Where pictures wait for the host; give it [`Pictures`] over it.
     pub fn pictures(&self) -> Pictures;
-    /// The Floor's report for the Debug mode.
-    pub fn floor_report(&self) -> FloorReport;
     /// The pictures waiting, to read.
     pub fn store(&self) -> Rc<RefCell<Store>>;
     /// Whether the Floor stopped.
@@ -1106,38 +793,6 @@ impl Sample {
     /// Answer what `server` was asked by now.
     pub fn answer_all(&mut self, server: &Server);
 }
-```
-
-## `screen`
-
-```rust
-/// The narrowest and widest an emulated resolution may be, a side, in physical pixels.
-pub const SIDE: (u32, u32) = (320, 7680);
-
-/// The smallest and largest emulated scale.
-pub const SCALE: (f32, f32) = (0.5, 4.0);
-
-/// The resolutions the Debug mode offers, in physical pixels.
-pub const PRESETS: [(u32, u32); 6] = _;
-
-/// The scales it offers.
-pub const SCALES: [f32; 5] = [1.0, 1.25, 1.5, 1.75, 2.0];
-
-/// A screen emulated instead of the real one; a part left `None` is the real screen's.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Emulated {
-    /// Width and height in physical pixels.
-    pub resolution: Option<(u32, u32)>,
-    /// Physical pixels per logical pixel.
-    pub scale: Option<f32>,
-}
-impl Emulated {
-    /// Within bounds: sides clamped, a scale that is not finite dropped and the rest clamped; `None` when it emulates nothing.
-    pub fn bounded(self) -> Option<Emulated>;
-}
-
-/// The desktop's screen: its logical size and scale, given the real one's (`viewport` logical pixels at `scale`) and what is emulated.
-pub fn screen(emulated: Option<Emulated>, viewport: Size, scale: f32) -> (Size, f32);
 ```
 
 ## `seat`
@@ -1270,7 +925,6 @@ pub struct Shown {
     /// Its time on the monotonic clock, when the driver gives it.
     pub time: Option<Duration>,
 }
-// impl Inspect
 
 /// Failure while acquiring/releasing a scanout target or drawing into it.
 #[derive(Clone, Debug, PartialEq, Eq)]

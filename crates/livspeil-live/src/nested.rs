@@ -64,10 +64,7 @@ use crate::live::{Live, OverlayLayer, Popup, PopupOver};
 use crate::log_text::command_for_log;
 use crate::no_room::no_room_notice;
 
-use crate::floor_report::{FloorAnswer, FloorReport};
-pub use crate::pictures::{
-    Counts, MemoryFault, Pictures, PicturesReport, Store, Withheld, WithheldCounts,
-};
+pub use crate::pictures::{Counts, MemoryFault, Pictures, Store, Withheld, WithheldCounts};
 pub use livspeil_floor::server;
 
 /// The style of a Wayland client's window: Live draws its bar (until the
@@ -386,8 +383,6 @@ pub struct Nested {
     /// layer they are drawn in.
     overlays: HashMap<WindowId, (ClientKey, ClientId)>,
     store: Rc<RefCell<Store>>,
-    /// The Floor's latest answer to the Debug mode ([`Nested::floor_report`]).
-    floor_answer: Rc<RefCell<FloorAnswer>>,
     pointer: Rc<PointerState>,
     keys: Rc<KeysDown>,
     xdisplay: XDisplay,
@@ -441,16 +436,6 @@ pub fn serve(
     mounted
         .live
         .update(app, |l, _| l.start_apps_with(move |argv| gate.launch(argv)));
-    let pictures = Rc::new(PicturesReport::new(nested.store()));
-    mounted.modes.add("Pictures", pictures.clone());
-    mounted.modes.set_locator(pictures);
-    if let Some(ring) = crate::log_ring::LogRing::installed() {
-        mounted
-            .modes
-            .add("Log", Rc::new(crate::log_ring::LogReport(ring.clone())));
-        mounted.modes.on_debug(move |open| ring.set_detail(open));
-    }
-    mounted.modes.add("Floor", Rc::new(nested.floor_report()));
     Ok(nested)
 }
 
@@ -498,7 +483,6 @@ impl Nested {
                 floor.clone(),
                 options.xwayland,
             ))),
-            floor_answer: Rc::default(),
             pointer: Rc::new(PointerState::new(floor.clone())),
             keys: Rc::new(KeysDown::new(floor)),
             xdisplay: Rc::new(Cell::new(None)),
@@ -556,12 +540,6 @@ impl Nested {
         Pictures::new(self.store.clone())
     }
 
-    /// The Floor's report for the Debug mode.
-    #[must_use]
-    pub fn floor_report(&self) -> FloorReport {
-        FloorReport::new(self.server.sender(), self.floor_answer.clone())
-    }
-
     /// The pictures waiting, to read.
     #[must_use]
     pub fn store(&self) -> Rc<RefCell<Store>> {
@@ -609,12 +587,9 @@ impl Nested {
             shell.hear_app_menus(app);
         }
         self.store.borrow().release_overdue_launches(Instant::now());
-        let live = self.live.read(app);
-        let output = live.desktop().output();
-        // Clients draw at the desktop's scale: the emulated one in the
-        // Debug mode.
-        let scale = live.screen(app.viewport(), app.scale_factor()).1;
-        self.sync_output(area_size(output), scale);
+        let output = self.live.read(app).desktop().output();
+        // Clients draw at the desktop's scale.
+        self.sync_output(area_size(output), app.scale_factor());
     }
 
     /// Tell the Floor the output's size (all of Live's window, what a
@@ -716,7 +691,8 @@ impl Nested {
                     tracing::warn!(?window, ?client, "cannot route drag icon");
                 }
             }
-            FromFloor::Inspection(answer) => self.floor_answer.borrow_mut().answered(answer),
+            // Live never asks the Floor for its report.
+            FromFloor::Inspection(_) => {}
             FromFloor::Forget(id) => self.store.borrow_mut().forget(id),
             FromFloor::NoRoom {
                 memory,

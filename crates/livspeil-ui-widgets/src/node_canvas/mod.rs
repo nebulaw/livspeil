@@ -67,8 +67,8 @@ const WHEEL_ZOOM: f32 = 1.15;
 const PIXEL_ZOOM: f32 = 0.01;
 
 /// The zoom factor a zooming scroll gives a canvas: a wheel steps by 15%
-/// a line, a touchpad zooms smoothly with its pixels. Every canvas (the
-/// node canvas, Live's Debug canvas) zooms by this one rule.
+/// a line, a touchpad zooms smoothly with its pixels. Every canvas zooms
+/// by this one rule.
 #[must_use]
 pub fn scroll_zoom(delta: ScrollDelta) -> f32 {
     match delta {

@@ -10,7 +10,6 @@
 //! closes or is sent away stays on top of its group until it has faded;
 //! where each is seen is the stage's to say ([`crate::stage`]).
 
-use crate::drawing::{self, Drawing};
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::rc::Rc;
@@ -80,8 +79,6 @@ struct Closing {
 pub(crate) struct DesktopView {
     live: Model<Live>,
     env: Env,
-    /// How the windows are drawn (the Debug mode changes it).
-    drawing: Model<Drawing>,
     /// Space kept free at the top for the host window's own buttons.
     inset: f32,
     hover: Rc<Cell<Hover>>,
@@ -130,23 +127,16 @@ fn call_out(live: Model<Live>, app: &mut App) {
 }
 
 impl DesktopView {
-    /// How the windows are drawn.
-    pub(crate) fn drawing(&self) -> Model<Drawing> {
-        self.drawing
-    }
-
     pub(crate) fn new(
         live: Model<Live>,
         env: Env,
         inset: f32,
-        drawing: Model<Drawing>,
         repeat: Rc<Cell<bool>>,
         launched: Rc<Cell<u32>>,
     ) -> Self {
         DesktopView {
             live,
             env,
-            drawing,
             inset,
             hover: Rc::default(),
             stage: Rc::new(RefCell::new(Show::telling(
@@ -297,21 +287,17 @@ impl Render for WindowView {
         let rect = self.surface.rect();
         // An app's window that has closed has no content any more.
         let content = self.shared.live.update(cx, |l, _| l.content(id, &theme));
-        let drawing = *self.shared.drawing.read(cx);
-        let (surface, focused, interactive) = (&self.surface, self.focused, !self.leaving);
-        drawing::window(drawing, surface, rect, layers, content, &theme, |content| {
-            frame::window(
-                surface,
-                rect,
-                focused,
-                interactive,
-                self.buttons,
-                layers,
-                &self.shared,
-                content,
-                &theme,
-            )
-        })
+        frame::window(
+            &self.surface,
+            rect,
+            self.focused,
+            !self.leaving,
+            self.buttons,
+            layers,
+            &self.shared,
+            content,
+            &theme,
+        )
     }
 }
 
@@ -426,8 +412,7 @@ impl DesktopView {
         changed: HashSet<SurfaceId>,
     ) {
         let live = self.live;
-        let (viewport, scale) = (cx.viewport(), cx.scale_factor());
-        let width = live.read(cx).screen(viewport, scale).0.width;
+        let width = cx.viewport().width;
         let desk = Desk::of(live.read(cx).desktop(), width);
         self.stage.borrow_mut().follow(cx, &desk);
         let mut candidates = changed;
@@ -484,7 +469,6 @@ impl DesktopView {
                     hover: self.hover.clone(),
                     target: self.target.clone(),
                     stage: self.stage.clone(),
-                    drawing: self.drawing,
                 };
                 let view = cx.new_view(WindowView {
                     shared,
@@ -565,10 +549,7 @@ impl Render for DesktopView {
     fn render(&mut self, cx: &mut ViewContext<'_, Self>) -> Element {
         let theme = cx.theme().clone();
         let live = self.live;
-        // The screen the desktop lays out for: the real one, or the Debug
-        // mode's emulated one.
-        let (real, scale) = (cx.viewport(), cx.scale_factor());
-        let viewport = live.read(cx).screen(real, scale).0;
+        let viewport = cx.viewport();
         let (workspaces, shown) = self.sync(cx, viewport);
         let shown_id = workspaces[shown].0;
         self.settle_windows(cx);

@@ -47,7 +47,6 @@ impl<R: SceneRenderer> Host<R> {
             buffer_available,
             covering,
             scanout_allowed,
-            no_scanout: self.st.switches.is_on(crate::mode::Switch::NoScanout),
         });
         self.ask_vrr(decision.variable_refresh());
         decision

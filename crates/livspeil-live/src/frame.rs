@@ -106,8 +106,6 @@ pub(crate) struct Shared {
     pub(crate) hover: Rc<Cell<Hover>>,
     pub(crate) target: Rc<Cell<Option<SurfaceId>>>,
     pub(crate) stage: SharedShow,
-    /// How windows are drawn.
-    pub(crate) drawing: Model<crate::drawing::Drawing>,
 }
 
 impl Shared {
@@ -139,13 +137,6 @@ fn shown(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
     desktop
         .surface(id)
         .is_some_and(|s| shown.is_some_and(|w| w.id() == s.workspace()))
-}
-
-/// Whether window `id` can be dragged or resized: shown, and the layout
-/// not locked (the desktop would refuse the change anyway; this keeps the
-/// frame from following the pointer first).
-fn movable(live: Model<Live>, app: &App, id: SurfaceId) -> bool {
-    shown(live, app, id) && !live.read(app).desktop().layout_locked()
 }
 
 /// The name a window is known by: its title, else its app id, else
@@ -659,7 +650,7 @@ fn drag_window(shared: &Shared, id: SurfaceId, tiled: bool, ev: &DragEvent, cx: 
     let live = shared.live;
     let drag = DesktopDrag::of(ev, cx);
     if ev.phase == DragPhase::Start {
-        if !movable(live, cx, id) {
+        if !shown(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().hold(cx, id, tiled);
@@ -845,7 +836,7 @@ fn handle(edge: Edge, id: SurfaceId, shared: &Shared) -> Element {
 fn resize(shared: &Shared, id: SurfaceId, edge: Edge, ev: &DragEvent, cx: &mut EventCx<'_>) {
     let live = shared.live;
     if ev.phase == DragPhase::Start {
-        if !movable(live, cx, id) {
+        if !shown(live, cx, id) {
             return;
         }
         shared.stage.borrow_mut().hold_edge(cx, id);

@@ -25,7 +25,6 @@ use livspeil_ui_widgets::Env;
 
 use crate::keys;
 use crate::live::{Live, show_launcher};
-use crate::mode::ModeView;
 
 /// Who takes the desktop's keys, and what they close.
 #[derive(Clone)]
@@ -34,7 +33,6 @@ pub(crate) struct Keys {
     pub(crate) env: Env,
     pub(crate) shell: Shell,
     pub(crate) live: Model<Live>,
-    pub(crate) modes: View<ModeView>,
     /// Whether the last key pressed was a held one's repeat.
     pub(crate) repeat: Rc<Cell<bool>>,
 }
@@ -58,7 +56,6 @@ impl LiveRoot {
 
 impl Keys {
     fn key(&self, ev: &KeyEvent, cx: &mut EventCx<'_>) {
-        self.modes.read(cx).record_key(ev);
         if !ev.pressed {
             self.live.update(cx, |l, _| l.key_released(ev));
             return;
@@ -70,21 +67,10 @@ impl Keys {
         let Some(action) = keys::live_action(cx, ev) else {
             return;
         };
-        if keys::is_debug_tool(action) && !self.modes.read(cx).is_debug() {
-            return;
-        }
-        if self.is_locked(cx) && !keys::is_debug_action(action) {
-            return;
-        }
         cx.stop_propagation();
         if !ev.repeat || cx.action_repeats(action) {
             self.take(action, cx);
         }
-    }
-
-    /// Whether the Debug mode keeps the desktop's keys from the desktop.
-    fn is_locked(&self, app: &App) -> bool {
-        self.live.read(app).keys_locked() || self.modes.read(app).input_locked(app)
     }
 
     /// Do `action`, on the desktop: not on what was open over it.

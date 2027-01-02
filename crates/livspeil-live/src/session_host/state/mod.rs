@@ -73,9 +73,6 @@ pub(super) struct State {
     pub(super) monitor: Option<settings::Monitor>,
     /// The screen's scale: physical pixels per logical one.
     pub(super) scale: f32,
-    /// The Debug mode's switches this host implements (no scanout, show
-    /// damage).
-    pub(super) switches: crate::mode::Switches,
     /// Stable identifier shared by all records from this host run.
     pub(super) session_id: u64,
 }
@@ -109,7 +106,6 @@ impl State {
             seat,
             monitor: None,
             scale: 1.0,
-            switches: crate::mode::Switches::default(),
             session_id,
         }
     }

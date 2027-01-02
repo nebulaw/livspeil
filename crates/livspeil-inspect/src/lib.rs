@@ -1,14 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-//! What a part of Livspeil reports about itself to the Debug mode (A28).
+//! What a part of Livspeil reports about itself, on request (A28): today
+//! the Floor's report of what its server holds (D129).
 //!
-//! Each owner of state (the Floor for protocol objects, Live for pictures
-//! and the scene, Desk for policy) implements [`Inspect`] and writes an
-//! [`Inspection`]: a tree of rows, each a label, a value and optionally the
-//! [`Subject`] it is about, so the Debug mode can outline that subject on
-//! the shrunk desktop. An inspection is made on request, never kept up to
-//! date in the background, and is bounded: at most [`MAX_ROWS`] rows,
+//! An owner of state implements [`Inspect`] and writes an [`Inspection`]: a
+//! tree of rows, each a label, a value and optionally the [`Subject`] it is
+//! about. An inspection is made on request, never kept up to date in the
+//! background, and is bounded: at most [`MAX_ROWS`] rows,
 //! [`MAX_DEPTH`] levels and [`MAX_TEXT`] characters per text, with control
 //! characters escaped (titles and app ids come from clients). It owns its
 //! strings, so it can cross a thread (the Floor answers from its own).
@@ -25,12 +24,9 @@ pub const MAX_DEPTH: u8 = 8;
 /// Characters kept of a label or value.
 pub const MAX_TEXT: usize = 200;
 
-/// What a row is about, so the Debug mode can select and outline it.
+/// What a row is about: the object it names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Subject {
-    /// A desk surface (a window as Desk lays it out, Live's own or a
-    /// client's), by its handle's bits.
-    Surface(u64),
     /// A client's window as the Floor knows it, by its Floor window id.
     Window(u64),
     /// One part of a window's surface tree (the root, a subsurface or a
@@ -43,8 +39,6 @@ pub enum Subject {
     },
     /// A client (a program connected to the desktop).
     Client(u64),
-    /// A workspace.
-    Workspace(u64),
 }
 
 /// One line of an inspection.

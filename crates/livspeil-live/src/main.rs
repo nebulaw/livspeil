@@ -399,9 +399,7 @@ fn log(session: bool) -> Option<std::path::PathBuf> {
     let filter = EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| EnvFilter::new(if session { SESSION_LOG } else { "warn" }));
     let captured = session.then(capture_session_log);
-    // The log goes to stderr as `RUST_LOG` says, and its recent lines to
-    // the ring the Debug mode's Log tab shows (with its own filter).
-    let ring = livspeil_live::log_ring::LogRing::new();
+    // The log goes to stderr as `RUST_LOG` says.
     let _ = tracing_subscriber::registry()
         .with(
             tracing_subscriber::fmt::layer()
@@ -409,7 +407,6 @@ fn log(session: bool) -> Option<std::path::PathBuf> {
                 .with_ansi(false)
                 .with_filter(filter),
         )
-        .with(ring.layer())
         .try_init();
     livspeil_log::log_panics();
     match captured? {

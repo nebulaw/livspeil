@@ -51,7 +51,6 @@ mod dwindle;
 mod error;
 mod geometry;
 mod id;
-mod inspect;
 mod layer;
 mod places;
 mod rules;

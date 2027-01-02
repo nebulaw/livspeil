@@ -18,7 +18,6 @@ publish.workspace = true
 livspeil-ui-compositor = { path = "../livspeil-ui-compositor" }
 livspeil-app-menus = { path = "../livspeil-app-menus" }
 livspeil-apps = { path = "../livspeil-apps" }
-livspeil-inspect = { path = "../livspeil-inspect" }
 livspeil-desk = { path = "../livspeil-desk" }
 livspeil-log = { path = "../livspeil-log" }
 livspeil-release = { path = "../livspeil-release" }
@@ -38,10 +37,9 @@ livspeil-ui-theme = { path = "../livspeil-ui-theme" }
 livspeil-ui-widgets = { path = "../livspeil-ui-widgets" }
 # The local time an export of the settings is named by.
 jiff = { version = "1", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
-# Saved states of the Debug mode and `seat.toml`.
+# `seat.toml` and the settings files.
 serde = { version = "1", features = ["derive"] }
 toml = { version = "1.2.2", default-features = false, features = ["std", "parse", "display", "serde"] }
-uuid = { version = "1", features = ["v7"] }
 # Runtime diagnostics use structured tracing on every host platform.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter"] }
 tracing = "0.1"

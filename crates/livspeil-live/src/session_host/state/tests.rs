@@ -53,7 +53,6 @@ fn decide_compose(state: &mut State, at: Duration) -> PresentDecision {
         buffer_available: true,
         covering: None,
         scanout_allowed: false,
-        no_scanout: false,
     })
 }
 

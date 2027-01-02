@@ -114,7 +114,6 @@ fn a_transfer_the_screen_did_not_take_composes_in_the_same_turn() {
             new_frame: true,
         }),
         scanout_allowed: true,
-        no_scanout: false,
     });
     assert!(matches!(direct, PresentDecision::Scanout { .. }));
     // The screen does not take the app's buffer.

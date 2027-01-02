@@ -89,8 +89,6 @@ pub struct Desktop {
     places: Places,
     events: VecDeque<Event>,
     journal: VecDeque<Entry>,
-    /// While set, commands that change the layout are refused.
-    layout_locked: bool,
 }
 
 impl std::fmt::Debug for Desktop {
@@ -126,7 +124,6 @@ impl Desktop {
             places: Places::default(),
             events: VecDeque::new(),
             journal: VecDeque::new(),
-            layout_locked: false,
         }
     }
 
@@ -146,19 +143,6 @@ impl Desktop {
     #[must_use]
     pub fn area(&self) -> Rect {
         self.area
-    }
-
-    /// Lock or unlock the layout: while locked, a person's commands that
-    /// change it ([`Command::changes_layout`]) are refused with
-    /// [`Refused::LayoutLocked`]. Clients' own requests still apply.
-    pub fn set_layout_locked(&mut self, locked: bool) {
-        self.layout_locked = locked;
-    }
-
-    /// Whether the layout is locked.
-    #[must_use]
-    pub fn layout_locked(&self) -> bool {
-        self.layout_locked
     }
 
     /// Change the area (the output was resized). Tiles are laid out again,
@@ -432,9 +416,6 @@ impl Desktop {
 
     /// Apply a command from a trusted actor.
     pub fn command(&mut self, actor: Actor, command: Command) -> Result<(), Refused> {
-        if self.layout_locked && command.changes_layout() {
-            return Err(Refused::LayoutLocked);
-        }
         if let Some(id) = command.needs_shown()
             && self.window(id)?.minimized
         {
@@ -446,9 +427,6 @@ impl Desktop {
                 // does when an application is chosen.
                 let s = self.window(id)?;
                 let (ws, away) = (s.workspace, s.minimized);
-                if away && self.layout_locked {
-                    return Err(Refused::LayoutLocked);
-                }
                 let index = self.index_of(ws);
                 if index != self.shown {
                     self.show_workspace(index)?;

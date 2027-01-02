@@ -3,7 +3,7 @@
 #![cfg(target_os = "linux")]
 
 //! What a client's shared-memory pictures are charged to its budget, read
-//! from the server's own report (the Debug mode's) with a real Wayland client
+//! from the server's own report ([`ToFloor::Inspect`]) with a real Wayland client
 //! over a socket pair: a picture lent to Live is charged until Live gives it
 //! back, once, whatever happened to what it showed. Case ids are those of
 //! `docs/test-plan.md`, section N.
