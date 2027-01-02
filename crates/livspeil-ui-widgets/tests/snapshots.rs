@@ -122,6 +122,12 @@ fn gallery_dark() {
 }
 
 #[test]
+fn gallery_light() {
+    let mut g = gallery(Scheme::Light);
+    snap(&mut g.h, "gallery-light");
+}
+
+#[test]
 fn interaction_states() {
     let mut g = gallery(Scheme::Dark);
     let h = &mut g.h;
