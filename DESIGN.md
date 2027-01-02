@@ -53,7 +53,7 @@ components.
   <!-- 2026-12-26: "I would remove hover effects on the menubar items, so explore how macos menubar behaves and have actions on it" -->
 
 - **The desktop's keys work wherever the keyboard is.** In a menu, the
-  launcher, a toast or the Debug mode they do what they do in a window: what
+  launcher or a toast they do what they do in a window: what
   is open closes, and the key acts. The key that closes a window closes only
   the launcher while that is open.
   A game lets go of the mouse while the launcher is open.

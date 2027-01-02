@@ -74,8 +74,8 @@ T07", "slice T1".
   D111).
 - **World**: the runtime that shows a scene behind and in front of the
   windows (L5; not built).
-- **Debug mode**: Live's mode for inspecting any part of the desktop
-  (A28).
+- **Debugging**: done from outside the desktop, through the session's
+  logs and the command line (F12, D129); Live has no Debug mode.
 
 ## Thesis
 
@@ -147,7 +147,7 @@ source where it is open) and refined here.
   games do); fullscreen; hidden (another workspace).
 - **What is over it**: nothing; its own menu or popup; another window's
   popup; a notification or the launcher; the pointer only (on its plane,
-  or drawn); the Debug mode.
+  or drawn).
 - **What it shows**: still; interactive (typing, scrolling); animation;
   video (24, 30, 60 fps); a game (its own rate, up to the monitor's).
 - **Where its pixels come from**: Wayland shared memory; a Wayland GPU
@@ -395,9 +395,11 @@ zoom and reduced motion.
   took and why; no private content unless asked. Check: the save holds the
   frames of a test run, each with its path and timings.
 - F12.2 Structured logs (D96).
-- F12.3 The Debug mode: inspect any part of the desktop live.
-- Today: logs and the Debug mode in progress (A27 to A30, A33, T06); the
-  frame trace does not exist (A42).
+- F12.3 The live state from the command line: a running session's
+  windows, outputs and frame counters, as text or JSON (A141). Debugging
+  is done from outside the desktop (D129).
+- Today: structured logs planned (A30, T06); the frame trace in progress
+  (A42); the command-line view not built (A141).
 
 **F13 System base.** A distribution on Arch with Livspeil's defaults,
 still the user's to change (D101: the Fixed, Default and Yours tiers).
@@ -518,7 +520,7 @@ changes, then windows and workspaces on the scene (S4, S5, S6), which
 retires Live's spring adapter. Waves 1 to 3 are merged (December 17).
 
 Stability of the compositor and the window manager comes before anything
-new (owner, 2026-12-18). The Debug mode's speed (A66) is on the shelf.
+new (owner, 2026-12-18).
 
 The stability work ends when the audit's rows (A74 to A78), the rules
 without a test (R04, T01, R09) and A02 are closed; no trial period follows
@@ -624,7 +626,7 @@ are integrated incrementally.
 | Part              | Holds                                                                                                                     | Must never                                          |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- |
 | **Core** process  | Floor, seat, Desk (policy, focus, workspaces, layout, shortcuts), the retained scene, animation, presenter, window frames | run user-authored content, wait for the shell       |
-| **Shell** process | menubar, dock, launcher, notifications, control centre, menus, Debug view (D112)                                          | be needed for a window to be shown, moved or closed |
+| **Shell** process | menubar, dock, launcher, notifications, control centre, menus (D112)                                                      | be needed for a window to be shown, moved or closed |
 | **Services**      | `livspeil-services`: one adapter per system service (D112); portals                                                       | hold window state, or block the core or the shell   |
 
 In the core, the protocol, output and frame-drawing work are separate
@@ -702,7 +704,7 @@ decision from one refresh's facts, refuses to compose without a screen or
 buffer, gates direct scanout explicitly, and bounds the unknown-content VRR
 heuristic. The session host now uses it as the only timing, routing and VRR
 policy authority; `Pacing` and `Refresh` were removed. Host-relative time,
-dynamic output intervals, `seat.toml` modes, no-scanout debug policy, and
+dynamic output intervals, `seat.toml` modes, and
 screen/pause reset and acknowledgement boundaries are adapted at the host.
 The Pictures adapter probes scanout eligibility before Presenter chooses a
 route, while output ownership transfers only after successful scanout. In
@@ -770,8 +772,8 @@ process (F7.5).
   (D88): DMA-BUF import, render targets, explicit sync.
 - **Dream** (`livspeil-dream`): the 2D editor of a room's graph.
 - **Release** (`livspeil-release`): local releases and updates (D93).
-- **Inspect** (`livspeil-inspect`): what each owner reports to the Debug
-  mode (A28).
+- **Inspect** (`livspeil-inspect`): what a part reports about itself on
+  request; today the Floor's report, read by its tests (D129).
 - **Settings** (`livspeil-settings`): every setting as data, D113's
   schema: its key, file, kind, default, words, hosts and pane; editing one
   key in its file. Live's checked writer stores through it (F14.5).

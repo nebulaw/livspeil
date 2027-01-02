@@ -1519,7 +1519,7 @@ As built at `d2d7d98`:
    request. A draw runs the whole UI frame (`app.draw_frame`) before the
    output adapter submits anything.
 4. **Direct scanout** (`scan_out_directly`): the host supplies the covering
-   surface, content kind, seat/debug policy and a read-only
+   surface, content kind, seat policy and a read-only
    `Pictures::scanout_eligible` result to `Presenter`. Only its scanout
    decision lets `Pictures::scanout` take the window's newest buffer and
    return its frame to the Floor at once, before the flip. A buffer shown again
@@ -1562,7 +1562,7 @@ As built at `d2d7d98`:
    compose, which the presenter (slice 3) settles.
 4. **The old decision was spread over seven places**, reached in turn on
    each draw: the UI scheduler, `Pacing`, `covering_surface` with the
-   hardware pointer, the Debug mode's No scanout switch,
+   hardware pointer, the Debug mode's No scanout switch (retired, D129),
    `Pictures::scanout`'s checks, `Refresh` (variable refresh) and
    `draw_damage`. Stage 2 replaces those duplicated policy decisions with
    one `Presenter`; the host remains responsible only for adapting facts and
@@ -1628,7 +1628,7 @@ one place.
 3. **One decision per refresh.** A pure `Presenter` takes the screen's
    state (the UI's damage, each window's newest content and whether it
    can go to a plane, what covers the screen, the pointer plane, content
-   kinds, the variable refresh policy, the Debug mode's switches) and
+   kinds, the variable refresh policy) and
    returns the refresh's plan: direct (one window's buffer), compose (the
    damage), or nothing; variable refresh on or off; which windows' frames
    this refresh answers. `Pacing`, `Refresh`, the covering test and the No

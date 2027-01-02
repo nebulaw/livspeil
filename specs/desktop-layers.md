@@ -5,27 +5,26 @@ SPDX-License-Identifier: CC-BY-4.0
 
 # Livspeil desktop layers (v0)
 
-Status: **accepted** (2026-12-11, D95), with the questions of section 7
+Status: **accepted** (2026-12-11, D95), with the questions of section 6
 still open. Not built yet. It outlines the
 desktop's layers, what each is for, what it can do and how they fit, so
-that modes (Debug now, Dream later), docked bars, popups and the
-debugging suite (A28) are built on one structure instead of each adding
-its own.
+that docked bars and popups are built on one structure instead of each
+adding its own. The desktop has no modes: the Debug mode that the first
+version was also for is retired (D129).
 
 ## 1. Why
 
 Today `DesktopView` draws the menubar (which took the strip's place), the workspaces, the
-windows and the client overlays in one view; the Debug mode (A27) wraps
-it in a transform of its own; client popups are drawn inside their
-window's picture, which clips them at the window's edge (A15). Each new
-need (a mode, a bar, a popup layer, inspector outlines) would add one
-more special case. One structure with named layers and slots removes
+windows and the client overlays in one view; client popups are drawn
+inside their window's picture, which clips them at the window's edge
+(A15). Each new need (a bar, a popup layer) would add one more special
+case. One structure with named layers and slots removes
 them.
 
 ## 2. The structure
 
 ```text
-Shell                      the screen; never scaled or moved by a mode
+Shell                      the screen
 ├── Desktop                splits the screen into slots and the Stage
 │   ├── Slot: top          each: an edge, an animated extent, content
 │   ├── Slot: right
@@ -48,7 +47,7 @@ Shell                      the screen; never scaled or moved by a mode
 ### Shell
 
 The root, in screen space. It owns the output size and scale and holds
-the Desktop and the System layer. Nothing a mode does reaches it.
+the Desktop and the System layer.
 
 ### Desktop
 
@@ -60,8 +59,8 @@ what the slots show.
 ### Slots
 
 A slot has an edge (top, right, bottom, left), an extent (animated, zero
-when empty) and content: a view contributed by its claimant. Claimants
-are modes (their panels) and, later, docked bars the person adds. An
+when empty) and content: a view contributed by its claimant: later, docked bars the
+person adds. An
 empty slot draws nothing and costs nothing. Slots at the corners: top and
 bottom span the full width; left and right fill between them.
 
@@ -99,79 +98,40 @@ workspace's stack, and they stay still while the stacks slide.
 
 Livspeil's own interface: the launcher, toasts, its own menus and
 tooltips, the cursor, later the lock screen and the session's notices.
-Screen space, always on top of the Desktop, never scaled by a mode.
+Screen space, always on top of the Desktop, never scaled.
 
-## 3. Modes
+## 3. How the Stage fits
 
-A mode is a configuration, not a layer: which slots it claims, with what
-extents, and how the Stage fits the rectangle left. Live claims nothing.
-Debug claims top and right. Dream claims what its editor needs. Entering
-or leaving a mode animates the slot extents; the Stage follows. A mode
-draws only inside its slots and, for inspector outlines and overlays, in
-an annotation layer the Desktop places over the Stage in Stage space.
+When slots take space, the Stage's logical area shrinks: tiled windows
+re-tile, clients are configured to new sizes. The claims are persistent
+(a bar the person docks and keeps), and they go through the one Stage
+rectangle, so there is one path. The Stage is never drawn scaled.
 
-### 3a. The Debug mode is a canvas (December 12)
-
-Debug claims a fixed header across the top and docks its panels around a
-canvas: the inspector on the right and the timeline at the bottom, each
-resizable and collapsible. The Stage is a frame on the canvas, zoomed and
-panned freely (fit by default) and outlined; the frame shows the Scene
-and every layer as the screen would. The Stage's size may differ from
-the output's while the mode is open (an emulated screen: a preset, a
-scale, the monitor's own modes or a custom size), given to the Desk and
-the clients as a pretend output and undone when the mode closes. The
-view never reaches a client. This answers question 2: the panels are
-sized by the person, not by the Stage's shape. Plan and slices: the
-board, A29.
-
-## 4. How the Stage fits: scale or resize
-
-When slots take space, the Stage can fit the smaller rectangle in two
-ways, chosen per claim:
-
-- **Scale.** The Stage keeps its logical size and is drawn smaller. No
-  client is told anything: no reflow, no reconfigure, instant to undo.
-  For transient claims: modes (Debug, Dream).
-- **Resize.** The Stage's logical area shrinks: tiled windows re-tile,
-  clients are configured to new sizes. For persistent claims: a bar the
-  person docks and keeps.
-
-Debug uses both: its canvas zoom is the scale path, and its emulated
-screen (section 3a) is the resize path, transient because the mode undoes
-it on close. Both go through the one Stage rectangle, so there is one path. When both
-kinds are present, resize claims shape the Stage's area and scale claims
-then fit that Stage into what is left.
-
-## 5. Input, damage and scanout
+## 4. Input, damage and scanout
 
 - **Input.** The pointer reaches a layer through the same transform the
-  layer is drawn with; drags are measured in Stage space (A27 fixed this
-  for title-bar and edge drags).
+  layer is drawn with; drags are measured in Stage space.
 - **Damage.** A change in a slot damages that slot only; a change in a
   Stage layer damages its rectangle in screen space through the Stage's
   transform; a slot's extent changing damages both.
 - **Scanout.** Direct scanout needs a fullscreen window whose picture
-  covers the screen exactly: an unscaled Stage with no slots claimed and
-  nothing in the layers above.
+  covers the screen exactly: no slots claimed and nothing in the layers
+  above.
 
-## 6. What moves where (from today's code)
+## 5. What moves where (from today's code)
 
 - `mount` builds Shell, Desktop and System; `env.root` becomes part of
   System (the overlay layer for Livspeil's own menus).
 - `DesktopView` draws the slots and the Stage with its layers (built as one
   view, `stage_element`; a view of the Stage's own was not needed); the
   menubar lies over the Stage and keeps its room free (`Ask::ReserveTop`).
-- `ModeView` (A27) becomes "a mode claims slots"; the panel size problem
-  (the owner, December 11: Debug takes too much) is solved by the canvas
-  (section 3a; A27's fixed `stage()` is gone).
 - Client popups leave their window's picture for the Popups layer
   (A15, and it removes one cause candidate for A22).
 
-## 7. Open questions for the owner
+## 6. Open questions for the owner
 
 1. Answered (December 11): a workspace is a whole layer stack and the
    Stage switches between them. The dots are part of the menubar (December
    26, F14.1), which is the shell's and lies over the Stage.
-2. Answered (December 12): Debug's panels are docked around a canvas
-   and sized by the person (section 3a).
-3. Do docked bars arrive in v0, or only modes?
+2. Retired with the Debug mode (D129): how a mode's panels are sized.
+3. Do docked bars arrive in v0?

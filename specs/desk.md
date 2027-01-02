@@ -345,8 +345,7 @@ it stands on, `launcher` its other setup.
   it is drawn; the pointer at the bottom edge calls it out
   (`Screen::revealed`), but not while an app holds the pointer.
 - **Left out:** a key that goes to the dock (the launcher has all apps by keys);
-  dragging out of the launcher; badges with a count (F14.4); several screens. In
-  the Debug mode the expanded board is not in the emulated screen.
+  dragging out of the launcher; badges with a count (F14.4); several screens.
 
 ## 5d. Settings
 
@@ -785,22 +784,18 @@ way down, before a menu or a text field with a key of its own sees them. What
 is open closes, as for a press beside it (`Env::dismiss_popups`, and the apps'
 own menus: `Client::close_menus`), the desktop has the keyboard again, and the
 key acts. With the launcher open, its own key and `desk.close` close only the
-launcher. While the Debug mode locks the keys or the input, only its own are
-taken, wherever the keyboard is.
+launcher.
 What has the keyboard can claim every key (`Element::claims_keys`, asked
 with `App::keys_claimed`): the root then takes none, and the key goes where
 the keyboard is. Only a field recording a shortcut does (the kit's
 `KeyRecorder`, while it records), since it must be able to take any shortcut,
 the desktop's own too.
 
-The Debug mode's tools (mod+0, mod+equal, mod+minus) are its keys only while
-it is shown.
-
 Every other key goes where the keyboard is, and in the desktop to the focused
 window's client. A client has the keyboard while keys reach the
 desktop (`App::keys_reach`, followed with `App::observe_focus`), or do so
 again once the open menu closes (`Env::keys_return_to`, section 5b): when the
-launcher or a Debug control takes it, the client is told that it lost it
+launcher or a field of Livspeil's takes it, the client is told that it lost it
 (`Configure::keyboard`) and lets go of a pointer it holds; its window stays the
 one in use. A key let go is told to the clients' side
 whoever has the keyboard then (`Client::key_released`), so it is not down
@@ -856,7 +851,7 @@ surface (`Surface::style`), and every reader takes it from there.
 `frame::window` draws each style from the one place, and the content size
 is the window less a bar of `frame::title_bar`, which is 0 for Unified (and
 when fullscreen); the configure sent to the app, `Request::AskSize` from the
-Floor, the Debug mode's drawings and outlines all go through it.
+Floor and the frame all go through it.
 
 - *Handles* are a mark of the UI core, not of Live: `Element::window_handle()`
   on any element (Live's own title bar is one too). A primary press on a

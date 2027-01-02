@@ -198,7 +198,7 @@ The crates (each one's public API is indexed in [`docs/api/`](docs/api/README.md
 | `crates/livspeil-live` | Live Mode: the desktop, in a window, nested or as the session (D86) |
 | `crates/livspeil-log` | Shared numbered session-log paths, retention and stderr capture |
 | `crates/livspeil-gpu-interop` | GPU interop the safe APIs cannot do: DMA-BUF import, render targets, explicit sync; the one crate allowed `unsafe` (D88) |
-| `crates/livspeil-inspect` | What each part of Livspeil reports about itself to the Debug mode (A28) |
+| `crates/livspeil-inspect` | What a part of Livspeil reports about itself on request: the Floor's report (D129) |
 | `crates/livspeil-release` | Local releases and updates (D93) |
 | `crates/livspeil-ui-gallery` | Component gallery: every widget, material, the type scale and motion settings, live (app and headless pages) |
 | `sdk/python` | Python SDK for scripts (MPL-2.0, standard library only) |
