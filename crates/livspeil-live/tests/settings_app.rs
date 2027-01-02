@@ -271,11 +271,15 @@ fn s22_a_change_writes_its_file_and_the_watchers_apply_follows() {
     f.watch();
     assert_eq!(f.h.app.theme().scheme, Scheme::Light);
     // A change made in the file by someone else is shown.
-    std::fs::write(f.path("ui/theme.toml"), "density = \"pro\"\n").unwrap();
+    std::fs::write(
+        f.path("ui/theme.toml"),
+        "[colors.dark]\naccent = \"oklch(0.7 0.15 300)\"\n",
+    )
+    .unwrap();
     f.watch();
     assert_eq!(f.h.app.theme().scheme, Scheme::Dark);
     let reset = f
-        .find("setting:theme.density")
+        .find("setting:theme.accent")
         .map(|r| r.child("trailing").child("reset"));
     assert!(reset.is_some_and(|r| f.h.app.visual_bounds(r).is_some()));
 }
@@ -402,7 +406,7 @@ fn s23_reset_removes_the_key() {
 fn s24_a_refused_value_shows_its_words_and_leaves_the_file() {
     let mut f = fx(HostMode::Augmented);
     std::fs::create_dir_all(f.path("ui")).unwrap();
-    let broken = "scheme = \"dark\"\ndensity = 7\n";
+    let broken = "scheme = \"dark\"\ntier = 7\n";
     std::fs::write(f.path("ui/theme.toml"), broken).unwrap();
     f.open_settings();
     f.click("scheme:Light");

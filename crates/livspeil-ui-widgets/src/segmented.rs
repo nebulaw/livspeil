@@ -15,6 +15,8 @@ use crate::style::{self, metrics};
 
 /// Inset of the pill and segments inside the track.
 pub const SEGMENT_INSET: f32 = 2.0;
+/// Width of one segment unless [`SegmentedControl::segment_width`] sets it.
+const SEGMENT_WIDTH: f32 = 80.0;
 
 type ChangeFn = Rc<dyn Fn(usize, &mut EventCx<'_>)>;
 
@@ -77,7 +79,7 @@ impl SegmentedControl {
         !self.disabled && !self.off.contains(&index)
     }
 
-    /// Fixed segment width (default 80 in Simple density, 64 in Pro).
+    /// Fixed segment width (default 80).
     #[must_use]
     pub fn segment_width(mut self, w: f32) -> Self {
         self.segment_width = Some(w);
@@ -103,15 +105,6 @@ impl SegmentedControl {
     pub fn on_change(mut self, f: impl Fn(usize, &mut EventCx<'_>) + 'static) -> Self {
         self.on_change = Some(Rc::new(f));
         self
-    }
-
-    /// The segment width for `theme`.
-    #[must_use]
-    pub fn width_for(&self, theme: &Theme) -> f32 {
-        self.segment_width.unwrap_or(match theme.density {
-            livspeil_ui_theme::Density::Simple => 80.0,
-            livspeil_ui_theme::Density::Pro => 64.0,
-        })
     }
 
     /// Semantics: `SegmentedControl` with one `Segment` per option.
@@ -140,7 +133,7 @@ impl SegmentedControl {
         let sem = self.semantics();
         let m = metrics(theme);
         let c = theme.colors();
-        let w = self.width_for(theme);
+        let w = self.segment_width.unwrap_or(SEGMENT_WIDTH);
         let n = self.options.len();
         let h = m.height;
         let inner_h = h - 2.0 * SEGMENT_INSET;

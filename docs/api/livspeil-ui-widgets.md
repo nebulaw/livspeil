@@ -505,7 +505,7 @@ pub enum Recording {
     NeedsModifier,
 }
 
-/// Static text in the density's body size (or `large`), colored by tone.
+/// Static text in the theme's body size (or `large`), colored by tone.
 #[derive(Clone, Debug)]
 pub struct Label { /* private fields */ }
 impl Label {
@@ -515,7 +515,7 @@ impl Label {
     pub fn tone(mut self, tone: Tone) -> Self;
     /// Secondary tone.
     pub fn secondary(self) -> Self;
-    /// The density's large body size.
+    /// The theme's large body size.
     pub fn large(mut self) -> Self;
     /// Dim as disabled.
     pub fn disabled(mut self, disabled: bool) -> Self;
@@ -1240,7 +1240,7 @@ impl SegmentedControl {
     ) -> Self;
     /// Segment `index` is shown but cannot be chosen: dimmed, not clickable, skipped by the arrow keys, and disabled to assistive technology.
     pub fn segment_disabled(mut self, index: usize) -> Self;
-    /// Fixed segment width (default 80 in Simple density, 64 in Pro).
+    /// Fixed segment width (default 80).
     pub fn segment_width(mut self, w: f32) -> Self;
     /// Accessible name.
     pub fn label(mut self, label: impl Into<SharedString>) -> Self;
@@ -1248,8 +1248,6 @@ impl SegmentedControl {
     pub fn disabled(mut self, disabled: bool) -> Self;
     /// Called with the chosen index.
     pub fn on_change(mut self, f: impl Fn(usize, &mut EventCx<'_>) + 'static) -> Self;
-    /// The segment width for `theme`.
-    pub fn width_for(&self, theme: &Theme) -> f32;
     /// Semantics: `SegmentedControl` with one `Segment` per option.
     pub fn semantics(&self) -> Semantics;
     /// Build the element (name `segmented`).

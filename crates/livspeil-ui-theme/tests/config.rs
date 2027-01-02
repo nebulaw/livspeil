@@ -12,9 +12,9 @@ use std::time::{Duration, SystemTime};
 
 use livspeil_testkit::assert_golden;
 use livspeil_ui_theme::{
-    ChangeKind, Clock, Color, Components, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher,
-    Density, Easing, Interrupt, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind,
-    Scheme, SettingKind, SpringSpec, Style, Theme, Tier,
+    ChangeKind, Clock, Color, Components, ConfigEvent, ConfigFs, ConfigKind, ConfigWatcher, Easing,
+    Interrupt, MotionClass, MotionConfig, MotionProfile, MotionSpec, PropertyKind, Scheme,
+    SettingKind, SpringSpec, Style, Theme, Tier,
 };
 
 fn golden_dir() -> PathBuf {
@@ -227,14 +227,13 @@ fn theme_overrides_tokens() {
     let theme = Theme::parse(
         r##"
 scheme = "light"
-density = "pro"
 tier = "T1"
 reduce_transparency = true
 spacing = [1, 2, 4, 6, 8, 12, 16]
 icon_sizes = [12, 14, 18, 22]
 [radii]
 md = 9
-[metrics.pro]
+[metrics]
 row_height = 22
 [elevation]
 e2 = ["0 6 16 / 0.3", "0 1 3 1 / 0.2"]
@@ -246,14 +245,13 @@ accent = "oklch(0.6 0.2 300)"
     )
     .unwrap();
     assert_eq!(theme.scheme, Scheme::Light);
-    assert_eq!(theme.density, Density::Pro);
     assert_eq!(theme.tier, Tier::T1);
     assert!(theme.reduce_transparency);
     assert_eq!(theme.tokens.spacing.step(6), 16.0);
     assert_eq!(theme.tokens.radii.md, 9.0);
     assert_eq!(theme.tokens.radii.lg, 14.0);
     assert_eq!(theme.metrics().row_height, 22.0);
-    assert_eq!(theme.metrics().body, 12.0);
+    assert_eq!(theme.metrics().body, 13.0);
     assert_eq!(theme.tokens.elevations[1].key.y, 6.0);
     assert_eq!(theme.tokens.elevations[1].contact.unwrap().spread, 1.0);
     assert!(theme.tokens.elevations[0].contact.is_none());
@@ -427,12 +425,12 @@ fn hot_reload_with_injected_clock() {
     }
 
     // Theme and raw file change in the same poll.
-    fs.write("/cfg/theme.toml", 4, "density = \"pro\"");
+    fs.write("/cfg/theme.toml", 4, "scheme = \"light\"");
     fs.write("/cfg/keymap.toml", 4, "[bindings]\n");
     clock.advance(500);
     let events = w.poll();
     assert_eq!(events.len(), 2);
-    assert!(matches!(&events[0], ConfigEvent::Theme(t) if t.density == Density::Pro));
+    assert!(matches!(&events[0], ConfigEvent::Theme(t) if t.scheme == Scheme::Light));
     assert!(matches!(
         &events[1],
         ConfigEvent::Raw {

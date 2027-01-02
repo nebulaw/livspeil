@@ -427,7 +427,7 @@ struct Words {
 }
 
 impl Words {
-    /// As `look` says, else the density's text size, `font`.
+    /// As `look` says, else the body text size, `font`.
     fn new(look: &ToastStyle, font: f32) -> Self {
         Words {
             title: look.title_size.unwrap_or(font),

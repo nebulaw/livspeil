@@ -601,7 +601,7 @@ when the window is short:
 
 Things to look at:
 
-- **Toolbar**: Dark/Light, Simple/Pro density, material tier T0/T1/T2,
+- **Toolbar**: Dark/Light, material tier T0/T1/T2,
   Reduce motion and Reduce transparency. Everything changes live.
 - **Keyboard**: Tab and Shift+Tab reach every control (focus ring);
   Space/Enter press; arrows step sliders, radios and segments;

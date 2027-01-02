@@ -24,7 +24,7 @@ pub const WIRE_WIDTH: f32 = 2.0;
 /// Snap radius of a pending wire, in view pixels.
 pub const SNAP_RADIUS: f32 = 24.0;
 
-/// Card row sizes (follow the theme density).
+/// Card row sizes (follow the theme's row height).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CardMetrics {
     /// Header height.

@@ -21,7 +21,7 @@ pub enum Tone {
     Tertiary,
 }
 
-/// Static text in the density's body size (or `large`), colored by tone.
+/// Static text in the theme's body size (or `large`), colored by tone.
 #[derive(Clone, Debug)]
 pub struct Label {
     text: SharedString,
@@ -55,7 +55,7 @@ impl Label {
         self.tone(Tone::Secondary)
     }
 
-    /// The density's large body size.
+    /// The theme's large body size.
     #[must_use]
     pub fn large(mut self) -> Self {
         self.large = true;

@@ -357,13 +357,13 @@ component_styles! {
         icon: bool = true;
         /// Size of that icon.
         icon_size: f32 = 20.0, 8.0 to 64.0;
-        /// Size of the title; unset, the density's text size.
+        /// Size of the title; unset, the body text size.
         title_size: Option<f32> = None, 8.0 to 40.0;
         /// Weight of the title: 400 regular, 600 semibold.
         title_weight: f32 = 600.0, 100.0 to 900.0;
         /// Space between the title and the description.
         title_gap: f32 = 0.0, 0.0 to 40.0;
-        /// Size of the description; unset, the density's text size.
+        /// Size of the description; unset, the body text size.
         description_size: Option<f32> = None, 8.0 to 40.0;
         /// Weight of the description.
         description_weight: f32 = 400.0, 100.0 to 900.0;

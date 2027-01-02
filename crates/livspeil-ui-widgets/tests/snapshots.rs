@@ -2,14 +2,14 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Scene snapshots (text dumps of paint commands) of every widget in its
-//! states, in dark/Simple and light/Pro. Refresh with `UPDATE_GOLDEN=1`.
+//! states, in the dark scheme. Refresh with `UPDATE_GOLDEN=1`.
 
 mod common;
 
 use common::{center, find, golden_dir, host, scene, wait};
 use livspeil_testkit::assert_golden;
 use livspeil_ui_core::{App, Element, ImeEvent, TestHost, div};
-use livspeil_ui_theme::{Density, Scheme, Theme};
+use livspeil_ui_theme::{Scheme, Theme};
 use livspeil_ui_widgets::{
     Button, CheckState, Checkbox, IconButton, Label, NumberField, RadioGroup, SegmentedControl,
     Select, Slider, TextField, Toggle, Tooltip,
@@ -19,11 +19,10 @@ struct Gallery {
     h: TestHost,
 }
 
-fn gallery(scheme: Scheme, density: Density) -> Gallery {
+fn gallery(scheme: Scheme) -> Gallery {
     let (mut h, _) = host(|app: &mut App, env| {
         app.set_theme(Theme {
             scheme,
-            density,
             ..Theme::default()
         });
         let value = app.new_model(30.0_f32);
@@ -117,20 +116,14 @@ fn snap(h: &mut TestHost, name: &str) {
 }
 
 #[test]
-fn gallery_dark_simple() {
-    let mut g = gallery(Scheme::Dark, Density::Simple);
-    snap(&mut g.h, "gallery-dark-simple");
-}
-
-#[test]
-fn gallery_light_pro() {
-    let mut g = gallery(Scheme::Light, Density::Pro);
-    snap(&mut g.h, "gallery-light-pro");
+fn gallery_dark() {
+    let mut g = gallery(Scheme::Dark);
+    snap(&mut g.h, "gallery-dark");
 }
 
 #[test]
 fn interaction_states() {
-    let mut g = gallery(Scheme::Dark, Density::Simple);
+    let mut g = gallery(Scheme::Dark);
     let h = &mut g.h;
     // Hovered primary button.
     let p = center(h, "button:Save");

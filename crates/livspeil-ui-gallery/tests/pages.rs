@@ -14,7 +14,7 @@ use livspeil_ui_gallery::{Mounted, Page, WINDOW_SIZE, mount};
 use livspeil_ui_layout::Size;
 use livspeil_ui_paint::PaintBridge;
 use livspeil_ui_text::FontSystem;
-use livspeil_ui_theme::{Density, Scheme, Theme, Tier};
+use livspeil_ui_theme::{Scheme, Theme, Tier};
 
 fn host_with(page: Page, theme: Theme) -> (TestHost, Mounted) {
     let mut app = App::new();
@@ -120,10 +120,9 @@ fn every_page_builds_settles_and_has_a_valid_tree() {
 }
 
 #[test]
-fn light_pro_theme_page_is_valid() {
+fn light_theme_page_is_valid() {
     let theme = Theme {
         scheme: Scheme::Light,
-        density: Density::Pro,
         ..Theme::default()
     };
     let (h, _) = host_with(Page::Theme, theme);
@@ -256,11 +255,6 @@ fn toolbar_switches_are_live() {
     h.click(x, y);
     h.run_until_idle(300);
     assert_eq!(h.app.theme().scheme, Scheme::Light);
-    let density = toolbar_control(&h, "Density");
-    let (x, y) = segment(&h, density, 1);
-    h.click(x, y);
-    h.run_until_idle(300);
-    assert_eq!(h.app.theme().density, Density::Pro);
     let tier = toolbar_control(&h, "Material tier");
     let (x, y) = segment(&h, tier, 0);
     h.click(x, y);

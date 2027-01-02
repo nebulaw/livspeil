@@ -191,15 +191,15 @@ fn s12_an_edit_keeps_the_persons_keys_and_comments_and_reset_removes_its_key() {
 #[test]
 fn s13_a_file_with_a_mistake_refuses_every_change_with_its_words() {
     let (_dir, store) = store();
-    let density = key("theme.density");
+    let tier = key("theme.reduce_transparency");
     let broken = "scheme = \"blue\" # mine\n";
-    write(&store, density, broken);
+    write(&store, tier, broken);
     let words = check(File::Theme, broken).expect_err("a mistake");
     assert!(words.starts_with("theme.toml"), "{words}");
-    let refused = store.write(density, &Value::Text("pro".to_owned()));
+    let refused = store.write(tier, &Value::Bool(true));
     assert_eq!(refused, Err(StoreError::Broken(words.clone())));
-    assert_eq!(store.reset(density), Err(StoreError::Broken(words)));
-    assert_eq!(text(&store, density), broken, "not overwritten");
+    assert_eq!(store.reset(tier), Err(StoreError::Broken(words)));
+    assert_eq!(text(&store, tier), broken, "not overwritten");
     // A seat file's mistake is named with its file too.
     let vrr = key("display.vrr");
     write(&store, vrr, "vrr = \"sometimes\"\n");
@@ -313,7 +313,7 @@ fn s19_live_knows_its_host_and_a_setting_says_where_it_applies() {
             key("display.scale").applies_in(host),
             mode == HostMode::Session
         );
-        assert!(key("theme.density").applies_in(host));
+        assert!(key("theme.scheme").applies_in(host));
         assert!(!key("notifications.group").applies_in(host));
     }
     assert_eq!(

@@ -3,7 +3,7 @@
 
 //! The Livspeil UI component gallery: every widget in its states, the
 //! materials, the type scale and the motion system, with live theme,
-//! density, tier and accessibility switches.
+//! tier and accessibility switches.
 //!
 //! The pages are a headless library: [`mount`] builds the gallery in any
 //! [`App`], so the binary (`cargo run -p livspeil-ui-gallery`), the tests
@@ -21,8 +21,8 @@
 //! - [`Chrome`]: system window decorations, or (macOS) the gallery's own
 //!   [`Titlebar`](livspeil_ui_widgets::Titlebar) under a transparent
 //!   native one ([`mount_with`]).
-//! - The toolbar switches theme (dark/light), density (Simple/Pro),
-//!   material tier (T0/T1/T2), Reduce motion and Reduce transparency.
+//! - The toolbar switches theme (dark/light), material tier (T0/T1/T2),
+//!   Reduce motion and Reduce transparency.
 //!   It reads and writes the app's theme and motion configuration, so hot
 //!   reloaded `theme.toml` / `motion.toml` show up in it too.
 
@@ -63,7 +63,7 @@ use livspeil_ui_core::{
 use livspeil_ui_layout::style::{FlexWrap, JustifyContent, length};
 use livspeil_ui_layout::{Rect, Vec2};
 use livspeil_ui_text::FontSystem;
-use livspeil_ui_theme::{Color, Density, Material, Scheme, Theme, Tier};
+use livspeil_ui_theme::{Color, Material, Scheme, Theme, Tier};
 use livspeil_ui_widgets::keymap::actions as widget_actions;
 use livspeil_ui_widgets::{
     DemoGraph, Env, Label, MenuBar, NodeCanvas, ScrollView, SegmentedControl, Titlebar, Toggle,
@@ -144,7 +144,7 @@ pub enum Page {
     Typography,
     /// Spring playground and motion settings.
     Motion,
-    /// Color roles and density.
+    /// Color roles and sizes.
     Theme,
 }
 
@@ -659,10 +659,6 @@ fn toolbar(theme: &Theme, motion_reduce: bool, view: View<Gallery>) -> Element {
         Scheme::Dark => 0,
         Scheme::Light => 1,
     };
-    let density = match theme.density {
-        Density::Simple => 0,
-        Density::Pro => 1,
-    };
     div()
         .key("toolbar")
         .name("toolbar")
@@ -687,21 +683,6 @@ fn toolbar(theme: &Theme, motion_reduce: bool, view: View<Gallery>) -> Element {
                 .on_change(|i, cx| {
                     edit_theme(cx, |t| {
                         t.scheme = if i == 0 { Scheme::Dark } else { Scheme::Light };
-                    });
-                })
-                .render(theme),
-        )
-        .child(
-            SegmentedControl::new(["Simple", "Pro"], density)
-                .label("Density")
-                .segment_width(seg_w)
-                .on_change(|i, cx| {
-                    edit_theme(cx, |t| {
-                        t.density = if i == 0 {
-                            Density::Simple
-                        } else {
-                            Density::Pro
-                        };
                     });
                 })
                 .render(theme),

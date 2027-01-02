@@ -2,16 +2,15 @@
 // SPDX-License-Identifier: MPL-2.0
 
 //! Gallery scenes: every page of `livspeil-ui-gallery` (the same library
-//! views as the app) at 1x and 2x in dark Simple with system window
-//! chrome, plus the Theme page in light Pro and the Buttons page with the
-//! macOS titlebar. Bundled fonts only (deterministic).
+//! views as the app) at 1x and 2x in dark with system window chrome,
+//! plus the Buttons page with the macOS titlebar. Bundled fonts only (deterministic).
 
 use livspeil_ui_core::{App, PaintCmd, Scene as CoreScene, TestHost};
 use livspeil_ui_gallery::{Chrome, Page, WINDOW_SIZE, mount_with};
 use livspeil_ui_layout::Size;
 use livspeil_ui_paint::{FontSystem, PaintBridge};
 use livspeil_ui_render::Color;
-use livspeil_ui_theme::{Density, Scheme, Theme};
+use livspeil_ui_theme::Theme;
 
 use crate::ShotError;
 use crate::scenes::{Scene, Shot, surface};
@@ -66,15 +65,6 @@ fn shoot_with(page: Page, theme: Theme, chrome: Chrome, scale: f32) -> Result<Sh
 
 fn page_shot<const P: usize>(scale: f32) -> Result<Shot, ShotError> {
     shoot(Page::ALL[P], Theme::default(), scale)
-}
-
-fn theme_light_pro(scale: f32) -> Result<Shot, ShotError> {
-    let theme = Theme {
-        scheme: Scheme::Light,
-        density: Density::Pro,
-        ..Theme::default()
-    };
-    shoot(Page::Theme, theme, scale)
 }
 
 /// The macOS chrome: our titlebar (no traffic lights: the system draws
@@ -133,7 +123,7 @@ pub fn scenes() -> Vec<Scene> {
         for (j, scale) in [1.0, 2.0].into_iter().enumerate() {
             v.push(Scene {
                 name: names[j],
-                description: "a gallery page (livspeil-ui-gallery), dark Simple",
+                description: "a gallery page (livspeil-ui-gallery), dark",
                 width,
                 height,
                 scale,
@@ -143,17 +133,8 @@ pub fn scenes() -> Vec<Scene> {
         }
     }
     v.push(Scene {
-        name: "gallery-theme-light-pro",
-        description: "the gallery's Theme page in light Pro",
-        width,
-        height,
-        scale: 1.0,
-        build: theme_light_pro,
-        clear: dark,
-    });
-    v.push(Scene {
         name: "gallery-macos-titlebar",
-        description: "the gallery with its own titlebar (macOS full-size content), dark Simple",
+        description: "the gallery with its own titlebar (macOS full-size content), dark",
         width,
         height,
         scale: 1.0,

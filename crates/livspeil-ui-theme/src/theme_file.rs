@@ -5,7 +5,6 @@
 //!
 //! ```toml
 //! scheme = "dark"             # dark | light
-//! density = "pro"             # simple | pro
 //! tier = "t1"                 # t0 | t1 | t2
 //! reduce_transparency = false
 //!
@@ -16,8 +15,8 @@
 //! [radii]
 //! md = 9
 //!
-//! [metrics.pro]
-//! row_height = 22
+//! [metrics]
+//! row_height = 30
 //!
 //! [elevation]                 # both schemes
 //! e2 = ["0 4 12 / 0.24", "0 1 2 / 0.2"]
@@ -45,7 +44,7 @@ use crate::color::Color;
 use crate::components::RawComponents;
 use crate::error::ConfigError;
 use crate::tokens::{
-    COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Scheme, Shadow, ShadowLayer, Theme, Tier,
+    COLOR_ROLE_NAMES, ColorRoles, Metrics, Scheme, Shadow, ShadowLayer, Theme, Tier,
 };
 use crate::typography_file::RawFonts;
 
@@ -72,18 +71,6 @@ impl Theme {
                     return Err(err(
                         s.span(),
                         format!("unknown scheme `{other}` (dark, light)"),
-                    ));
-                }
-            };
-        }
-        if let Some(d) = raw.density {
-            theme.density = match d.get_ref().as_str() {
-                "simple" => Density::Simple,
-                "pro" => Density::Pro,
-                other => {
-                    return Err(err(
-                        d.span(),
-                        format!("unknown density `{other}` (simple, pro)"),
                     ));
                 }
             };
@@ -128,13 +115,8 @@ impl Theme {
                 }
             }
         }
-        if let Some(d) = raw.metrics {
-            if let Some(m) = d.simple {
-                apply_metrics(&mut tokens.simple, m, &err)?;
-            }
-            if let Some(m) = d.pro {
-                apply_metrics(&mut tokens.pro, m, &err)?;
-            }
+        if let Some(m) = raw.metrics {
+            apply_metrics(&mut tokens.metrics, m, &err)?;
         }
         // `[elevation]` sets both schemes; the per-scheme tables win.
         for (table, light, dark) in [
@@ -216,11 +198,7 @@ fn sizes<const N: usize>(
     Ok(out)
 }
 
-fn apply_metrics(
-    m: &mut DensityMetrics,
-    raw: RawMetrics,
-    err: &ErrFn<'_>,
-) -> Result<(), ConfigError> {
+fn apply_metrics(m: &mut Metrics, raw: RawMetrics, err: &ErrFn<'_>) -> Result<(), ConfigError> {
     if let Some(v) = raw.body {
         m.body = size(&v, err)?;
     }
@@ -313,7 +291,6 @@ type RawElevations = BTreeMap<Spanned<String>, Spanned<Vec<Spanned<String>>>>;
 #[serde(deny_unknown_fields)]
 struct RawTheme {
     scheme: Option<Spanned<String>>,
-    density: Option<Spanned<String>>,
     tier: Option<Spanned<String>>,
     reduce_transparency: Option<bool>,
     spacing: Option<Spanned<Vec<Spanned<f64>>>>,
@@ -324,16 +301,9 @@ struct RawTheme {
     elevation_light: Option<RawElevations>,
     elevation_dark: Option<RawElevations>,
     colors: Option<RawColors>,
-    metrics: Option<RawDensities>,
+    metrics: Option<RawMetrics>,
     components: Option<RawComponents>,
     fonts: Option<RawFonts>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RawDensities {
-    simple: Option<RawMetrics>,
-    pro: Option<RawMetrics>,
 }
 
 #[derive(Deserialize)]

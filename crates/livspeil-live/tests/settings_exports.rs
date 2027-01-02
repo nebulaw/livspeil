@@ -18,7 +18,7 @@ use livspeil_settings::File;
 const THEME: &str = "\
 # My theme.
 scheme = \"light\" # bright rooms
-density = \"pro\"
+tier = \"t1\"
 
 [radii]
 sm = 3

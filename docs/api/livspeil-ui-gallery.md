@@ -161,11 +161,11 @@ pub struct State {
     pub ball: Model<Animated<f32>>,
     /// Motion: transition demo boxes on the right.
     pub flipped: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub visible: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub locked_layer: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub blend: Model<usize>,
     /// The container pages (scroll, dock, menus, node canvas).
     pub containers: Containers,
@@ -280,7 +280,7 @@ pub enum Page {
     Typography,
     /// Spring playground and motion settings.
     Motion,
-    /// Color roles and density.
+    /// Color roles and sizes.
     Theme,
 }
 impl Page {

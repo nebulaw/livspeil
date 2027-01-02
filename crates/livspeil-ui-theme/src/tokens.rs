@@ -17,16 +17,6 @@ pub enum Scheme {
     Light,
 }
 
-/// Information density.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum Density {
-    /// Roomier: 13/15 body, 32 px rows.
-    #[default]
-    Simple,
-    /// Denser tools: 12/13 body, 24 px rows.
-    Pro,
-}
-
 /// Material quality tier (GPU budget).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, PartialOrd, Ord)]
 pub enum Tier {
@@ -76,9 +66,9 @@ pub struct TypeScale {
     pub weights: [u16; 3],
 }
 
-/// Metrics that depend on [`Density`].
+/// Body text sizes and the row height of lists, tables and controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DensityMetrics {
+pub struct Metrics {
     /// Body text size.
     pub body: f32,
     /// Emphasized body / control label size.
@@ -366,10 +356,8 @@ pub struct Tokens {
     pub radii: Radii,
     /// Type scale.
     pub type_scale: TypeScale,
-    /// Metrics for Simple density.
-    pub simple: DensityMetrics,
-    /// Metrics for Pro density.
-    pub pro: DensityMetrics,
+    /// Body sizes and row height.
+    pub metrics: Metrics,
     /// Icon sizes.
     pub icons: IconSizes,
     /// Shadows for e1..e4 in the light scheme.
@@ -402,15 +390,10 @@ impl Default for Tokens {
                 sizes: [11.0, 12.0, 13.0, 15.0, 17.0, 22.0, 28.0],
                 weights: [400, 500, 600],
             },
-            simple: DensityMetrics {
+            metrics: Metrics {
                 body: 13.0,
                 body_large: 15.0,
                 row_height: 32.0,
-            },
-            pro: DensityMetrics {
-                body: 12.0,
-                body_large: 13.0,
-                row_height: 24.0,
             },
             icons: IconSizes([14.0, 16.0, 20.0, 24.0]),
             // Soft, wide, low-alpha stacks (D60): no hard dark bands on light
@@ -466,8 +449,6 @@ pub struct Theme {
     pub tokens: Tokens,
     /// Color scheme.
     pub scheme: Scheme,
-    /// Density.
-    pub density: Density,
     /// Material tier.
     pub tier: Tier,
     /// Reduce transparency: materials use opaque tints.
@@ -484,13 +465,10 @@ impl Theme {
         }
     }
 
-    /// Density metrics for the active density.
+    /// Body sizes and row height.
     #[must_use]
-    pub fn metrics(&self) -> DensityMetrics {
-        match self.density {
-            Density::Simple => self.tokens.simple,
-            Density::Pro => self.tokens.pro,
-        }
+    pub fn metrics(&self) -> Metrics {
+        self.tokens.metrics
     }
 
     /// The shadow for `elevation` in the active scheme.
@@ -635,15 +613,6 @@ mod tests {
         theme.tokens.dark.accent = Color::oklch(0.25, 0.1, 250.0, 1.0);
         let a = theme.accent();
         assert!((a.l - theme.colors().surface[1].l).abs() >= 0.299);
-    }
-
-    #[test]
-    fn density_metrics() {
-        let mut theme = Theme::default();
-        assert_eq!(theme.metrics().row_height, 32.0);
-        theme.density = Density::Pro;
-        assert_eq!(theme.metrics().row_height, 24.0);
-        assert_eq!(theme.metrics().body, 12.0);
     }
 
     /// The tile is the owner's review (`livspeil-icons`, raised-icon.html:

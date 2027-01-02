@@ -22,7 +22,7 @@ pub(super) const APPEARANCE: Pane = Pane {
     label: "Appearance",
     icon: "palette",
     group: Group::LookAndFeel,
-    intro: Some("Colours, size and materials. Changes apply as you make them."),
+    intro: Some("Colours, fonts and materials. Changes apply as you make them."),
     host_note: None,
     plan: None,
     sections: &[
@@ -55,17 +55,6 @@ pub(super) const APPEARANCE: Pane = Pane {
                         &["colors", "dark", "accent"],
                         "Accent colour",
                         Kind::Accent,
-                    )
-                }),
-                Row::Setting(Setting {
-                    description: Some("Pro uses smaller text and rows, so more fits."),
-                    synonyms: "compact text size rows",
-                    ..Setting::stored(
-                        File::Theme,
-                        "theme.density",
-                        &["density"],
-                        "Density",
-                        segments("simple", &[pick("simple", "Simple"), pick("pro", "Pro")]),
                     )
                 }),
             ],
@@ -373,7 +362,6 @@ pub(super) const ACCESSIBILITY: Pane = Pane {
                     switch(false),
                 )
             }),
-            link("theme.density", "Larger text and rows", "appearance"),
         ],
         footnote: None,
     }],

@@ -294,10 +294,9 @@ Marked **[new]** when DESIGN.md has nothing on it, **[changes]** when it alters 
 - **Transient surfaces** (launcher, board, status drawer, the notice log) end with one line of mono hints: "↵ open · Tab next · Esc close" (#256, #257, #54).
 - **Sections and tabs show their number key:** 1 to 5 in the status drawer, the launcher's kinds (#522, #228).
 
-### Density [kept, specified]
+### Sizes [kept, specified]
 
-- Shell surfaces use the simple density (32 px rows, 13 px body).
-- Instruments use the pro density (24 px rows, 12 px body): status details, Settings details, Debug, Dream's inspector.
+- One set of sizes everywhere (D130): 32 px rows, 13 px body.
 - Spacing stays on 4, 8, 16 and 24. Bars and footers are 40 px high (#313).
 
 ---
@@ -501,7 +500,7 @@ Its prototype says it was built from an extraction of Apple's Human Interface Gu
 - Fill sliders with the value inside.
 - Motion as three named kinds, Instant, Ease and Spring, with a curve preview (#137). This matches D103 and D106: Instant is Reduce Motion's look, and Spring is there for those who choose it.
 
-Settings uses the precise corner family and the pro density.
+Settings uses the precise corner family.
 
 ### Lock and login (F14.6)
 

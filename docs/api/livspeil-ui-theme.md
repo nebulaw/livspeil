@@ -595,26 +595,6 @@ impl ColorRoles {
     pub fn light() -> Self;
 }
 
-/// Information density.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
-pub enum Density {
-    /// Roomier: 13/15 body, 32 px rows.
-    Simple,
-    /// Denser tools: 12/13 body, 24 px rows.
-    Pro,
-}
-
-/// Metrics that depend on [`Density`].
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DensityMetrics {
-    /// Body text size.
-    pub body: f32,
-    /// Emphasized body / control label size.
-    pub body_large: f32,
-    /// List, table and control row height.
-    pub row_height: f32,
-}
-
 /// Elevation levels.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Elevation {
@@ -670,6 +650,17 @@ pub struct MaterialRecipe {
     pub elevation: Option<Elevation>,
     /// Subtle text shadow (Ink).
     pub text_shadow: bool,
+}
+
+/// Body text sizes and the row height of lists, tables and controls.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Metrics {
+    /// Body text size.
+    pub body: f32,
+    /// Emphasized body / control label size.
+    pub body_large: f32,
+    /// List, table and control row height.
+    pub row_height: f32,
 }
 
 /// Corner radii (continuous corners).
@@ -739,8 +730,6 @@ pub struct Theme {
     pub tokens: Tokens,
     /// Color scheme.
     pub scheme: Scheme,
-    /// Density.
-    pub density: Density,
     /// Material tier.
     pub tier: Tier,
     /// Reduce transparency: materials use opaque tints.
@@ -753,8 +742,8 @@ impl Theme {
 impl Theme {
     /// Colors for the active scheme.
     pub fn colors(&self) -> &ColorRoles;
-    /// Density metrics for the active density.
-    pub fn metrics(&self) -> DensityMetrics;
+    /// Body sizes and row height.
+    pub fn metrics(&self) -> Metrics;
     /// The shadow for `elevation` in the active scheme.
     pub fn shadow(&self, elevation: Elevation) -> Shadow;
     /// The accent, with its lightness pushed away from `surface.1` until the difference is at least 0.30 (adaptive accent, clamped for contrast).
@@ -783,10 +772,8 @@ pub struct Tokens {
     pub radii: Radii,
     /// Type scale.
     pub type_scale: TypeScale,
-    /// Metrics for Simple density.
-    pub simple: DensityMetrics,
-    /// Metrics for Pro density.
-    pub pro: DensityMetrics,
+    /// Body sizes and row height.
+    pub metrics: Metrics,
     /// Icon sizes.
     pub icons: IconSizes,
     /// Shadows for e1..e4 in the light scheme.

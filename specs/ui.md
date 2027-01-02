@@ -109,8 +109,8 @@ speed = 1.2
 ## 7. Tokens (starting values)
 - **Spacing**: 2, 4, 8, 12, 16, 24, 32 (4 px base).
 - **Radii**: xs 4, sm 6, md 10, lg 14, window 12 (continuous corners).
-- **Type** (IBM Plex Sans, headings too, by default; the person's family per role, D128): 11, 12, 13, 15, 17, 22, 28; weights 400, 500, 600 (what each draws at is the family's profile); Simple density uses 13/15 body, Pro density 12/13 with tighter rows.
-- **Row heights**: Simple 32, Pro 24.
+- **Type** (IBM Plex Sans, headings too, by default; the person's family per role, D128): 11, 12, 13, 15, 17, 22, 28; weights 400, 500, 600 (what each draws at is the family's profile); body text is 13, emphasized body and control labels 15. One set of sizes (D130).
+- **Row height** (lists, tables and controls): 32.
 - **Icon sizes**: 14, 16, 20, 24.
 - **Color roles (dark-first, OKLCH)**: `surface.0..3` neutral (chroma 0): dark L ~0.10, 0.15, 0.19, 0.23; light #FAFAFA then L ~0.95, 0.92, 0.89 (D59, D62). `text.primary/secondary/tertiary` (high, 62%, 42% alpha), `accent` (neutral by D84: near white in dark, near black in light; clamped for contrast), `danger`, `warning`, `success`, `focus-ring`.
 - **Elevation** (shadow stacks): e1 `0 1 2` + low alpha; e2 `0 4 12` + `0 1 2`; e3 `0 12 32` + `0 2 6`; e4 `0 24 64` + `0 4 12`. Always two layers: ambient plus contact. The dark scheme has its own, stronger stack; on black, depth also comes from neutral light: `highlight.top` (white 0.08), `edge.focused` / `edge.unfocused` (white 0.14 / 0.06), and list highlights use `highlight.row`.

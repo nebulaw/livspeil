@@ -50,7 +50,7 @@ fn s02_every_link_leads_to_a_setting_in_the_pane_it_names() {
             assert_ne!(*to, p.id, "{key}: a link to its own pane");
         }
     }
-    assert_eq!(links, 3);
+    assert_eq!(links, 2);
 }
 
 #[test]

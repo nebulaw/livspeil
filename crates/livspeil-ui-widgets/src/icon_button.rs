@@ -93,7 +93,7 @@ pub struct IconButton {
     label: SharedString,
     variant: ButtonVariant,
     style: IconButtonStyle,
-    /// The icon's edge length, unless the density's.
+    /// The icon's edge length, unless the theme's.
     size: Option<f32>,
     toggled: bool,
     disabled: bool,
@@ -170,7 +170,7 @@ impl IconButton {
     }
 
     /// Icon size (the button grows with it). Without it the icon size and
-    /// the button size follow the theme density.
+    /// the button size follow the theme.
     #[must_use]
     pub fn size(mut self, size: IconSize) -> Self {
         self.size = Some(size.px());

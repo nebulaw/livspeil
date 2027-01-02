@@ -8,13 +8,13 @@
 //!
 //! - [`Theme`] is what a view reads: the [`Tokens`] (spacing, [`Radii`],
 //!   [`TypeScale`], [`IconSizes`], shadows per [`Elevation`] for each
-//!   [`Scheme`]) plus the person's choices (scheme, [`Density`], material
+//!   [`Scheme`]) plus the person's choices (scheme, material
 //!   [`Tier`], colors). [`Theme::colors`] gives the [`ColorRoles`] of the
 //!   active scheme (surfaces, text, accent, edges, row highlight...),
 //!   [`Theme::shadow`] the [`Shadow`] of an elevation in that scheme,
 //!   [`Theme::material`] the [`MaterialRecipe`] of a [`Material`] at the
 //!   active tier (T0 no blur, T1 reduced, T2 full), [`Theme::metrics`] the
-//!   [`DensityMetrics`].
+//!   [`Metrics`] (body sizes, row height).
 //! - [`Typography`] (in the tokens) names the family of each [`FontRole`]
 //!   (sans, display, mono) with its [`FaceProfile`]: what Livspeil knows
 //!   about a family as data (tracking, [`Weights`], [`OpticalSize`], axes,
@@ -78,9 +78,9 @@ pub use motion::interrupt::{ChangeKind, Interrupt};
 pub use motion::style::{Easing, MotionSpec, SpringSpec, Style};
 pub use theme_file::THEME_FILE;
 pub use tokens::{
-    COLOR_ROLE_NAMES, ColorRoles, Density, DensityMetrics, Elevation, IconSizes, Material,
-    MaterialRecipe, Radii, Scheme, Shadow, ShadowLayer, Spacing, Theme, Tier, Tokens, TypeScale,
-    clamp_contrast, material_recipe,
+    COLOR_ROLE_NAMES, ColorRoles, Elevation, IconSizes, Material, MaterialRecipe, Metrics, Radii,
+    Scheme, Shadow, ShadowLayer, Spacing, Theme, Tier, Tokens, TypeScale, clamp_contrast,
+    material_recipe,
 };
 pub use typography::{
     FALLBACKS, FaceProfile, Fallbacks, FontAxis, FontFeature, FontRole, OpticalSize,

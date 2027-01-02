@@ -10,7 +10,7 @@ use livspeil_ui_core::{
 };
 use livspeil_ui_layout::style::{AlignItems, FlexWrap, length};
 use livspeil_ui_layout::{Rect, Vec2};
-use livspeil_ui_theme::{Color, Density, Material, MotionClass, Scheme, SpringSpec, Theme, Tier};
+use livspeil_ui_theme::{Color, Material, MotionClass, Scheme, SpringSpec, Theme, Tier};
 use livspeil_ui_widgets::{
     Button, CheckState, Checkbox, Env, IconButton, Label, NumberField, RadioGroup,
     SegmentedControl, Select, Slider, TextField, Toggle, Tooltip,
@@ -69,11 +69,11 @@ pub struct State {
     pub ball: Model<Animated<f32>>,
     /// Motion: transition demo boxes on the right.
     pub flipped: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub visible: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub locked_layer: Model<bool>,
-    /// Theme page: density sample values.
+    /// Theme page: a value of the sizes sample.
     pub blend: Model<usize>,
     /// The container pages (scroll, dock, menus, node canvas).
     pub containers: Containers,
@@ -1011,40 +1011,24 @@ fn theme_page(theme: &Theme, state: &State, cx: &App) -> Element {
     }
     let m = theme.metrics();
     let scheme = usize::from(theme.scheme == Scheme::Light);
-    let density = usize::from(theme.density == Density::Pro);
     let inspector_row = |control: Element| row().h(m.row_height).child(control);
     columns(
         grid,
         column()
             .child(
-                card(theme, "Appearance")
-                    .child(
-                        SegmentedControl::new(["Dark", "Light"], scheme)
-                            .label("Scheme")
-                            .on_change(|i, cx| {
-                                edit_theme(cx, |t| {
-                                    t.scheme = if i == 0 { Scheme::Dark } else { Scheme::Light };
-                                });
-                            })
-                            .render(theme),
-                    )
-                    .child(
-                        SegmentedControl::new(["Simple", "Pro"], density)
-                            .label("Density switch")
-                            .on_change(|i, cx| {
-                                edit_theme(cx, |t| {
-                                    t.density = if i == 0 {
-                                        Density::Simple
-                                    } else {
-                                        Density::Pro
-                                    };
-                                });
-                            })
-                            .render(theme),
-                    ),
+                card(theme, "Appearance").child(
+                    SegmentedControl::new(["Dark", "Light"], scheme)
+                        .label("Scheme")
+                        .on_change(|i, cx| {
+                            edit_theme(cx, |t| {
+                                t.scheme = if i == 0 { Scheme::Dark } else { Scheme::Light };
+                            });
+                        })
+                        .render(theme),
+                ),
             )
             .child(
-                card(theme, "Density sample")
+                card(theme, "Sizes")
                     .gap(0.0)
                     .child(inspector_row(switch(theme, state.visible, "Visible", cx)))
                     .child(inspector_row(switch(

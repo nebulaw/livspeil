@@ -241,7 +241,6 @@ target while it moves keeps its value and speed and eases into the new one.
 
 ```toml
 scheme = "dark"             # dark | light
-density = "pro"             # simple | pro
 tier = "t1"                 # t0 | t1 | t2 (material quality)
 reduce_transparency = false # opaque material tints
 
@@ -252,10 +251,8 @@ icon_sizes = [14, 16, 20, 24]              # exactly 4 values
 [radii]                     # any of xs, sm, md, lg, window
 md = 9
 
-[metrics.simple]            # any of body, body_large, row_height
+[metrics]                   # any of body, body_large, row_height
 row_height = 30
-[metrics.pro]
-row_height = 22
 
 [elevation]                 # e1..e4: one or two layers "x y blur [spread] [/ alpha]"
 e2 = ["0 4 12 / 0.24", "0 1 2 / 0.2"]
@@ -276,14 +273,13 @@ family = "Inter"            # also [fonts.display] (headings), [fonts.mono]
 | Key                                                            | Type                     | Default                           | Meaning                                                    |
 | -------------------------------------------------------------- | ------------------------ | --------------------------------- | ---------------------------------------------------------- |
 | `scheme`                                                       | `"dark"` or `"light"`    | `"dark"`                          | The color scheme.                                          |
-| `density`                                                      | `"simple"` or `"pro"`    | `"simple"`                        | Text and row sizes (`metrics`).                            |
 | `tier`                                                         | `"t0"`, `"t1"` or `"t2"` | `"t2"`                            | Material quality (below).                                  |
 | `reduce_transparency`                                          | bool                     | `false`                           | Opaque material tints.                                     |
 | `spacing`                                                      | 7 sizes                  | `[2, 4, 8, 12, 16, 24, 32]`       | The spacing scale.                                         |
 | `type_sizes`                                                   | 7 sizes                  | `[11, 12, 13, 15, 17, 22, 28]`    | The type scale.                                            |
 | `icon_sizes`                                                   | 4 sizes                  | `[14, 16, 20, 24]`                | Icon sizes.                                                |
 | `radii.xs`, `radii.sm`, `radii.md`, `radii.lg`, `radii.window` | size                     | 4, 6, 10, 14, 17                  | Corner radii.                                              |
-| `metrics.<density>.body`, `.body_large`, `.row_height`         | size                     | simple 13, 15, 32; pro 12, 13, 24 | Per density (`simple`, `pro`).                             |
+| `metrics.body`, `metrics.body_large`, `metrics.row_height`     | size                     | 13, 15, 32                        | Body text, emphasized body, and row height.                |
 | `elevation.e1` to `elevation.e4` (`e1`, `e2`, `e3`, `e4`)      | one or two shadows       | built-in                          | Shadows of both schemes.                                   |
 | `elevation_dark`, `elevation_light`                            | as `elevation`           | built-in                          | Shadows of one scheme; they win over `elevation`.          |
 | `colors.<scheme>.<role>`                                       | color                    | built-in                          | A color role of one scheme (`dark`, `light`); roles below. |
@@ -405,10 +401,10 @@ is `row_radius` plus the space around the rows.
 | `components.toast.content_gap`         | 0 to 100      | 8        | Space between the icon, the words, a button beside them and the close button.        |
 | `components.toast.icon`                | true or false | true     | Whether a toast shows the icon that says what it is about.                           |
 | `components.toast.icon_size`           | 8 to 64       | 20       | Size of that icon.                                                                   |
-| `components.toast.title_size`          | 8 to 40       | unset    | Size of the title; unset, the density's text size.                                   |
+| `components.toast.title_size`          | 8 to 40       | unset    | Size of the title; unset, the body text size.                                        |
 | `components.toast.title_weight`        | 100 to 900    | 600      | Weight of the title: 400 regular, 600 semibold.                                      |
 | `components.toast.title_gap`           | 0 to 40       | 0        | Space between the title and the description.                                         |
-| `components.toast.description_size`    | 8 to 40       | unset    | Size of the description; unset, the density's text size.                             |
+| `components.toast.description_size`    | 8 to 40       | unset    | Size of the description; unset, the body text size.                                  |
 | `components.toast.description_weight`  | 100 to 900    | 400      | Weight of the description.                                                           |
 | `components.toast.actions_gap`         | 0 to 40       | 6        | Space above a row of buttons under the words.                                        |
 | `components.toast.close_size`          | 8 to 40       | 16       | Size of the close button's icon.                                                     |

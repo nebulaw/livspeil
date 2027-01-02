@@ -1,12 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Livspeil contributors
 // SPDX-License-Identifier: MPL-2.0
 
-//! Shared visual helpers: per-density metrics and per-scheme colors.
+//! Shared visual helpers: control metrics and per-scheme colors.
 
 use std::rc::Rc;
 
 use livspeil_ui_core::{ClickEvent, Element, EventCx};
-use livspeil_ui_theme::{Color, Density, Scheme, Theme};
+use livspeil_ui_theme::{Color, Scheme, Theme};
 
 /// Opacity of disabled widgets.
 pub const DISABLED_OPACITY: f32 = 0.4;
@@ -14,7 +14,7 @@ pub const DISABLED_OPACITY: f32 = 0.4;
 /// A click callback.
 pub type ClickFn = Rc<dyn Fn(&ClickEvent, &mut EventCx<'_>)>;
 
-/// Sizes that depend on density.
+/// Sizes shared by controls.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Metrics {
     /// Control height (row height).
@@ -38,27 +38,15 @@ pub(crate) struct Metrics {
 pub(crate) fn metrics(theme: &Theme) -> Metrics {
     let m = theme.metrics();
     let t = &theme.tokens;
-    match theme.density {
-        Density::Simple => Metrics {
-            height: m.row_height,
-            font: m.body,
-            pad_x: t.spacing.step(3),
-            indicator: 16.0,
-            switch: (36.0, 20.0, 16.0),
-            gap: t.spacing.step(2),
-            icon: t.icons.0[1],
-            radius: t.radii.sm,
-        },
-        Density::Pro => Metrics {
-            height: m.row_height,
-            font: m.body,
-            pad_x: t.spacing.step(2),
-            indicator: 14.0,
-            switch: (28.0, 16.0, 12.0),
-            gap: t.spacing.step(1) + 2.0,
-            icon: t.icons.0[0],
-            radius: t.radii.xs,
-        },
+    Metrics {
+        height: m.row_height,
+        font: m.body,
+        pad_x: t.spacing.step(3),
+        indicator: 16.0,
+        switch: (36.0, 20.0, 16.0),
+        gap: t.spacing.step(2),
+        icon: t.icons.0[1],
+        radius: t.radii.sm,
     }
 }
 

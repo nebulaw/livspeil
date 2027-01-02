@@ -12,9 +12,8 @@ Livspeil UI (UI spec §9). Every widget is headless and tested with the core's
 
 ## Common behavior
 
-- **Density.** Sizes follow the theme density: Simple uses 32 px rows and
-  13 px body text, Pro uses 24 px rows and 12 px text, with smaller
-  indicators (16 → 14 px), switches (36×20 → 28×16) and paddings.
+- **Sizes.** Controls take the theme's one set of sizes (D130): 32 px rows,
+  13 px body text, 16 px indicators and 36×20 switches.
 - **Scheme.** Colors come from the theme's color roles (`surface.0..3`,
   `text.*`, `accent`, `danger`, `focus-ring`), so dark and light both work;
   the accent is the contrast-clamped adaptive accent. The highlighted row of
@@ -205,7 +204,7 @@ surface until hovered.
 [Icons](#icons)), drawn in the button's foreground color; the icon element is
 named `icon:<name>`. Sizes are `IconSize`
 14/16/20/24 (the button is the icon plus 5 px each side; without `size` the
-icon and button follow the density). Styles (`IconButtonStyle`): plain,
+icon and button follow the theme). Styles (`IconButtonStyle`): plain,
 `filled()` (accent, or the `ButtonVariant` color) and `toggle(on)`, which
 sits on the same raised pill as the selected segment while on and is
 exposed as a toggle button; `toggled_icon(name)` shows another icon while
